@@ -117,6 +117,8 @@ def sanitize_lesson_for_client(lesson: dict) -> dict:
         if unlocked:
             entry["lesson_md"] = rm.get("lesson_md", "")
             entry["visual"] = rm.get("visual")
+            if rm.get("animation"):
+                entry["animation"] = rm.get("animation")
         if rm.get("rigor_label"):
             entry["rigor_label"] = rm["rigor_label"]
         rooms_out.append(entry)
@@ -210,6 +212,9 @@ class GraspHandler(BaseHTTPRequestHandler):
             if str(target).startswith(str(compiler.DATA_DIR.resolve())):
                 return self._send_file(target)
             return self.send_error(403)
+
+        if path == "/api/config":
+            return self._send_json(compiler.get_provider_info())
 
         if path == "/api/lessons":
             return self._send_json({"lessons": compiler.list_lessons()})
@@ -698,9 +703,14 @@ class GraspHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    seeded = compiler.seed_sample_lessons()
+    info = compiler.get_provider_info()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), GraspHandler)
     lan_ip = compiler.get_lan_ip()
     print(f"Grasp running → http://127.0.0.1:{PORT}  (LAN/iPhone: http://{lan_ip}:{PORT})", flush=True)
+    print(f"LLM backend: {info['provider']}" + (f" ({info['model']})" if info["model"] else ""), flush=True)
+    if seeded:
+        print(f"Seeded sample lesson(s): {', '.join(seeded)}", flush=True)
     server.serve_forever()
 
 

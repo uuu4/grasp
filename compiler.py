@@ -1,19 +1,26 @@
 #!/usr/bin/env python3
-"""Grasp (Grasp of Knowledge) — Topic-agnostic Room & YouTube lesson compiler and local CLI AI engine.
+"""Grasp (Grasp of Knowledge) — Topic-agnostic Room & YouTube lesson compiler and multi-provider AI engine.
 
-Zero paid API calls: uses local subscription CLI (`claude -p`) + optional `yt-dlp` + `ffmpeg`.
+Zero pip dependencies (Python stdlib only): supports local Claude Code CLI (`claude -p`),
+OpenAI-compatible APIs (OpenAI, OpenRouter, Groq, DeepSeek, vLLM), local Ollama,
+Anthropic API, and Google Gemini API.
 """
 from __future__ import annotations
 
+import base64
 import glob
 import json
+import mimetypes
 import os
 import re
+import shutil
 import socket
 import subprocess
 import tempfile
 import time
 import unicodedata
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -43,13 +50,22 @@ def _load_dotenv(path: Path) -> None:
 _load_dotenv(BASE_DIR / ".env")
 
 DATA_DIR = Path(os.environ.get("GRASP_DATA_DIR") or (BASE_DIR / "data" / "lessons")).expanduser()
+SAMPLES_DIR = BASE_DIR / "samples"
 VAULT_KNOWLEDGE = Path(
     os.environ.get("GRASP_NOTES_DIR")
     or os.environ.get("GRASP_VAULT_DIR")
     or (BASE_DIR / "notes")
 ).expanduser()
 CLAUDE_BIN = os.environ.get("GRASP_CLAUDE_BIN", "claude")
-DEFAULT_MODEL = os.environ.get("GRASP_MODEL", "sonnet")
+DEFAULT_MODEL = os.environ.get("GRASP_MODEL", "")
+
+_DEFAULT_MODELS = {
+    "claude-cli": "sonnet",
+    "openai": "gpt-4o-mini",
+    "ollama": "qwen2.5:14b",
+    "anthropic": "claude-sonnet-4-20250514",
+    "gemini": "gemini-2.5-flash",
+}
 
 # Cache resolved YouTube direct stream URLs per video_id (valid for ~4h, refresh every 30m)
 _STREAM_CACHE: dict[str, tuple[float, str]] = {}
@@ -244,19 +260,121 @@ def _extract_json_block(text: str) -> Any:
         raise
 
 
-def call_claude_cli(
+def _ollama_host() -> str:
+    return (os.environ.get("OLLAMA_HOST") or "http://127.0.0.1:11434").rstrip("/")
+
+
+def _ollama_reachable(timeout: float = 0.6) -> bool:
+    try:
+        req = urllib.request.Request(f"{_ollama_host()}/api/tags", method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def _first_ollama_model() -> str:
+    try:
+        req = urllib.request.Request(f"{_ollama_host()}/api/tags", method="GET")
+        with urllib.request.urlopen(req, timeout=1.5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            models = data.get("models") or []
+            if models and isinstance(models[0], dict) and models[0].get("name"):
+                return str(models[0]["name"])
+    except Exception:
+        pass
+    return _DEFAULT_MODELS["ollama"]
+
+
+def resolve_provider() -> str:
+    """Resolve active LLM provider from GRASP_PROVIDER or environment auto-detection."""
+    explicit = (os.environ.get("GRASP_PROVIDER") or "auto").strip().lower()
+    aliases = {
+        "claude": "claude-cli",
+        "claude_cli": "claude-cli",
+        "claude-cli": "claude-cli",
+        "openai": "openai",
+        "openrouter": "openai",
+        "ollama": "ollama",
+        "anthropic": "anthropic",
+        "gemini": "gemini",
+        "google": "gemini",
+    }
+    if explicit and explicit != "auto":
+        if explicit in aliases:
+            return aliases[explicit]
+        raise ValueError(
+            f"Unsupported GRASP_PROVIDER='{explicit}'. Choose one of: auto, claude-cli, openai, ollama, anthropic, gemini."
+        )
+    if os.environ.get("OPENAI_API_KEY"):
+        return "openai"
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return "anthropic"
+    if os.environ.get("GEMINI_API_KEY"):
+        return "gemini"
+    if shutil.which(CLAUDE_BIN):
+        return "claude-cli"
+    if os.environ.get("OLLAMA_HOST") or _ollama_reachable():
+        return "ollama"
+    return "unconfigured"
+
+
+def resolve_model(provider: str, model: str | None = None) -> str:
+    if model:
+        return model
+    env_m = (os.environ.get("GRASP_MODEL") or DEFAULT_MODEL or "").strip()
+    if env_m:
+        return env_m
+    if provider == "ollama":
+        return _first_ollama_model()
+    return _DEFAULT_MODELS.get(provider, "sonnet")
+
+
+def get_provider_info() -> dict[str, Any]:
+    """Return non-secret provider metadata for /api/config and startup diagnostics."""
+    prov = resolve_provider()
+    return {
+        "provider": prov,
+        "model": resolve_model(prov) if prov != "unconfigured" else "",
+        "configured": prov != "unconfigured",
+    }
+
+
+def _http_post_json(url: str, payload: dict[str, Any], headers: dict[str, str], timeout: int) -> dict[str, Any]:
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req_headers = {"Content-Type": "application/json", **headers}
+    req = urllib.request.Request(url, data=data, headers=req_headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="ignore")[:400]
+        except Exception:
+            pass
+        raise RuntimeError(f"LLM API HTTP {exc.code}: {err_body or exc.reason}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Could not reach LLM endpoint ({url}): {exc.reason}") from exc
+
+
+def _image_to_b64(path: Path) -> tuple[str, str]:
+    mime = mimetypes.guess_type(str(path))[0] or "image/jpeg"
+    return mime, base64.b64encode(path.read_bytes()).decode("ascii")
+
+
+def _call_claude_cli_subprocess(
     prompt: str,
-    model: str | None = None,
+    model: str,
     tools: str = "",
     add_dirs: list[Path] | None = None,
     timeout: int = 120,
 ) -> str:
     """Invoke local subscription Claude CLI from a clean isolated /tmp cwd (zero API cost)."""
-    use_model = model or DEFAULT_MODEL
     with tempfile.TemporaryDirectory(prefix="grasp-cli-") as td:
         cmd = [
             CLAUDE_BIN, "-p",
-            "--model", use_model,
+            "--model", model,
             "--setting-sources", "local",
             "--disable-slash-commands",
             "--no-session-persistence",
@@ -269,6 +387,149 @@ def call_claude_cli(
         if r.returncode != 0:
             raise RuntimeError(f"Claude CLI error: {(r.stderr or r.stdout)[:400]}")
         return r.stdout.strip()
+
+
+def _call_openai_api(prompt: str, model: str, images: list[Path] | None = None, timeout: int = 120) -> str:
+    api_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    base_url = (os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
+    if not api_key and "api.openai.com" in base_url:
+        raise RuntimeError("OPENAI_API_KEY is required when using GRASP_PROVIDER=openai.")
+    if images:
+        content: Any = [{"type": "text", "text": prompt}]
+        for img in images:
+            if img.exists():
+                mime, b64 = _image_to_b64(img)
+                content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+    else:
+        content = prompt
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    data = _http_post_json(
+        f"{base_url}/chat/completions",
+        {"model": model, "messages": [{"role": "user", "content": content}], "temperature": 0.3},
+        headers=headers,
+        timeout=timeout,
+    )
+    choices = data.get("choices") or []
+    if not choices:
+        raise RuntimeError(f"OpenAI-compatible API returned no choices: {str(data)[:300]}")
+    msg = choices[0].get("message") or {}
+    out = msg.get("content")
+    if isinstance(out, list):
+        return "".join(str(part.get("text", "")) for part in out if isinstance(part, dict)).strip()
+    return str(out or "").strip()
+
+
+def _call_ollama_api(prompt: str, model: str, images: list[Path] | None = None, timeout: int = 180) -> str:
+    msg: dict[str, Any] = {"role": "user", "content": prompt}
+    if images:
+        enc = [_image_to_b64(p)[1] for p in images if p.exists()]
+        if enc:
+            msg["images"] = enc
+    data = _http_post_json(
+        f"{_ollama_host()}/api/chat",
+        {"model": model, "messages": [msg], "stream": False, "options": {"temperature": 0.3}},
+        headers={},
+        timeout=timeout,
+    )
+    out = (data.get("message") or {}).get("content") or data.get("response") or ""
+    return str(out).strip()
+
+
+def _call_anthropic_api(prompt: str, model: str, images: list[Path] | None = None, timeout: int = 120) -> str:
+    api_key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
+    if not api_key:
+        raise RuntimeError("ANTHROPIC_API_KEY is required when using GRASP_PROVIDER=anthropic.")
+    blocks: list[dict[str, Any]] = []
+    for img in images or []:
+        if img.exists():
+            mime, b64 = _image_to_b64(img)
+            blocks.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}})
+    blocks.append({"type": "text", "text": prompt})
+    data = _http_post_json(
+        "https://api.anthropic.com/v1/messages",
+        {"model": model, "max_tokens": 4096, "messages": [{"role": "user", "content": blocks}]},
+        headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+        timeout=timeout,
+    )
+    parts = [str(b.get("text", "")) for b in (data.get("content") or []) if isinstance(b, dict) and b.get("type") == "text"]
+    return "\n".join(parts).strip()
+
+
+def _call_gemini_api(prompt: str, model: str, images: list[Path] | None = None, timeout: int = 120) -> str:
+    api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is required when using GRASP_PROVIDER=gemini.")
+    parts: list[dict[str, Any]] = []
+    for img in images or []:
+        if img.exists():
+            mime, b64 = _image_to_b64(img)
+            parts.append({"inlineData": {"mimeType": mime, "data": b64}})
+    parts.append({"text": prompt})
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    data = _http_post_json(url, {"contents": [{"parts": parts}]}, headers={}, timeout=timeout)
+    cands = data.get("candidates") or []
+    if not cands:
+        raise RuntimeError(f"Gemini API returned no candidates: {str(data)[:300]}")
+    out_parts = ((cands[0].get("content") or {}).get("parts") or [])
+    return "\n".join(str(p.get("text", "")) for p in out_parts if isinstance(p, dict)).strip()
+
+
+def call_llm(
+    prompt: str,
+    model: str | None = None,
+    tools: str = "",
+    add_dirs: list[Path] | None = None,
+    images: list[Path] | None = None,
+    timeout: int = 120,
+) -> str:
+    """Route an LLM request to the configured provider (Claude CLI, OpenAI-compatible, Ollama, Anthropic, or Gemini)."""
+    prov = resolve_provider()
+    if prov == "unconfigured":
+        raise RuntimeError(
+            "No LLM backend configured. Set OPENAI_API_KEY (works with OpenAI/OpenRouter/Groq/DeepSeek), "
+            "run Ollama locally (ollama serve), set ANTHROPIC_API_KEY / GEMINI_API_KEY, or install Claude Code CLI."
+        )
+    use_model = resolve_model(prov, model=model)
+    if prov == "claude-cli":
+        return _call_claude_cli_subprocess(prompt, model=use_model, tools=tools, add_dirs=add_dirs, timeout=timeout)
+    if prov == "openai":
+        return _call_openai_api(prompt, model=use_model, images=images, timeout=timeout)
+    if prov == "ollama":
+        return _call_ollama_api(prompt, model=use_model, images=images, timeout=max(timeout, 180))
+    if prov == "anthropic":
+        return _call_anthropic_api(prompt, model=use_model, images=images, timeout=timeout)
+    if prov == "gemini":
+        return _call_gemini_api(prompt, model=use_model, images=images, timeout=timeout)
+    raise RuntimeError(f"Unknown provider: {prov}")
+
+
+def call_claude_cli(
+    prompt: str,
+    model: str | None = None,
+    tools: str = "",
+    add_dirs: list[Path] | None = None,
+    images: list[Path] | None = None,
+    timeout: int = 120,
+) -> str:
+    """Backward-compatible entry point delegating to the multi-provider `call_llm` router."""
+    return call_llm(prompt, model=model, tools=tools, add_dirs=add_dirs, images=images, timeout=timeout)
+
+
+def _extract_pdf_text(pdf_path: Path) -> str:
+    """Best-effort local PDF text extraction for non-CLI providers (pdftotext or pypdf if installed)."""
+    if shutil.which("pdftotext"):
+        try:
+            r = subprocess.run(["pdftotext", str(pdf_path), "-"], capture_output=True, text=True, timeout=30)
+            if r.returncode == 0 and r.stdout.strip():
+                return r.stdout.strip()
+        except Exception:
+            pass
+    try:
+        import pypdf  # type: ignore
+        reader = pypdf.PdfReader(str(pdf_path))
+        return "\n\n".join((p.extract_text() or "") for p in reader.pages).strip()
+    except Exception:
+        return ""
 
 
 def evaluate_stop_prediction(stop: dict[str, Any], prediction: str, confidence: int) -> dict[str, Any]:
@@ -668,11 +929,15 @@ def compile_room_lesson(
     if source_pdf_bytes:
         pdf_path = lesson_dir / "source.pdf"
         pdf_path.write_bytes(source_pdf_bytes)
-        add_dirs.append(lesson_dir)
-        tools = "Read"
-        source_block += (
-            f"SOURCE PDF: First read `{pdf_path}` using the Read tool and build the rooms faithfully from its content.\n"
-        )
+        extracted = _extract_pdf_text(pdf_path)
+        if extracted:
+            source_block += f"SOURCE PDF EXCERPT ({source_name or 'source.pdf'}):\n{extracted[:45000]}\n"
+        else:
+            add_dirs.append(lesson_dir)
+            tools = "Read"
+            source_block += (
+                f"SOURCE PDF: First read `{pdf_path}` using the Read tool and build the rooms faithfully from its content.\n"
+            )
     if source_text:
         (lesson_dir / "source.txt").write_text(source_text, encoding="utf-8")
         source_block += f"SOURCE TEXT / NOTES:\n{source_text[:45000]}\n"
@@ -1033,7 +1298,7 @@ Return ONLY valid JSON:
 
     add_dirs = [lesson_dir] if nb_existing else []
     tools = "Read" if nb_existing else ""
-    raw = call_claude_cli(prompt, tools=tools, add_dirs=add_dirs, timeout=120)
+    raw = call_claude_cli(prompt, tools=tools, add_dirs=add_dirs, images=nb_existing or None, timeout=120)
     draft = _extract_json_block(raw)
     draft["folder"] = folder
     draft["selected_frames"] = [f["filename"] for f in frames_meta]
@@ -1098,7 +1363,27 @@ def save_lesson(lesson: dict[str, Any]) -> None:
     (d / "lesson.json").write_text(json.dumps(lesson, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def seed_sample_lessons() -> list[str]:
+    """Copy bundled sample lesson(s) into DATA_DIR on first run when DATA_DIR has no lessons yet."""
+    if os.environ.get("GRASP_SEED_SAMPLES", "1").strip() == "0":
+        return []
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if any(DATA_DIR.glob("*/lesson.json")):
+        return []
+    seeded: list[str] = []
+    if not SAMPLES_DIR.exists():
+        return seeded
+    for src in sorted(SAMPLES_DIR.glob("*/lesson.json")):
+        lid = src.parent.name
+        dst_dir = DATA_DIR / lid
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        (dst_dir / "lesson.json").write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+        seeded.append(lid)
+    return seeded
+
+
 def list_lessons() -> list[dict[str, Any]]:
+    seed_sample_lessons()
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     out = []
     for p in sorted(DATA_DIR.glob("*/lesson.json")):

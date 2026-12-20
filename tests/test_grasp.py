@@ -692,6 +692,142 @@ class TestRoomModeAndCompilerHttpFlow(unittest.TestCase):
         st, _ = self.req("POST", "/api/lessons/nonexistent/delete", {})
         self.assertEqual(st, 404)
 
+    def test_06_config_endpoint(self):
+        st, cfg = self.req("GET", "/api/config")
+        self.assertEqual(st, 200)
+        self.assertIn("provider", cfg)
+        self.assertIn("configured", cfg)
+        self.assertNotIn("api_key", json.dumps(cfg).lower())
+
+
+class TestProvidersAndBundledSamples(unittest.TestCase):
+    def test_provider_auto_detection_order(self):
+        clean_env = {
+            "GRASP_PROVIDER": "auto",
+            "OPENAI_API_KEY": "",
+            "ANTHROPIC_API_KEY": "",
+            "GEMINI_API_KEY": "",
+            "OLLAMA_HOST": "",
+        }
+        with mock.patch.dict("os.environ", clean_env, clear=False):
+            with mock.patch.object(compiler.shutil, "which", return_value=None):
+                with mock.patch.object(compiler, "_ollama_reachable", return_value=False):
+                    self.assertEqual(compiler.resolve_provider(), "unconfigured")
+                with mock.patch.object(compiler, "_ollama_reachable", return_value=True):
+                    self.assertEqual(compiler.resolve_provider(), "ollama")
+            with mock.patch.object(compiler.shutil, "which", return_value="/usr/local/bin/claude"):
+                self.assertEqual(compiler.resolve_provider(), "claude-cli")
+        with mock.patch.dict("os.environ", {**clean_env, "OPENAI_API_KEY": "sk-test"}, clear=False):
+            self.assertEqual(compiler.resolve_provider(), "openai")
+        with mock.patch.dict("os.environ", {**clean_env, "ANTHROPIC_API_KEY": "sk-ant-test"}, clear=False):
+            self.assertEqual(compiler.resolve_provider(), "anthropic")
+        with mock.patch.dict("os.environ", {**clean_env, "GEMINI_API_KEY": "gm-test"}, clear=False):
+            self.assertEqual(compiler.resolve_provider(), "gemini")
+
+    def test_api_provider_dispatch_and_multimodal_payloads(self):
+        tmp = Path(tempfile.mkdtemp(prefix="grasp-prov-"))
+        img = tmp / "page.png"
+        img.write_bytes(PNG_1x1)
+        try:
+            # OpenAI-compatible (OpenAI / OpenRouter / Groq / DeepSeek)
+            with mock.patch.dict("os.environ", {
+                "GRASP_PROVIDER": "openai",
+                "OPENAI_API_KEY": "sk-demo",
+                "OPENAI_BASE_URL": "https://openrouter.ai/api/v1",
+                "GRASP_MODEL": "openai/gpt-4o-mini",
+            }, clear=False):
+                with mock.patch.object(
+                    compiler, "_http_post_json",
+                    return_value={"choices": [{"message": {"content": "openai-ok"}}]},
+                ) as post:
+                    out = compiler.call_llm("Hello", images=[img])
+                self.assertEqual(out, "openai-ok")
+                url, payload = post.call_args.args
+                headers = post.call_args.kwargs["headers"]
+                self.assertEqual(url, "https://openrouter.ai/api/v1/chat/completions")
+                self.assertEqual(payload["model"], "openai/gpt-4o-mini")
+                self.assertEqual(headers["Authorization"], "Bearer sk-demo")
+                self.assertEqual(payload["messages"][0]["content"][1]["type"], "image_url")
+
+            # Local Ollama
+            with mock.patch.dict("os.environ", {
+                "GRASP_PROVIDER": "ollama",
+                "OLLAMA_HOST": "http://127.0.0.1:11434",
+                "GRASP_MODEL": "qwen2.5:14b",
+            }, clear=False):
+                with mock.patch.object(
+                    compiler, "_http_post_json",
+                    return_value={"message": {"content": "ollama-ok"}},
+                ) as post:
+                    out = compiler.call_llm("Hello", images=[img])
+                self.assertEqual(out, "ollama-ok")
+                url, payload = post.call_args.args
+                self.assertEqual(url, "http://127.0.0.1:11434/api/chat")
+                self.assertIn("images", payload["messages"][0])
+
+            # Direct Anthropic API
+            with mock.patch.dict("os.environ", {
+                "GRASP_PROVIDER": "anthropic",
+                "ANTHROPIC_API_KEY": "sk-ant-demo",
+                "GRASP_MODEL": "claude-sonnet-4-20250514",
+            }, clear=False):
+                with mock.patch.object(
+                    compiler, "_http_post_json",
+                    return_value={"content": [{"type": "text", "text": "anthropic-ok"}]},
+                ) as post:
+                    out = compiler.call_llm("Hello", images=[img])
+                self.assertEqual(out, "anthropic-ok")
+                url, payload = post.call_args.args
+                headers = post.call_args.kwargs["headers"]
+                self.assertEqual(url, "https://api.anthropic.com/v1/messages")
+                self.assertEqual(headers["x-api-key"], "sk-ant-demo")
+                self.assertEqual(payload["messages"][0]["content"][0]["type"], "image")
+
+            # Google Gemini API
+            with mock.patch.dict("os.environ", {
+                "GRASP_PROVIDER": "gemini",
+                "GEMINI_API_KEY": "gm-demo",
+                "GRASP_MODEL": "gemini-2.5-flash",
+            }, clear=False):
+                with mock.patch.object(
+                    compiler, "_http_post_json",
+                    return_value={"candidates": [{"content": {"parts": [{"text": "gemini-ok"}]}}]},
+                ) as post:
+                    out = compiler.call_llm("Hello", images=[img])
+                self.assertEqual(out, "gemini-ok")
+                url, payload = post.call_args.args
+                self.assertIn("gemini-2.5-flash:generateContent", url)
+                self.assertIn("inlineData", payload["contents"][0]["parts"][0])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_bundled_english_sample_lesson_and_manim_assets(self):
+        tmp = Path(tempfile.mkdtemp(prefix="grasp-seed-"))
+        try:
+            with mock.patch.object(compiler, "DATA_DIR", tmp / "lessons"):
+                seeded = compiler.seed_sample_lessons()
+                self.assertIn("flow-matching-en", seeded)
+                lesson = compiler.load_lesson("flow-matching-en")
+                # Second call is a no-op because DATA_DIR already has a lesson
+                self.assertEqual(compiler.seed_sample_lessons(), [])
+
+            self.assertEqual(lesson["mode"], "rooms")
+            self.assertEqual(len(lesson["rooms"]), 3)
+            for rm in lesson["rooms"]:
+                anim = rm.get("animation") or {}
+                src = anim.get("src", "")
+                self.assertTrue(src.startswith("/static/samples/flow-matching-en/"), f"Bad anim src: {src}")
+                mp4 = ROOT / src.lstrip("/")
+                self.assertTrue(mp4.exists() and mp4.stat().st_size > 20_000, f"Missing Manim MP4: {mp4}")
+
+            san = server.sanitize_lesson_for_client(lesson)
+            self.assertNotIn("rubric", set(_deep_keys(san)))
+            self.assertIn("animation", san["rooms"][0])
+            self.assertNotIn("animation", san["rooms"][1])
+            self.assertTrue(san["rooms"][1]["locked"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

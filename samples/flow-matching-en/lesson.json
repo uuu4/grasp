@@ -1,0 +1,148 @@
+{
+  "id": "flow-matching-en",
+  "mode": "rooms",
+  "video_id": null,
+  "title": "MIT 6.S184 · Flow Matching & Diffusion",
+  "short_name": "Flow Matching & Diffusion",
+  "subtitle": "From Gaussian noise to data: vector fields, ODEs, Euler stability, and Brownian scaling",
+  "source_ref": "arXiv:2506.02070 · Section 2",
+  "vault_folder": "Flow-Matching",
+  "rigor_label": "Math",
+  "pass_threshold": 8,
+  "duration_sec": 0,
+  "content_end_sec": 0,
+  "stops": [],
+  "rooms": [
+    {
+      "id": "room-1",
+      "index": 1,
+      "short_title": "Vector Fields & ODEs",
+      "title": "Vector Fields, ODEs, and the Flow Map",
+      "subtitle": "Instead of memorizing every particle's path, place a velocity compass at every point in space",
+      "visual": "flow_field",
+      "animation": {
+        "src": "/static/samples/flow-matching-en/room1_flow.mp4",
+        "title": "ODE Flow & Non-Crossing Diffeomorphism",
+        "caption": "Manim · Two nearby seeds x_0, y_0 follow u_t(x) from Gaussian noise to separate data islands without ever crossing."
+      },
+      "rigor_label": "Math",
+      "concept_core": "Velocity field u_t(x) defines ODE dX_t/dt = u_t(X_t). Solution is flow map psi_t(x_0). Smooth bounded-derivative u_t guarantees unique diffeomorphism (trajectories never cross or merge). Randomness enters purely at X_0 ~ p_init.",
+      "lesson_md": "### How do we transport a noise point to data?\n\nWe start with an easy Gaussian noise sample $X_0 \\sim p_{\\text{init}}$ and want to move it continuously from $t = 0$ to $t = 1$ until $X_1 \\sim p_{\\text{data}}$. Instead of storing a separate GPS route for infinitely many starting points, we place a **velocity vector field** across space:\n\n$$\\frac{d}{dt} X_t = u_t(X_t), \\qquad X_0 = x_0$$\n\nThink of dropping a leaf onto a river: the leaf does not memorize a global map, it simply obeys the current right beneath it at every instant. The ODE's solution is the **flow map** $\\psi_t(x_0)$, which outputs where $x_0$ lands at time $t$.\n\n### Concrete test: $u_t(x) = -2x$\n\nHere every point is pulled toward zero proportionally to its distance, slowing down as it nears the origin. Its exact flow is $\\psi_t(x_0) = e^{-2t} x_0$. Starting from $x_0 = 4$, at $t = 1$ we land at $X_1 = 4e^{-2} \\approx 0.54$ — approaching zero exponentially, yet never touching $0$ in finite time.\n\n### Why trajectories never cross (Diffeomorphism)\n\nWhen $u_t(x)$ is smooth with bounded derivatives, the ODE solution is **unique**. Two distinct starting points $x_0 \\neq y_0$ can never merge at the same point $p$: rewinding time from $p$ faces a single velocity arrow $u_t(p)$, so one path cannot split back to two origins. All generative diversity enters at $X_0 \\sim p_{\\text{init}}$; the deterministic ODE transports that randomness cleanly into $p_{\\text{data}}$.",
+      "seed_question": {
+        "id": "q-fm-r1-seed",
+        "attempt_num": 1,
+        "angle": "Linear flow calculation + non-crossing trajectories",
+        "rigor_label": "Math",
+        "prompt_md": "Consider the 1D velocity field $u_t(x) = -2x$.\n\n1. Starting at $x_0 = 4$, where is the particle at $t = 1$?\n2. Under a smooth, bounded-derivative $u_t(x)$, can two distinct starting points $x_0 \\neq y_0$ ever merge at the same location in finite time? Explain intuitively.",
+        "placeholder": "Compute X_1 and explain whether trajectories can merge...",
+        "rubric": {
+          "intuition": "4p: Trajectories can never cross or merge because ODE uniqueness means every (point, time) has a single velocity arrow, making time-reversal unique (invertible diffeomorphism).",
+          "math": "4p: Solving dX_t/dt = -2 X_t gives X_t = 4 e^{-2t}, so X_1 = 4 e^{-2} approx 0.54.",
+          "clarity": "2p: Clear and internally consistent."
+        }
+      }
+    },
+    {
+      "id": "room-2",
+      "index": 2,
+      "short_title": "Euler & Stability",
+      "title": "Euler Steps, Overshoot, and Flow Models",
+      "subtitle": "Turning a neural vector field into a sampling loop — and the step-size cliff where Euler blows up",
+      "visual": "euler_step",
+      "animation": {
+        "src": "/static/samples/flow-matching-en/room2_euler.mp4",
+        "title": "Euler Stability Regimes · Smooth vs Oscillate vs Blow-Up",
+        "caption": "Manim · Each Euler step scales position by (1 - 2h): smooth decay for h < 0.5, sign-flipping overshoot for 0.5 < h < 1, divergence for h > 1."
+      },
+      "rigor_label": "Math",
+      "concept_core": "Numerical ODE simulation with Euler X_{t+h} = X_t + h u_t(X_t). On u(x) = -2x, multiplier (1 - 2h) is smooth for h < 0.5, oscillates for 0.5 < h < 1, blows up for h > 1. Flow Models parameterize u_t^theta rather than psi_1^theta directly because local velocities compose into arbitrary diffeomorphisms without invertibility constraints.",
+      "lesson_md": "### When no closed-form integral exists\n\nFor a neural network vector field $u_t^\\theta(x)$, we cannot solve $\\psi_t$ on paper. Instead we divide $[0, 1]$ into $n$ steps of size $h = 1/n$ and walk along straight tangents (**Euler's method**):\n\n$$X_{t+h} = X_t + h\\, u_t^\\theta(X_t)$$\n\n### The step-size trap on $u(x) = -2x$\n\nEach Euler step multiplies position by $(1 - 2h)$. Look closely at the three regimes:\n\n- **$h < 0.50$:** $(1 - 2h) \\in (0, 1)$ — smooth monotone decay hugging the exact curve $e^{-2t}$.\n- **$0.50 < h < 1.00$:** $(1 - 2h) \\in (-1, 0)$ — each step overshoots past zero and flips sign, oscillating inward.\n- **$h > 1.00$:** $|1 - 2h| > 1$ — every step amplifies the magnitude, making the trajectory **blow up to infinity**.\n\n### Why Flow Models learn $u_t^\\theta$ instead of $\\psi_1^\\theta$\n\nDirectly parameterizing a single-step invertible map $\\psi_1^\\theta$ forces rigid architectural constraints (like coupling layers in normalizing flows). Parameterizing the local velocity field $u_t^\\theta$ lets us use any unconstrained neural network (U-Net or DiT) and still obtain a smooth, flexible transport map via ODE integration.",
+      "seed_question": {
+        "id": "q-fm-r2-seed",
+        "attempt_num": 1,
+        "angle": "Euler blow-up threshold + why Flow Models learn u_t",
+        "rigor_label": "Math",
+        "prompt_md": "For $u(x) = -2x$, above what step size $h$ does Euler's method diverge instead of decaying, and why do Flow Models parameterize the velocity field $u_t^\\theta$ instead of directly learning the final map $\\psi_1^\\theta$?",
+        "placeholder": "Derive the divergence threshold and explain why u_t^theta is preferred...",
+        "rubric": {
+          "intuition": "4p: Learning local velocity u_t^theta removes rigid invertibility/Jacobian constraints on the neural architecture (any U-Net/Transformer works) while ODE integration composes a rich transport map.",
+          "math": "4p: Each step multiplies by (1 - 2h); divergence happens when |1 - 2h| > 1, i.e., h > 1.0 (oscillation begins at h > 0.5).",
+          "clarity": "2p: Clear and consistent."
+        }
+      }
+    },
+    {
+      "id": "room-3",
+      "index": 3,
+      "short_title": "Brownian & √h",
+      "title": "Brownian Motion and the √h Scaling Law",
+      "subtitle": "Why independent noise adds variances rather than standard deviations",
+      "visual": "brownian_scale",
+      "animation": {
+        "src": "/static/samples/flow-matching-en/room3_brownian.mp4",
+        "title": "Scaling Law · Why Only √h Survives n → ∞",
+        "caption": "Manim · Refining step count n from 16 → 64 → 220 collapses h-scaled noise to zero, explodes unscaled noise, and preserves Var(W_1) = 1 under √h."
+      },
+      "rigor_label": "Math",
+      "concept_core": "Independent zero-mean Gaussian kicks add variances linearly. Over n = 1/h steps, scaling each kick by s(h) yields Var(W_1) = n * s(h)^2. Setting s(h) = sqrt(h) makes Var(W_1) = 1 invariant to step size h, giving continuous-time Brownian motion W_{t+h} = W_t + sqrt(h) eps_t.",
+      "lesson_md": "### Adding noise without vanishing or exploding\n\nDiffusion models add stochastic kicks to the ODE, turning it into an SDE. Suppose we divide $[0, 1]$ into $n$ steps of length $h = 1/n$ and inject independent Gaussian noise $\\epsilon_t \\sim \\mathcal{N}(0, 1)$ at every step:\n\n$$W_{t+h} = W_t + \\sqrt{h}\\,\\epsilon_t$$\n\n### Why $\\sqrt{h}$ instead of $h$?\n\nDeterministic drift adds **linearly** in step size ($n \\times h = 1$). Independent random kicks cancel each other out half the time, so what adds linearly is **variance**, not amplitude:\n\n$$\\mathrm{Var}(W_1) = \\sum_{i=1}^{n} \\mathrm{Var}\\big(s(h)\\,\\epsilon_i\\big) = n \\cdot s(h)^2 = \\frac{s(h)^2}{h}$$\n\n- If $s(h) = h$: $\\mathrm{Var}(W_1) = h \\to 0$ — the randomness completely **vanishes** in the continuous limit.\n- If $s(h) = 1$: $\\mathrm{Var}(W_1) = n \\to \\infty$ — the path **explodes** as you refine steps.\n- If $s(h) = \\sqrt{h}$: $\\mathrm{Var}(W_1) = n \\cdot h = 1$ — **invariant to discretization**, giving true Brownian motion.",
+      "seed_question": {
+        "id": "q-fm-r3-seed",
+        "attempt_num": 1,
+        "angle": "Variance addition vs drift scaling in continuous limit",
+        "rigor_label": "Math",
+        "prompt_md": "When simulating Brownian motion over $t \\in [0, 1]$ with $n = 1/h$ steps:\n\n1. Why does scaling each independent Gaussian kick by $h$ make the noise vanish as $n \\to \\infty$?\n2. Why is $\\sqrt{h}$ the unique scaling that keeps the continuous-time limit non-trivial?",
+        "placeholder": "Explain variance addition across n independent steps...",
+        "rubric": {
+          "intuition": "4p: Independent random kicks partially cancel so variance (squared amplitude), not standard deviation, sums across steps.",
+          "math": "4p: Var(W_1) = n * s(h)^2. With s(h) = h, Var = n * h^2 = h -> 0; with s(h) = sqrt(h), Var = n * h = 1 independent of n.",
+          "clarity": "2p: Clear and consistent."
+        }
+      }
+    }
+  ],
+  "boss": {
+    "title": "Flow Matching · 3-Phase Bloom Boss",
+    "phases": [
+      {
+        "id": "phase-1",
+        "bloom_label": "Phase 1 · Apply",
+        "title": "Ornstein-Uhlenbeck Discrete Stability",
+        "prompt_md": "Consider Euler-Maruyama discretization of the 1D Ornstein-Uhlenbeck SDE ($\\theta > 0, \\sigma > 0$):\n\n$$X_{t+h} = (1 - \\theta h) X_t + \\sigma\\sqrt{h}\\,\\epsilon_t, \\qquad \\epsilon_t \\sim \\mathcal{N}(0, 1)$$\n\n1. Derive the stationary variance $V_\\infty(h) = \\mathrm{Var}(X_t)$ and verify $\\lim_{h \\to 0} V_\\infty(h) = \\frac{\\sigma^2}{2\\theta}$.\n2. Above what critical step size $h$ does the variance diverge instead of reaching equilibrium?",
+        "placeholder": "Write the variance recurrence, h -> 0 limit, and critical step threshold...",
+        "rubric": "V_{t+h} = (1 - theta*h)^2 V_t + sigma^2 h. Setting V_{t+h} = V_t = V_inf gives V_inf(h) = sigma^2 / (2*theta - theta^2 * h), which converges to sigma^2 / (2*theta) as h -> 0. Stability requires |1 - theta*h| < 1, so variance diverges for h >= 2/theta."
+      },
+      {
+        "id": "phase-2",
+        "bloom_label": "Phase 2 · Transfer",
+        "title": "Wind-Tunnel Autonomous Micro-Drone",
+        "prompt_md": "An autonomous micro-drone flies from $t=0$ to $t=1$ guided by a smooth autopilot velocity field $u_t(x)$ plus random wind gusts of strength $\\sigma_t$.\n\nYou observe only the drone's final position $X_1$. Why can you uniquely recover its exact launch point $X_0$ when $\\sigma_t = 0$, and why does exact backtracking break down as soon as $\\sigma_t > 0$?",
+        "placeholder": "Contrast deterministic ODE invertibility against stochastic SDE collapse...",
+        "rubric": "When sigma_t = 0, the motion is a smooth ODE whose flow map is a unique invertible diffeomorphism (no trajectories merge), so running -u_t backward recovers X_0 exactly. When sigma_t > 0, random Brownian kicks allow many different starting positions X_0 to land at the same X_1, destroying pointwise invertibility."
+      },
+      {
+        "id": "phase-3",
+        "bloom_label": "Phase 3 · Evaluate",
+        "title": "Peer Review · Two Flawed Paper Claims",
+        "prompt_md": "A draft paper makes two claims. Expose the exact flaw in both:\n\n1. *\"Since Euler-Maruyama adds Gaussian noise at every step, reversing the trajectory from $X_1$ back to $X_0$ is trivial: just flip $h \\to -h$ in $X_{t+h} = X_t + h u_t(X_t) + \\sigma\\sqrt{h}\\epsilon_t$.\"*\n2. *\"Halving the step size from $h$ to $h/2$ cuts both the drift increment and the noise increment in half, keeping the signal-to-noise ratio per step constant.\"*",
+        "placeholder": "Refute both claims cleanly...",
+        "rubric": "1. Flipping h -> -h makes sqrt(-h) imaginary and you do not know the realized noise eps_t (and time-reversing an SDE requires the score function grad log p_t, not just -h). 2. Halving h cuts drift by 1/2 (O(h)) but cuts noise standard deviation only by 1/sqrt(2) (O(sqrt(h))), so per-step noise dominates drift more strongly as h shrinks."
+      }
+    ]
+  },
+  "state": {
+    "max_watched_sec": 0,
+    "video_completed": false,
+    "rooms_completed": false,
+    "passed_stops": {},
+    "room_progress": {},
+    "boss_phase_idx": 0,
+    "boss_defeated": false,
+    "boss_breaks": [],
+    "questions": [],
+    "frames": [],
+    "notebook_pages": [],
+    "vault_draft": null,
+    "vault_committed": false
+  }
+}
