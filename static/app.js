@@ -141,7 +141,7 @@ var ICONS = {
 };
 var modalTriggerEl = null;
 var view = 'watch';
-var activeRoomId = null, selectedBurnedId = null, roomBusy = false, roomVisKind = null;
+var activeRoomId = null, selectedBurnedId = null, roomBusy = false, roomVisKind = null, roomAnimSrc = null, roomVisMode = 'anim';
 var lastRenderedRoomId = null, lastGateSig = '', justEvalRoom = null, justUnlockedRoomId = null;
 var roomVisTarget = 0, roomVisVal = 0, roomVisRaf = null;
 var reducedMotion = function () { return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; };
@@ -286,7 +286,7 @@ function setLesson(d) {
   selected = new Set(S.frames.map(function (f) { return f.filename; }));
   draft = S.vault_draft || null;
   pauseOpen = false; pauseStop = null; finishing = false; activeQid = null;
-  selectedBurnedId = null; roomBusy = false; roomVisKind = null;
+  selectedBurnedId = null; roomBusy = false; roomVisKind = null; roomAnimSrc = null; roomVisMode = 'anim';
   lastRenderedRoomId = null; lastGateSig = ''; justEvalRoom = null; justUnlockedRoomId = null;
   if (roomVisRaf) { cancelAnimationFrame(roomVisRaf); roomVisRaf = null; }
   $('pausePanel').hidden = true;
@@ -471,18 +471,21 @@ $('compileForm').onsubmit = function (e) {
 /* ---------- görünüm ---------- */
 function updateReadProgress() {
   var bar = $('readProgBar');
+  var sc = $('rmReadScroll');
   var st = $('vRooms');
   var top = $('top');
   if (!bar || !st || view !== 'rooms') {
     if (top) top.classList.remove('scrolled');
     return;
   }
-  if (top) top.classList.toggle('scrolled', st.scrollTop > 12);
-  var max = st.scrollHeight - st.clientHeight;
-  var ratio = max > 20 ? Math.min(1, Math.max(0, st.scrollTop / max)) : 0;
+  var el = (sc && sc.scrollHeight > sc.clientHeight + 20) ? sc : st;
+  if (top) top.classList.toggle('scrolled', el.scrollTop > 12);
+  var max = el.scrollHeight - el.clientHeight;
+  var ratio = max > 20 ? Math.min(1, Math.max(0, el.scrollTop / max)) : 0;
   bar.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
 }
 if ($('vRooms')) $('vRooms').addEventListener('scroll', updateReadProgress, { passive: true });
+if ($('rmReadScroll')) $('rmReadScroll').addEventListener('scroll', updateReadProgress, { passive: true });
 
 function setView(v) {
   if (v === 'boss' && !bossUnlocked()) v = homeView();
@@ -1047,7 +1050,8 @@ function renderRooms() {
     b.className = 'rm-step' + (r.id === room.id ? ' on' : '') + (isCleared ? ' cleared' : '') + (isFrontier ? ' frontier' : '') + (r.locked ? ' locked' : '') + (justClr ? ' just-cleared' : '') + (justUnl ? ' just-unlocked' : '');
     var shortT = r.short_title || (r.title || '').split(',')[0].slice(0, 22);
     var stIco = isCleared ? ICONS.check : r.locked ? ICONS.lock : ICONS.dot;
-    b.innerHTML = '<span class="st-ico">' + stIco + '</span><span class="st-num">' + r.index + '</span><span>' + esc(shortT) + '</span>';
+    var numStr = '/' + String(r.index).padStart(2, '0');
+    b.innerHTML = '<span class="rm-step-top"><span class="st-num">' + numStr + '</span><span class="st-ico">' + stIco + '</span></span><span class="st-lbl">' + esc(shortT) + '</span>';
     b.onclick = function () {
       if (r.locked) {
         toast('Clear the previous room with at least ' + (L.pass_threshold || 8) + '/10 first');
@@ -1057,7 +1061,8 @@ function renderRooms() {
         activeRoomId = r.id;
         selectedBurnedId = null;
         renderRooms();
-        var st = $('vRooms');
+        var sc = $('rmReadScroll'), st = $('vRooms');
+        if (sc) sc.scrollTop = 0;
         if (st) st.scrollTop = 0;
         updateReadProgress();
       }
@@ -1079,9 +1084,10 @@ function renderRooms() {
   var isCleared = !!room.cleared || !!rp.cleared;
   var thr = L.pass_threshold || 8;
   var refTxt = L.source_ref || '';
+  if ($('rmIdx')) $('rmIdx').textContent = 'ROOM /' + String(room.index).padStart(2, '0');
   $('rmRef').textContent = refTxt;
   if ($('rmClearedTag')) $('rmClearedTag').hidden = !isCleared;
-  if ($('rmMetaLine')) $('rmMetaLine').hidden = !refTxt && !isCleared;
+  if ($('rmMetaLine')) $('rmMetaLine').hidden = false;
   $('rmTitle').textContent = room.title || '';
   $('rmSub').textContent = room.subtitle || '';
   setRich($('rmProse'), room.lesson_md || '');
@@ -1089,6 +1095,7 @@ function renderRooms() {
   var blinded = !!(rp.active_question && !isCleared);
   $('rmRead').classList.toggle('blinded', blinded);
   $('rmBlind').hidden = !blinded;
+  if ($('rmGate')) $('rmGate').classList.toggle('live-trial', blinded);
 
   var roomChanged = lastRenderedRoomId !== room.id;
   lastRenderedRoomId = room.id;
@@ -1098,7 +1105,7 @@ function renderRooms() {
     if (gt) { gt.classList.remove('entering'); void gt.offsetWidth; gt.classList.add('entering'); }
   }
 
-  setupRoomVisual(room.visual || null);
+  setupRoomVisual(room.visual || null, room.animation || null, blinded);
   renderRoomGate(room, rp, thr);
   justEvalRoom = null;
   justUnlockedRoomId = null;
@@ -1174,8 +1181,14 @@ function renderRoomGate(room, rp, thr) {
     go.type = 'button';
     go.className = 'pill';
     if (nextRm) {
-      go.innerHTML = 'Next: Room ' + nextRm.index + ' <span class="arr" aria-hidden="true">→</span>';
-      go.onclick = function () { activeRoomId = nextRm.id; selectedBurnedId = null; renderRooms(); var st = $('vRooms'); if (st) st.scrollTop = 0; updateReadProgress(); };
+      go.innerHTML = 'Next: Room ' + String(nextRm.index).padStart(2, '0') + ' <span class="arr" aria-hidden="true">→</span>';
+      go.onclick = function () {
+        activeRoomId = nextRm.id; selectedBurnedId = null; renderRooms();
+        var sc = $('rmReadScroll'), st = $('vRooms');
+        if (sc) sc.scrollTop = 0;
+        if (st) st.scrollTop = 0;
+        updateReadProgress();
+      };
     } else {
       go.innerHTML = S.boss_defeated ? 'Notebook <span class="arr" aria-hidden="true">→</span> Notes' : 'Enter Bloom Boss <span class="arr" aria-hidden="true">→</span>';
       go.onclick = function () { setView(S.boss_defeated ? 'vault' : 'boss'); };
@@ -1405,9 +1418,9 @@ function renderRoomGate(room, rp, thr) {
   var rules = document.createElement('ul');
   rules.className = 'rm-rules';
   rules.innerHTML =
-    '<li><i></i><span>The lesson is <b>hidden</b> once the trial starts (closed book).</span></li>' +
-    '<li><i></i><span>Pass threshold <b>' + esc(thr) + '/10</b> · tests mechanism, not keywords.</span></li>' +
-    '<li><i></i><span>Below threshold <b>burns</b> the question; debrief and draw a fresh angle.</span></li>';
+    '<li><em>/01</em><span>Lesson is <b>veiled</b> the moment the gate opens (closed book).</span></li>' +
+    '<li><em>/02</em><span>Threshold <b>' + esc(thr) + '/10</b> — judged on mechanism, never keyword matching.</span></li>' +
+    '<li><em>/03</em><span>Misses <b>burn</b> the question; debrief your gap and draw a fresh angle.</span></li>';
   body.appendChild(rules);
 
   var startBtn = document.createElement('button');
@@ -1471,40 +1484,130 @@ var KNOWN_VISUALS = {
   ou_equilibrium: true
 };
 
-function setupRoomVisual(kind) {
-  var box = $('rmVis');
-  if (!kind || !KNOWN_VISUALS[kind]) { box.hidden = true; roomVisKind = null; return; }
-  box.hidden = false;
-  var sl = $('rmSlider');
-  if (roomVisKind !== kind) {
-    roomVisKind = kind;
-    if (kind === 'sampling_space') {
-      $('rmVisTitle').textContent = '2D toy space · Noise (p_init) to data islands (p_data)';
-      $('rmSliderLab').textContent = 'Time t';
-      sl.min = '0'; sl.max = '100'; sl.step = '1'; sl.value = '45';
-    } else if (kind === 'flow_field') {
-      $('rmVisTitle').textContent = 'Linear flow · u(x) = −2x';
-      $('rmSliderLab').textContent = 'Time t';
-      sl.min = '0'; sl.max = '100'; sl.step = '1'; sl.value = '35';
-    } else if (kind === 'euler_step') {
-      $('rmVisTitle').textContent = 'Euler step vs exact curve · u(x) = −2x';
-      $('rmSliderLab').textContent = 'Step size h';
-      sl.min = '10'; sl.max = '125'; sl.step = '5'; sl.value = '25';
-    } else if (kind === 'brownian_scale') {
-      $('rmVisTitle').textContent = 'Scaling test: h vs √h vs 1';
-      $('rmSliderLab').textContent = 'Steps n';
-      sl.min = '10'; sl.max = '300'; sl.step = '10'; sl.value = '80';
-    } else if (kind === 'ou_equilibrium') {
-      $('rmVisTitle').textContent = 'Ornstein-Uhlenbeck · θ = 0.5';
-      $('rmSliderLab').textContent = 'Noise σ';
-      sl.min = '0'; sl.max = '200'; sl.step = '5'; sl.value = '70';
-    }
-    roomVisTarget = parseFloat(sl.value || '0');
-    roomVisVal = roomVisTarget;
-  } else {
-    roomVisTarget = parseFloat(sl.value || '0');
+function setRoomVisMode(mode, blinded) {
+  var hasAnim = !!roomAnimSrc;
+  var hasLab = !!(roomVisKind && KNOWN_VISUALS[roomVisKind]);
+  if (mode === 'anim' && !hasAnim) mode = 'lab';
+  if (mode === 'lab' && !hasLab) mode = 'anim';
+  roomVisMode = mode;
+  var modesEl = $('rmVisModes');
+  if (modesEl) {
+    modesEl.hidden = !(hasAnim && hasLab);
+    modesEl.setAttribute('data-mode', mode);
   }
-  drawRoomVisual(roomVisVal);
+  if ($('rmModeAnim')) {
+    $('rmModeAnim').classList.toggle('on', mode === 'anim');
+    $('rmModeAnim').setAttribute('aria-selected', String(mode === 'anim'));
+  }
+  if ($('rmModeLab')) {
+    $('rmModeLab').classList.toggle('on', mode === 'lab');
+    $('rmModeLab').setAttribute('aria-selected', String(mode === 'lab'));
+  }
+  if ($('rmAnimPane')) $('rmAnimPane').hidden = mode !== 'anim';
+  if ($('rmLabPane')) $('rmLabPane').hidden = mode !== 'lab';
+  var vid = $('rmVideo');
+  if (vid) {
+    if (mode === 'anim' && hasAnim && !blinded && !reducedMotion()) {
+      var pr = vid.play();
+      if (pr && pr.catch) pr.catch(function () { /* autoplay guard */ });
+      if ($('rmAnimToggle')) $('rmAnimToggle').textContent = 'Pause';
+    } else {
+      try { vid.pause(); } catch (e) { /* yok */ }
+      if ($('rmAnimToggle')) $('rmAnimToggle').textContent = 'Play';
+    }
+  }
+  if (mode === 'lab' && hasLab) requestAnimationFrame(function () { drawRoomVisual(roomVisVal); });
+}
+
+if ($('rmModeAnim')) $('rmModeAnim').onclick = function () { setRoomVisMode('anim', $('rmRead') && $('rmRead').classList.contains('blinded')); };
+if ($('rmModeLab')) $('rmModeLab').onclick = function () { setRoomVisMode('lab', $('rmRead') && $('rmRead').classList.contains('blinded')); };
+if ($('rmAnimToggle')) $('rmAnimToggle').onclick = function () {
+  var vid = $('rmVideo');
+  if (!vid) return;
+  if (vid.paused) {
+    var pr = vid.play();
+    if (pr && pr.catch) pr.catch(function () { /* yok */ });
+    this.textContent = 'Pause';
+  } else {
+    vid.pause();
+    this.textContent = 'Play';
+  }
+};
+if ($('rmAnimReplay')) $('rmAnimReplay').onclick = function () {
+  var vid = $('rmVideo');
+  if (!vid) return;
+  vid.currentTime = 0;
+  var pr = vid.play();
+  if (pr && pr.catch) pr.catch(function () { /* yok */ });
+  if ($('rmAnimToggle')) $('rmAnimToggle').textContent = 'Pause';
+};
+
+function setupRoomVisual(kind, anim, blinded) {
+  var box = $('rmVis');
+  var hasLab = !!(kind && KNOWN_VISUALS[kind]);
+  var hasAnim = !!(anim && anim.src);
+  if (!hasLab && !hasAnim) {
+    box.hidden = true;
+    roomVisKind = null;
+    roomAnimSrc = null;
+    return;
+  }
+  box.hidden = false;
+
+  var roomSwitched = false;
+  if (hasAnim) {
+    if (roomAnimSrc !== anim.src) {
+      roomAnimSrc = anim.src;
+      roomSwitched = true;
+      var vid = $('rmVideo');
+      if (vid) { vid.src = anim.src; vid.load(); }
+    }
+    if ($('rmAnimTitle')) $('rmAnimTitle').textContent = anim.title || 'Concept animation';
+    if ($('rmAnimCap')) {
+      $('rmAnimCap').textContent = anim.caption || '';
+      $('rmAnimCap').hidden = !anim.caption;
+    }
+  } else {
+    roomAnimSrc = null;
+  }
+
+  var sl = $('rmSlider');
+  if (hasLab) {
+    if (roomVisKind !== kind) {
+      roomVisKind = kind;
+      roomSwitched = true;
+      if (kind === 'sampling_space') {
+        $('rmVisTitle').textContent = '2D toy space · Noise (p_init) to data islands (p_data)';
+        $('rmSliderLab').textContent = 'Time t';
+        sl.min = '0'; sl.max = '100'; sl.step = '1'; sl.value = '45';
+      } else if (kind === 'flow_field') {
+        $('rmVisTitle').textContent = 'Linear flow · u(x) = −2x';
+        $('rmSliderLab').textContent = 'Time t';
+        sl.min = '0'; sl.max = '100'; sl.step = '1'; sl.value = '35';
+      } else if (kind === 'euler_step') {
+        $('rmVisTitle').textContent = 'Euler step vs exact curve · u(x) = −2x';
+        $('rmSliderLab').textContent = 'Step size h';
+        sl.min = '10'; sl.max = '125'; sl.step = '5'; sl.value = '25';
+      } else if (kind === 'brownian_scale') {
+        $('rmVisTitle').textContent = 'Scaling test: h vs √h vs 1';
+        $('rmSliderLab').textContent = 'Steps n';
+        sl.min = '10'; sl.max = '300'; sl.step = '10'; sl.value = '80';
+      } else if (kind === 'ou_equilibrium') {
+        $('rmVisTitle').textContent = 'Ornstein-Uhlenbeck · θ = 0.5';
+        $('rmSliderLab').textContent = 'Noise σ';
+        sl.min = '0'; sl.max = '200'; sl.step = '5'; sl.value = '70';
+      }
+      roomVisTarget = parseFloat(sl.value || '0');
+      roomVisVal = roomVisTarget;
+    } else {
+      roomVisTarget = parseFloat(sl.value || '0');
+    }
+  } else {
+    roomVisKind = null;
+  }
+
+  var targetMode = roomSwitched ? (hasAnim ? 'anim' : 'lab') : roomVisMode;
+  setRoomVisMode(targetMode, !!blinded);
 }
 
 function stepRoomVis() {
