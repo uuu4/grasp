@@ -4,6 +4,8 @@
 
 Grasp is a local, topic-agnostic **active-recall learning engine** that refuses to let you fake understanding. Instead of passive summaries, podcasts, or multiple-choice quizzes, Grasp turns any topic, PDF, notes, or YouTube lecture into **roguelike closed-book mastery rooms**, **pre-reveal prediction stops**, **3-phase Bloom's Taxonomy Boss fights**, and **atomic Markdown study notes**.
 
+![Grasp Demo — Closed-book gates, burned questions, fresh angles, live visuals, and 3-phase Bloom Boss](assets/demo.gif)
+
 Works for anything: computer science, math, physics, medicine, biology, law, economics, history, or your own course PDFs. The UI is in English; generated lessons, grading, discussions, and notes automatically match whatever language you write in.
 
 ---
