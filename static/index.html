@@ -319,7 +319,7 @@
       <button class="qd-close" id="createClose" type="button" aria-label="Close">×</button>
     </div>
 
-    <div class="modal-tabs" role="tablist">
+    <div class="modal-tabs" id="createTabs" role="tablist" data-active="room">
       <button type="button" class="mtab on" id="tabRoom" role="tab" aria-selected="true">Room Lesson (Topic / PDF)</button>
       <button type="button" class="mtab" id="tabYt" role="tab" aria-selected="false">YouTube Lecture</button>
     </div>
@@ -344,7 +344,7 @@
       <div class="mform-foot">
         <div class="seg-wrap">
           <span class="lab">Rooms</span>
-          <div class="seg" id="roomCountSeg" role="radiogroup" aria-label="Number of rooms">
+          <div class="seg" id="roomCountSeg" role="radiogroup" aria-label="Number of rooms" data-idx="1">
             <button type="button" data-n="3">3</button>
             <button type="button" data-n="4" class="on">4</button>
             <button type="button" data-n="5">5</button>
@@ -375,7 +375,7 @@
 <aside class="qdrawer" id="qDrawer" hidden aria-label="Question park and discussion">
   <div class="qd-head">
     <div class="qd-hl">
-      <button class="qd-back" id="qdBack" type="button" hidden>← Questions</button>
+      <button class="qd-back" id="qdBack" type="button" hidden><span class="arr-l" aria-hidden="true">←</span> Questions</button>
       <span class="qd-title" id="qdTitle">Question park</span>
     </div>
     <button class="qd-close" id="qdClose" type="button" aria-label="Close">×</button>
