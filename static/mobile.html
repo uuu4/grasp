@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0E0F12">
+<title>Grasp · Defter</title>
+<style>
+:root{--bg:#0E0F12;--fg:#EAE7E0;--mute:#7E7B74;--line:rgba(234,231,224,.10);--green:#47B881;--amber:#DCA03C;--red:#D9534F}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+html,body{min-height:100%;background:var(--bg)}
+body{color:var(--fg);font:16px/1.5 -apple-system,"Helvetica Neue",Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;padding:max(22px,env(safe-area-inset-top)) 22px max(22px,env(safe-area-inset-bottom))}
+.brand{font-size:12px;letter-spacing:.08em;color:var(--mute)}
+.brand b{color:var(--fg);font-weight:400;opacity:.85}
+.mid{flex:1;min-width:0;width:100%;max-width:480px;margin:0 auto;display:flex;flex-direction:column;justify-content:center;gap:34px;padding:24px 0}
+.shoot{display:grid;place-items:center;max-width:100%;width:100%;min-height:42vh;border:1px solid rgba(234,231,224,.22);border-radius:22px;font-size:26px;letter-spacing:-.01em;text-align:center;padding:24px;cursor:pointer;transition:background .2s;-webkit-tap-highlight-color:transparent}
+.shoot:active{background:rgba(234,231,224,.06)}
+.shoot input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.shoot small{display:block;margin-top:10px;font-size:13px;color:var(--mute);letter-spacing:.02em}
+.shoot.busy{opacity:.6}
+ul{list-style:none;display:grid;gap:2px}
+li{display:flex;align-items:center;gap:14px;padding:11px 0;border-top:1px solid var(--line);font-size:14px}
+li img{width:44px;height:44px;border-radius:5px;object-fit:cover;background:#050506;flex:none}
+li .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mute)}
+li .st{flex:none;font-size:15px;color:var(--mute)}
+li.ok .st{color:var(--green)}
+li.err .st{color:var(--red)}
+li.wait .st::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--amber);animation:p 1.2s infinite}
+@keyframes p{50%{opacity:.25}}
+.msg{font-size:13px;color:var(--mute);min-height:20px}
+.msg.err{color:var(--red)}
+</style>
+</head>
+<body>
+<p class="brand"><b>grasp</b> <span id="ln"></span></p>
+<div class="mid">
+  <label class="shoot" id="shoot">
+    <input type="file" id="file" accept="image/*" capture="environment" multiple>
+    <span>Defter sayfası çek<small id="sub">Fotoğraf bilgisayara anında gider</small></span>
+  </label>
+  <div>
+    <p class="msg" id="msg" aria-live="polite"></p>
+    <ul id="list"></ul>
+  </div>
+</div>
+<script>
+(function(){
+  var $ = function(i){ return document.getElementById(i); };
+  var m = location.pathname.match(/\/m\/([A-Za-z0-9_-]+)/);
+  var id = m && m[1];
+  var done = 0;
+
+  function say(t, err){ $('msg').textContent = t || ''; $('msg').className = 'msg' + (err ? ' err' : ''); }
+  function row(name, thumb){
+    var li = document.createElement('li');
+    li.className = 'wait';
+    li.innerHTML = '<img alt=""><span class="nm"></span><span class="st"></span>';
+    if(thumb) li.querySelector('img').src = thumb; else li.querySelector('img').hidden = true;
+    li.querySelector('.nm').textContent = name;
+    $('list').insertBefore(li, $('list').firstChild);
+    return li;
+  }
+  function mark(li, ok, text){
+    li.className = ok ? 'ok' : 'err';
+    li.querySelector('.st').textContent = ok ? '✓' : (text || '×');
+  }
+  function compress(file, max){
+    return new Promise(function(res, rej){
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function(){
+        var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, max / Math.max(w, h));
+        w = Math.round(w * k); h = Math.round(h * k);
+        var c = document.createElement('canvas'); c.width = w; c.height = h;
+        var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        res(c.toDataURL('image/jpeg', 0.85));
+      };
+      img.onerror = function(){ URL.revokeObjectURL(url); rej(new Error('Görsel okunamadı')); };
+      img.src = url;
+    });
+  }
+  function post(data, name){
+    return fetch('/api/lessons/' + id + '/notebook', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({data_url: data, filename: name})
+    }).then(function(r){
+      return r.json().catch(function(){ return null; }).then(function(d){
+        if(!r.ok) throw new Error((d && d.error) || ('Hata ' + r.status));
+        return d;
+      });
+    });
+  }
+
+  if(!id){ say('Geçersiz bağlantı. Ekrandaki QR kodu yeniden okut.', true); $('shoot').style.display = 'none'; return; }
+
+  fetch('/api/lessons/' + id).then(function(r){ return r.ok ? r.json() : Promise.reject(); }).then(function(d){
+    $('ln').textContent = '· ' + (d.short_name || d.title || '');
+    var pages = (d.state && d.state.notebook_pages) || [];
+    done = pages.length;
+    pages.slice().reverse().forEach(function(p){
+      var li = row(p.original_name || p.filename, p.url); mark(li, true);
+    });
+    if(done) say(done + ' sayfa yüklendi');
+  }).catch(function(){ say('Ders bulunamadı. Ekrandaki QR kodu yeniden okut.', true); });
+
+  $('file').onchange = function(){
+    var files = Array.prototype.slice.call(this.files);
+    this.value = '';
+    if(!files.length) return;
+    $('shoot').classList.add('busy');
+    say('Gönderiliyor...');
+    files.reduce(function(p, f){
+      return p.then(function(){
+        var li = row(f.name || 'sayfa.jpg');
+        return compress(f, 1800).then(function(data){
+          li.querySelector('img').src = data; li.querySelector('img').hidden = false;
+          return post(data, f.name || 'sayfa.jpg');
+        }).then(function(){ done++; mark(li, true); })
+          .catch(function(e){ mark(li, false); say(e.message, true); });
+      });
+    }, Promise.resolve()).then(function(){
+      $('shoot').classList.remove('busy');
+      if(!$('msg').classList.contains('err')) say(done + ' sayfa bilgisayara gitti');
+      $('sub').textContent = 'Bir sayfa daha çekebilirsin';
+    });
+  };
+})();
+</script>
+</body>
+</html>

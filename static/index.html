@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Grasp · Grasp of Knowledge</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="/static/style.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script defer src="/static/app.js"></script>
+</head>
+<body>
+
+<header class="top" id="top">
+  <button class="brand" id="brandBtn" aria-haspopup="true" aria-expanded="false">
+    <span class="wm">grasp</span><span class="sep" id="lessonSep" hidden>·</span><span class="ln" id="lessonName"></span>
+  </button>
+  <div class="menu" id="menu" hidden>
+    <ul id="lessonList"></ul>
+    <button class="menu-new" id="newRoomBtn" type="button">+ Yeni Oda dersi oluştur</button>
+    <form id="roomCompileForm" class="room-compile" hidden>
+      <input id="roomTopic" type="text" placeholder="Konu (ör. Sanal Bellek, CRISPR, Bayes)" autocomplete="off" aria-label="Ders konusu">
+      <textarea id="roomSource" rows="2" placeholder="İsteğe bağlı: not, makale özeti veya kapsam..." aria-label="Kaynak metin"></textarea>
+      <div class="rc-row">
+        <label class="rc-file">
+          <input id="roomFile" type="file" accept=".pdf,.md,.txt,text/plain,text/markdown,application/pdf">
+          <span id="roomFileLbl">PDF / Not ekle</span>
+        </label>
+        <select id="roomCount" aria-label="Oda sayısı">
+          <option value="3">3 oda</option>
+          <option value="4" selected>4 oda</option>
+          <option value="5">5 oda</option>
+          <option value="6">6 oda</option>
+        </select>
+        <button class="pill sm" id="roomCompileGo" type="submit">Oluştur</button>
+      </div>
+    </form>
+    <p class="menu-note" id="roomCompileNote" aria-live="polite"></p>
+    <button class="menu-new" id="newBtn" type="button">+ Yeni YouTube dersi derle</button>
+    <form id="compileForm" hidden>
+      <input id="compileUrl" type="url" placeholder="YouTube bağlantısı" autocomplete="off" aria-label="YouTube bağlantısı">
+      <button class="pill sm" id="compileGo" type="submit">Derle</button>
+    </form>
+    <p class="menu-note" id="compileNote" aria-live="polite"></p>
+  </div>
+</header>
+
+<main>
+
+  <!-- Boş durum -->
+  <section class="stage center" id="vEmpty" hidden>
+    <div class="empty">
+      <h1 class="empty-title">Grasp of Knowledge</h1>
+      <p class="quiet">Herhangi bir konuyu Roguelike odalarla ya da YouTube dersini aktif tahminlerle kavra.</p>
+      <div class="empty-actions">
+        <button class="pill" id="emptyRoomBtn" type="button">Oda Dersi Oluştur</button>
+        <button class="ghost" id="emptyYtBtn" type="button">YouTube Dersi Derle</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Stage 1 + 2: İzle ve Tahmin Kilidi -->
+  <section class="stage center" id="vWatch" aria-label="İzleme">
+    <div class="cinema-shell" id="shell">
+      <div class="stage-grid" id="stageGrid">
+        <div class="player-box" id="playerBox">
+          <div id="player"></div>
+          <div class="shield" id="shield" role="button" tabindex="0" aria-label="Oynat veya duraklat"></div>
+          <div class="cover" id="cover"><span id="coverMsg">Hazırlanıyor</span></div>
+          <div class="shutter" id="shutter"></div>
+        </div>
+
+        <aside class="pause-panel" id="pausePanel" hidden aria-label="Tahmin kilidi">
+          <div class="pp-inner">
+            <p class="stamp" id="ppStamp"></p>
+            <div class="rich q" id="ppQ"></div>
+
+            <form id="ppForm" autocomplete="off">
+              <textarea id="ppText" rows="3" placeholder="Tahminin..." aria-label="Tahminin"></textarea>
+              <div class="conf">
+                <label for="ppConf">Eminlik <b id="ppConfV">50</b>%</label>
+                <input type="range" id="ppConf" min="10" max="100" step="5" value="50">
+              </div>
+              <div class="row">
+                <button class="pill" id="ppLock" type="submit" disabled>Kilitle</button>
+                <span class="note" id="ppNote" aria-live="polite"></span>
+              </div>
+            </form>
+
+            <div class="result" id="ppResult" hidden>
+              <div class="rich" id="ppFb"></div>
+              <div class="lookfor" id="ppWatchBox" hidden>
+                <p class="lab">İzlerken bak</p>
+                <div class="rich" id="ppWatch"></div>
+              </div>
+              <button class="pill" id="ppGo" type="button">Videoya devam et</button>
+            </div>
+
+            <button class="linkbtn" id="ppP0" type="button" aria-expanded="false">Perde 0</button>
+            <div class="drawer" id="ppDrawer" hidden>
+              <p class="lab" id="ppP0Title"></p>
+              <div class="rich" id="ppP0Md"></div>
+              <div class="flow" id="ppFlow" hidden>
+                <canvas id="ppCanvas" aria-label="İki boyutlu akış alanında ilerleyen nokta"></canvas>
+                <input type="range" id="ppT" min="0" max="100" value="0" aria-label="Zaman t">
+                <p class="lab" id="ppTLab">t = 0,00</p>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <div class="timeline" id="timeline">
+        <div class="ctl">
+          <button class="ib" id="playBtn" type="button" aria-label="Oynat veya duraklat" title="Oynat / duraklat (Space)">
+            <svg viewBox="0 0 12 12" width="12" height="12" id="playIcon"><path d="M3 1.5v9l7.5-4.5z" fill="currentColor"/></svg>
+          </button>
+          <button class="tb" id="backBtn15" type="button" title="15 sn geri (←)">−15s</button>
+          <button class="tb" id="fwdBtn15" type="button" title="15 sn ileri (→)">+15s</button>
+          <span class="time" id="timeTxt">0:00 / 0:00</span>
+          <button class="tb rate" id="rateBtn" type="button" title="Oynatma hızı">1×</button>
+        </div>
+        <div class="track" id="track">
+          <div class="fill" id="fill"></div>
+          <div class="stops" id="stops"></div>
+        </div>
+        <div class="end">
+          <button class="boss" id="bossBtn" type="button" aria-label="Boss kilitli"><span class="bi" id="bossIcon">🔒</span><span class="bl" id="bossLbl" hidden>Sis Kapısı · Boss'a gir</span></button>
+          <button class="tb fs" id="fsBtn" type="button" title="Tam ekran (F)">Tam ekran <kbd>F</kbd></button>
+        </div>
+      </div>
+
+      <div class="capture" id="capture">
+        <div class="qquick" id="qQuick" hidden>
+          <form id="qQuickForm" autocomplete="off">
+            <span class="lab" id="qQuickTs">0:00</span>
+            <input id="qQuickInput" type="text" placeholder="Aklına gelen soru... (Enter park et)" aria-label="Aklına gelen soru">
+            <button class="pill sm" id="qQuickSave" type="submit">Park et</button>
+          </form>
+        </div>
+        <div class="pop" id="pop" hidden></div>
+        <div class="cap-row">
+          <div class="cap-group" id="qGroup">
+            <button type="button" id="qBtn" title="Soru park et (Q)">Q</button>
+            <span class="dotsep">·</span>
+            <button type="button" id="qCount" title="Park edilen sorular">0</button>
+            <button type="button" id="qArrow" aria-label="Soru parkını aç" aria-expanded="false">
+              <svg viewBox="0 0 8 5" width="8" height="5"><path d="M1 4l3-3 3 3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+            </button>
+          </div>
+          <div class="cap-group" id="capGroup">
+            <button type="button" id="capBtn" title="Kare yakala (S)">S</button>
+            <span class="dotsep">·</span>
+            <button type="button" id="capCount" title="Yakalanan kareler">0</button>
+            <button type="button" id="capArrow" aria-label="Yakalanan kareleri aç" aria-expanded="false">
+              <svg viewBox="0 0 8 5" width="8" height="5"><path d="M1 4l3-3 3 3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Stage 1R: Roguelike Oda Modu -->
+  <section class="stage" id="vRooms" aria-label="Oda Modu" hidden>
+    <div class="room-shell">
+      <div class="rm-bar">
+        <div class="rm-steps" id="rmSteps" role="tablist" aria-label="Odalar"></div>
+        <div class="rm-bar-r">
+          <button class="boss" id="rmBossBtn" type="button" aria-label="Boss kilitli"><span class="bi" id="rmBossIcon">🔒</span><span class="bl" id="rmBossLbl">Boss</span></button>
+          <button class="rm-qbtn" id="rmQBtn" type="button" title="Soru parkını aç (Q)">Q · <span id="rmQCount">0</span></button>
+        </div>
+      </div>
+
+      <div class="rm-grid">
+        <article class="rm-read" id="rmRead">
+          <div class="rm-rhead">
+            <div class="rm-meta">
+              <span class="stamp" id="rmStamp">ODA 1 / 4</span>
+              <span class="rm-ref" id="rmRef"></span>
+            </div>
+            <h1 class="rm-title" id="rmTitle"></h1>
+            <p class="rm-sub" id="rmSub"></p>
+          </div>
+          <div class="rm-body-wrap">
+            <div class="rm-blind" id="rmBlind" hidden>
+              <span>Kapı denemesi açık · Anlatım gizlendi</span>
+            </div>
+            <div class="rm-body" id="rmBody">
+              <div class="rm-vis" id="rmVis" hidden>
+                <div class="rm-vis-top">
+                  <span class="lab" id="rmVisTitle"></span>
+                  <span class="rm-vis-num" id="rmVisNum"></span>
+                </div>
+                <canvas id="rmCanvas" aria-label="Etkileşimli kavram görseli"></canvas>
+                <div class="rm-vis-ctl">
+                  <label class="lab" for="rmSlider" id="rmSliderLab"></label>
+                  <input type="range" id="rmSlider" min="0" max="100" value="0">
+                </div>
+              </div>
+              <div class="rich rm-prose" id="rmProse"></div>
+            </div>
+          </div>
+        </article>
+
+        <aside class="rm-gate" id="rmGate" aria-label="Kapı sınavı">
+          <div class="rm-ghead">
+            <span class="stamp">KAPI SINAVI</span>
+            <span class="rm-gstat" id="rmGStat">Eşik ≥ 8/10</span>
+          </div>
+          <div class="rm-gbody" id="rmGBody"></div>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- Stage 3: Boss -->
+  <section class="stage center" id="vBoss" aria-label="Bloom Boss" hidden>
+    <div class="bossbox">
+      <div class="bars" id="bBars" aria-label="Boss fazları"></div>
+      <p class="phase" id="bPhase"></p>
+      <div class="arena" id="bArena"></div>
+    </div>
+  </section>
+
+  <!-- Stage 4: Notlar / Vault -->
+  <section class="stage" id="vVault" aria-label="Defterden Notlara" hidden>
+    <div class="vault">
+      <div class="vl">
+        <label class="drop" id="vDrop">
+          <input type="file" id="vFile" accept="image/*" multiple>
+          <span id="vDropTxt">Defter sayfanı buraya bırak<br><span class="lab">ya da seçmek için tıkla</span></span>
+        </label>
+        <div class="pages" id="vPages"></div>
+
+        <div class="qrrow">
+          <div class="qr" id="vQr" aria-label="Telefondan defter yüklemek için QR kodu"></div>
+          <div>
+            <p>Telefonla çek</p>
+            <p class="lab urlline" id="vUrl"></p>
+          </div>
+        </div>
+
+        <p class="lab sect" id="vFramesHead">Yakalanan kareler</p>
+        <div class="vframes" id="vFrames"></div>
+
+        <button class="ghost" id="vPrev" type="button">Not önizlemesi üret</button>
+        <p class="note" id="vNote" aria-live="polite"></p>
+      </div>
+
+      <div class="vr">
+        <div class="vtabs" id="vTabs" hidden>
+          <button type="button" class="on" data-tab="prev">Önizleme</button>
+          <button type="button" data-tab="raw">Markdown</button>
+        </div>
+        <div class="vout">
+          <p class="quiet" id="vEmptyOut">Not önizlemesi burada belirecek.</p>
+          <article class="md rich" id="vArticle" hidden></article>
+          <textarea id="vRaw" hidden spellcheck="false" aria-label="Ham Markdown"></textarea>
+        </div>
+        <div class="vcommit">
+          <span class="lab" id="vInfo"></span>
+          <button class="pill" id="vCommit" type="button" disabled>Notlara yaz</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <button class="return" id="returnBtn" type="button" hidden>← Videoya dön</button>
+</main>
+
+<aside class="qdrawer" id="qDrawer" hidden aria-label="Soru parkı ve tartışma">
+  <div class="qd-head">
+    <div class="qd-hl">
+      <button class="qd-back" id="qdBack" type="button" hidden>← Sorular</button>
+      <span class="qd-title" id="qdTitle">Soru parkı</span>
+    </div>
+    <button class="qd-close" id="qdClose" type="button" aria-label="Kapat">×</button>
+  </div>
+  <div class="qd-body" id="qdListWrap">
+    <form class="qd-add" id="qdAddForm" autocomplete="off">
+      <input id="qdAddInput" type="text" placeholder="Yeni soru park et..." aria-label="Yeni soru">
+      <button class="pill sm" type="submit">Ekle</button>
+    </form>
+    <div class="qd-list" id="qdList"></div>
+  </div>
+  <div class="qd-thread" id="qdThread" hidden>
+    <div class="qd-qhead">
+      <span class="lab" id="qdThreadTs"></span>
+      <p class="qd-qtext" id="qdThreadQ"></p>
+      <div class="qd-qact">
+        <button class="ghost sm" id="qdResolve" type="button">Çözüldü</button>
+        <button class="linkbtn inline" id="qdDel" type="button">Sil</button>
+      </div>
+    </div>
+    <div class="qd-msgs" id="qdMsgs"></div>
+    <form class="qd-reply" id="qdReplyForm" autocomplete="off">
+      <textarea id="qdReplyTxt" rows="2" placeholder="Tartışmayı derinleştir... (⌘/Ctrl + Enter)" aria-label="Devam sorusu"></textarea>
+      <div class="qd-rrow">
+        <span class="note" id="qdStatus" aria-live="polite"></span>
+        <button class="pill sm" id="qdSend" type="submit">Gönder</button>
+      </div>
+    </form>
+  </div>
+</aside>
+
+<div class="toast" id="toast" role="status"></div>
+</body>
+</html>

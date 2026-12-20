@@ -1,0 +1,12 @@
+# Personal runtime data & compiled lessons
+data/
+notes/
+
+# Local config & caches
+.env
+__pycache__/
+*.pyc
+.DS_Store
+
+# Internal design drafts
+tasarim/

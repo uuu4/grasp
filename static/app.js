@@ -1,0 +1,1925 @@
+(function () {
+'use strict';
+
+/* ---------- yardımcılar ---------- */
+var $ = function (id) { return document.getElementById(id); };
+var qs = new URLSearchParams(location.search);
+var PREVIEW = ['watch', 'rooms', 'pause', 'boss', 'vault'].indexOf(qs.get('preview_stage')) >= 0 ? qs.get('preview_stage') : null;
+var RATES = [1, 1.25, 1.5, 1.75, 2];
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function fmt(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h ? h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') : m + ':' + String(s).padStart(2, '0');
+}
+function api(path, body) {
+  var opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  return fetch(path, opt).then(function (r) {
+    return r.json().catch(function () { return null; }).then(function (d) {
+      if (!r.ok) throw new Error((d && d.error) || ('Hata ' + r.status));
+      return d;
+    });
+  });
+}
+
+var toastTimer;
+function toast(text) {
+  var el = $('toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2600);
+}
+
+/* ---------- Markdown + KaTeX ---------- */
+function inline(s, ctx) {
+  s = esc(s);
+  s = s.replace(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, function (m, name) {
+    return '<img src="' + mediaUrl(name.trim(), ctx) + '" alt="' + esc(name.trim()) + '">';
+  });
+  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, function (m, alt, src) {
+    var u = /^https?:|^\/media\//.test(src) ? src : mediaUrl(src.split('/').pop(), ctx);
+    return '<img src="' + u + '" alt="' + alt + '">';
+  });
+  s = s.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, function (m, a, b) { return '<span class="wl">' + (b || a) + '</span>'; });
+  s = s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+  s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, '$1<i>$2</i>');
+  return s;
+}
+function mediaUrl(name, ctx) {
+  if (!L) return '';
+  var f = (S.frames || []).filter(function (x) { return x.filename === name; })[0];
+  if (f) return f.url;
+  var n = (S.notebook_pages || []).filter(function (x) { return x.filename === name; })[0];
+  if (n) return n.url;
+  return '/media/' + L.id + '/frames/' + encodeURIComponent(name);
+}
+function mdToHtml(md, opts) {
+  opts = opts || {};
+  md = String(md || '');
+  if (opts.frontmatter) md = md.replace(/^\s*---\n[\s\S]*?\n---\s*\n?/, '');
+  var math = [];
+  md = md.replace(/\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$[^$\n]+?\$/g, function (m) {
+    math.push(m);
+    return '\u0000' + (math.length - 1) + '\u0000';
+  });
+  var lines = md.split('\n'), out = [], para = [], list = null, code = null;
+  function flushP() { if (para.length) { out.push('<p>' + inline(para.join(' ')) + '</p>'); para = []; } }
+  function flushL() { if (list) { out.push('</' + list + '>'); list = null; } }
+  lines.forEach(function (ln) {
+    if (code !== null) {
+      if (/^```/.test(ln)) { out.push('<pre>' + esc(code.join('\n')) + '</pre>'); code = null; } else code.push(ln);
+      return;
+    }
+    if (/^```/.test(ln)) { flushP(); flushL(); code = []; return; }
+    var h = ln.match(/^(#{1,4})\s+(.*)$/);
+    var li = ln.match(/^\s*([-*+]|\d+\.)\s+(.*)$/);
+    if (!ln.trim()) { flushP(); flushL(); return; }
+    if (h) { flushP(); flushL(); out.push('<h' + h[1].length + '>' + inline(h[2]) + '</h' + h[1].length + '>'); return; }
+    if (/^\s*(---|\*\*\*)\s*$/.test(ln)) { flushP(); flushL(); out.push('<hr>'); return; }
+    if (/^>\s?/.test(ln)) { flushP(); flushL(); out.push('<blockquote>' + inline(ln.replace(/^>\s?/, '')) + '</blockquote>'); return; }
+    if (li) {
+      flushP();
+      var kind = /\d/.test(li[1]) ? 'ol' : 'ul';
+      if (list !== kind) { flushL(); out.push('<' + kind + '>'); list = kind; }
+      out.push('<li>' + inline(li[2]) + '</li>');
+      return;
+    }
+    flushL();
+    para.push(ln.trim());
+  });
+  if (code !== null) out.push('<pre>' + esc(code.join('\n')) + '</pre>');
+  flushP(); flushL();
+  return out.join('\n').replace(/\u0000(\d+)\u0000/g, function (m, i) { return esc(math[+i]); });
+}
+var mathQueue = [], mathTries = 0, mathTimer = null;
+function renderMath(el) {
+  mathQueue.push(el);
+  flushMath();
+}
+function flushMath() {
+  if (!mathQueue.length) return;
+  if (typeof window.renderMathInElement === 'function') {
+    var q = mathQueue; mathQueue = [];
+    q.forEach(function (el) {
+      try {
+        window.renderMathInElement(el, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '\\[', right: '\\]', display: true },
+            { left: '\\(', right: '\\)', display: false },
+            { left: '$', right: '$', display: false }
+          ],
+          throwOnError: false
+        });
+      } catch (e) { /* KaTeX hatası ham metni bozmaz */ }
+    });
+    return;
+  }
+  if (mathTries++ < 50 && !mathTimer) {
+    mathTimer = setTimeout(function () { mathTimer = null; flushMath(); }, 200);
+  }
+}
+function setRich(el, md, opts) {
+  el.innerHTML = mdToHtml(md, opts);
+  renderMath(el);
+}
+window.addEventListener('load', function () { setTimeout(flushMath, 50); });
+
+/* ---------- durum ---------- */
+var L = null, S = null, lessons = [];
+var view = 'watch';
+var activeRoomId = null, selectedBurnedId = null, roomBusy = false, roomVisKind = null;
+var player = null, playerReady = false, ytLoading = false, ytCbs = [];
+var pauseOpen = false, pauseStop = null, rateIdx = 0, cur = 0, lastPost = 0, finishing = false;
+var pollT = null, vaultT = null, capturing = 0;
+var selected = new Set();
+var draft = null, draftTab = 'prev';
+
+function isRoomMode() { return !!L && L.mode === 'rooms'; }
+function homeView() { return isRoomMode() ? 'rooms' : 'watch'; }
+function roomsList() { return (L && L.rooms) || []; }
+function roomProgressMap() { return (S && S.room_progress) || {}; }
+function roomProgress(rid) {
+  var rp = roomProgressMap()[rid];
+  return rp || { cleared: false, active_question: null, burned: [], cleared_attempt: null };
+}
+function activeRoomObj() {
+  var list = roomsList();
+  return list.filter(function (r) { return r.id === activeRoomId; })[0] || list[0] || null;
+}
+function firstUnclearedRoom() {
+  var list = roomsList();
+  for (var i = 0; i < list.length; i++) {
+    if (!list[i].cleared && !roomProgress(list[i].id).cleared) return list[i];
+  }
+  return list[list.length - 1] || null;
+}
+function allRoomsCleared() {
+  var list = roomsList();
+  return list.length > 0 && list.every(function (r) { return !!r.cleared || !!roomProgress(r.id).cleared; });
+}
+function stops() { return (L && L.stops) || []; }
+function passedMap() { return (S && S.passed_stops) || {}; }
+function nextStop() {
+  var p = passedMap();
+  return stops().filter(function (s) { return !p[s.id]; })[0] || null;
+}
+function allPassed() { return !nextStop(); }
+function contentEnd() { return (L && (L.content_end_sec || L.duration_sec)) || 0; }
+function duration() {
+  var d = (L && L.duration_sec) || 0;
+  if (!d && player && player.getDuration) d = player.getDuration() || 0;
+  return d || 1;
+}
+function bossUnlocked() {
+  if (PREVIEW === 'boss' || PREVIEW === 'vault') return true;
+  if (isRoomMode()) return allRoomsCleared();
+  return !!L && allPassed() && !!S.video_completed;
+}
+function vaultUnlocked() { return PREVIEW === 'vault' || (!!S && !!S.boss_defeated); }
+
+function demoLesson() {
+  var mk = function (i, t) { return { id: 'stop-' + i, time_sec: t, time_label: fmt(t), short_title: 'Durak ' + i, prompt_md: 'Hocanın açıklayacağı mekanizmanın ana fikrini kendi sözlerinle tahmin et.', perde0_title: 'Önce sezgiyi kur', perde0_md: 'Önce büyük resmi somut bir örnekle kur, sonra ayrıntıyı üstüne ekle.', perde0_interactive: false }; };
+  return {
+    id: 'demo', mode: 'video', video_id: 'aqz-KE-bpKQ', title: 'Örnek ders', short_name: 'Örnek ders', duration_sec: 600, content_end_sec: 580,
+    vault_folder: 'General', lan_url: 'http://127.0.0.1:8765/m/demo',
+    stops: [mk(1, 60), mk(2, 180), mk(3, 320), mk(4, 450)],
+    boss: { title: 'Boss', phases: [
+      { id: 'phase-1', bloom_label: 'Faz 1 · Apply', title: 'Uygulama', prompt_md: 'Ana mekanizmayı somut bir sınır durumunda uygula.', placeholder: 'Cevabını yaz...' },
+      { id: 'phase-2', bloom_label: 'Faz 2 · Transfer', title: 'Transfer', prompt_md: 'Aynı prensibi farklı bir alana nasıl aktarırsın?', placeholder: 'Cevabını yaz...' },
+      { id: 'phase-3', bloom_label: 'Faz 3 · Evaluate', title: 'Değerlendirme', prompt_md: 'Verilen iddiadaki temel açığı yakala.', placeholder: 'Cevabını yaz...' }
+    ] },
+    state: { max_watched_sec: 0, video_completed: false, passed_stops: {}, boss_phase_idx: 0, boss_defeated: false, frames: [], notebook_pages: [] }
+  };
+}
+
+/* ---------- açılış ---------- */
+function init() {
+  api('/api/lessons').then(function (d) { return d.lessons || []; }, function () { return []; }).then(function (ls) {
+    lessons = ls;
+    renderMenu();
+    var id = qs.get('lesson');
+    try { id = id || localStorage.getItem('grasp.lesson'); } catch (e) { /* yok */ }
+    if (!lessons.some(function (l) { return l.id === id; })) id = lessons[0] && lessons[0].id;
+    if (id) return openLesson(id);
+    if (PREVIEW) return setLesson(demoLesson());
+    showEmpty();
+  });
+}
+function showEmpty() {
+  ['vWatch', 'vRooms', 'vBoss', 'vVault'].forEach(function (v) { $(v).hidden = true; });
+  $('vEmpty').hidden = false;
+  $('returnBtn').hidden = true;
+}
+function openLesson(id) {
+  return api('/api/lessons/' + encodeURIComponent(id)).then(setLesson).catch(function (e) {
+    toast(e.message);
+    if (!L) showEmpty();
+  });
+}
+function normalizeState(st) {
+  st = st || {};
+  st.passed_stops = st.passed_stops || {};
+  st.room_progress = st.room_progress || {};
+  st.frames = st.frames || [];
+  st.notebook_pages = st.notebook_pages || [];
+  st.questions = st.questions || [];
+  return st;
+}
+function setLesson(d) {
+  L = d; S = d.state = normalizeState(d.state);
+  try { localStorage.setItem('grasp.lesson', d.id); } catch (e) { /* yok */ }
+  $('vEmpty').hidden = true;
+  $('lessonName').textContent = d.short_name || d.title || '';
+  $('lessonSep').hidden = !$('lessonName').textContent;
+  selected = new Set(S.frames.map(function (f) { return f.filename; }));
+  draft = S.vault_draft || null;
+  pauseOpen = false; pauseStop = null; finishing = false; activeQid = null;
+  selectedBurnedId = null; roomBusy = false; roomVisKind = null;
+  $('pausePanel').hidden = true;
+  $('shell').classList.remove('paused');
+  closeQQuick(false); closeQDrawer();
+
+  if (isRoomMode()) {
+    if (player && playerReady && player.pauseVideo) { try { player.pauseVideo(); } catch (e) { /* yok */ } }
+    var reqRm = qs.get('room');
+    var targetRm = reqRm ? roomsList().filter(function (r) { return r.id === reqRm && !r.locked; })[0] : null;
+    var fur = firstUnclearedRoom();
+    activeRoomId = (targetRm && targetRm.id) || (fur && fur.id) || null;
+  } else {
+    activeRoomId = null;
+    buildStops();
+    updateTimeline(0);
+    renderCount();
+  }
+  renderQCount();
+  renderMenu();
+  var start = PREVIEW === 'boss' ? 'boss' : PREVIEW === 'vault' ? 'vault' : homeView();
+  setView(start);
+  if (!isRoomMode()) {
+    mountPlayer();
+    if (PREVIEW === 'pause') openPreviewPause();
+  }
+}
+
+/* ---------- üst menü ---------- */
+function renderMenu() {
+  var ul = $('lessonList');
+  ul.textContent = '';
+  lessons.forEach(function (l) {
+    var li = document.createElement('li');
+    var b = document.createElement('button');
+    b.type = 'button';
+    if (L && l.id === L.id) b.className = 'on';
+    var badge = l.boss_defeated ? 'kavrandı'
+      : l.mode === 'rooms' ? ((l.rooms_cleared || 0) + '/' + (l.rooms_total || 0) + ' oda')
+      : (l.stops_passed + '/' + l.stops_total);
+    b.innerHTML = '<span>' + esc(l.short_name || l.title) + '</span><small>' + esc(badge) + '</small>';
+    b.onclick = function () { closeMenu(); if (!L || l.id !== L.id) openLesson(l.id); };
+    li.appendChild(b);
+    ul.appendChild(li);
+  });
+}
+function closeMenu() { $('menu').hidden = true; $('brandBtn').setAttribute('aria-expanded', 'false'); }
+$('brandBtn').onclick = function (e) {
+  e.stopPropagation();
+  var open = $('menu').hidden;
+  $('menu').hidden = !open;
+  this.setAttribute('aria-expanded', String(open));
+};
+$('menu').onclick = function (e) { e.stopPropagation(); };
+var roomPendingFile = { name: '', text: '', pdf_b64: '' };
+function resetRoomFile() {
+  roomPendingFile = { name: '', text: '', pdf_b64: '' };
+  if ($('roomFile')) $('roomFile').value = '';
+  if ($('roomFileLbl')) $('roomFileLbl').textContent = 'PDF / Not ekle';
+}
+function openMenuWith(which) {
+  $('menu').hidden = false;
+  $('brandBtn').setAttribute('aria-expanded', 'true');
+  $('roomCompileForm').hidden = which !== 'room';
+  $('compileForm').hidden = which !== 'yt';
+  if (which === 'room') setTimeout(function () { $('roomTopic').focus(); }, 20);
+  if (which === 'yt') setTimeout(function () { $('compileUrl').focus(); }, 20);
+}
+if ($('emptyRoomBtn')) $('emptyRoomBtn').onclick = function (e) { e.stopPropagation(); openMenuWith('room'); };
+if ($('emptyYtBtn')) $('emptyYtBtn').onclick = function (e) { e.stopPropagation(); openMenuWith('yt'); };
+if ($('newRoomBtn')) $('newRoomBtn').onclick = function () {
+  $('compileForm').hidden = true;
+  $('roomCompileForm').hidden = !$('roomCompileForm').hidden;
+  if (!$('roomCompileForm').hidden) $('roomTopic').focus();
+};
+if ($('roomFile')) $('roomFile').onchange = function () {
+  var f = this.files && this.files[0];
+  if (!f) { resetRoomFile(); return; }
+  var isPdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
+  $('roomFileLbl').textContent = f.name.length > 18 ? (f.name.slice(0, 15) + '...') : f.name;
+  if (!$('roomTopic').value.trim()) {
+    $('roomTopic').value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+  }
+  var fr = new FileReader();
+  if (isPdf) {
+    fr.onload = function () { roomPendingFile = { name: f.name, text: '', pdf_b64: String(fr.result || '') }; };
+    fr.readAsDataURL(f);
+  } else {
+    fr.onload = function () { roomPendingFile = { name: f.name, text: String(fr.result || ''), pdf_b64: '' }; };
+    fr.readAsText(f);
+  }
+};
+if ($('roomCompileForm')) $('roomCompileForm').onsubmit = function (e) {
+  e.preventDefault();
+  var topic = $('roomTopic').value.trim();
+  var pasted = $('roomSource').value.trim();
+  var srcText = [pasted, roomPendingFile.text].filter(Boolean).join('\n\n');
+  if (!topic && !roomPendingFile.name) return;
+  var note = $('roomCompileNote');
+  $('roomCompileGo').disabled = true;
+  note.className = 'menu-note busy';
+  note.textContent = 'Odalar ve Bloom Boss derleniyor, bu 1-2 dakika sürebilir';
+  api('/api/compile-rooms', {
+    topic: topic,
+    source_text: srcText,
+    source_name: roomPendingFile.name,
+    source_pdf_b64: roomPendingFile.pdf_b64,
+    num_rooms: parseInt($('roomCount').value, 10) || 4
+  }).then(function (d) {
+    note.className = 'menu-note'; note.textContent = '';
+    $('roomTopic').value = ''; $('roomSource').value = ''; resetRoomFile();
+    $('roomCompileForm').hidden = true;
+    closeMenu();
+    return api('/api/lessons').then(function (r) { lessons = r.lessons || []; }, function () { }).then(function () { setLesson(d); });
+  }).catch(function (err) {
+    note.className = 'menu-note'; note.textContent = err.message;
+  }).then(function () { $('roomCompileGo').disabled = false; });
+};
+$('newBtn').onclick = function () {
+  if ($('roomCompileForm')) $('roomCompileForm').hidden = true;
+  $('compileForm').hidden = !$('compileForm').hidden;
+  if (!$('compileForm').hidden) $('compileUrl').focus();
+};
+$('compileForm').onsubmit = function (e) {
+  e.preventDefault();
+  var url = $('compileUrl').value.trim();
+  if (!url) return;
+  var note = $('compileNote');
+  $('compileGo').disabled = true;
+  note.className = 'menu-note busy';
+  note.textContent = 'Ders derleniyor, bu birkaç dakika sürebilir';
+  api('/api/compile', { url: url }).then(function (d) {
+    note.className = 'menu-note'; note.textContent = '';
+    $('compileUrl').value = ''; $('compileForm').hidden = true;
+    closeMenu();
+    return api('/api/lessons').then(function (r) { lessons = r.lessons || []; }, function () { }).then(function () { setLesson(d); });
+  }).catch(function (err) {
+    note.className = 'menu-note'; note.textContent = err.message;
+  }).then(function () { $('compileGo').disabled = false; });
+};
+
+/* ---------- görünüm ---------- */
+function setView(v) {
+  if (v === 'boss' && !bossUnlocked()) v = homeView();
+  if (v === 'vault' && !vaultUnlocked()) v = homeView();
+  if (v === 'watch' && isRoomMode()) v = 'rooms';
+  if (v === 'rooms' && !isRoomMode()) v = 'watch';
+  view = v;
+  $('vWatch').hidden = v !== 'watch';
+  $('vRooms').hidden = v !== 'rooms';
+  $('vBoss').hidden = v !== 'boss';
+  $('vVault').hidden = v !== 'vault';
+  $('returnBtn').hidden = (v === 'watch' || v === 'rooms');
+  $('returnBtn').textContent = isRoomMode() ? '← Odalara dön' : '← Videoya dön';
+  closePop();
+  if (v !== 'watch') {
+    if (fsEl()) exitFS();
+    if (player && playerReady && player.pauseVideo) { try { player.pauseVideo(); } catch (e) { /* yok */ } }
+  }
+  stopVaultPoll();
+  if (v === 'rooms') renderRooms();
+  if (v === 'boss') renderBoss();
+  if (v === 'vault') { renderVault(); startVaultPoll(); }
+  if (v === 'watch') { updateTimeline(cur); if (PREVIEW === 'pause' && !pauseOpen && playerReady) openPreviewPause(); }
+}
+$('returnBtn').onclick = function () { setView(homeView()); };
+
+/* ---------- YouTube ---------- */
+function loadYT(cb) {
+  if (window.YT && window.YT.Player) return cb();
+  ytCbs.push(cb);
+  if (ytLoading) return;
+  ytLoading = true;
+  window.onYouTubeIframeAPIReady = function () { var c = ytCbs; ytCbs = []; c.forEach(function (f) { f(); }); };
+  var s = document.createElement('script');
+  s.src = 'https://www.youtube.com/iframe_api';
+  s.onerror = function () { setCover('Video yüklenemedi. Bağlantını kontrol et.', false); };
+  document.head.appendChild(s);
+}
+function setCover(msg, busy) {
+  var c = $('cover');
+  c.classList.remove('gone');
+  c.classList.toggle('busy', !!busy);
+  $('coverMsg').textContent = msg;
+}
+function resumeSec() {
+  var ns = nextStop();
+  var t = (S && S.max_watched_sec) || 0;
+  if (PREVIEW === 'pause' && ns) t = Math.max(0, ns.time_sec - 1);
+  if (ns) t = Math.min(t, ns.time_sec);
+  return t < 5 ? 0 : t;
+}
+function mountPlayer() {
+  playerReady = false;
+  setCover('Hazırlanıyor', true);
+  loadYT(function () {
+    var start = resumeSec();
+    if (player && player.cueVideoById) {
+      player.cueVideoById({ videoId: L.video_id, startSeconds: start });
+      onReady(true);
+      return;
+    }
+    var target = document.getElementById('player');
+    if (!target) return;
+    player = new window.YT.Player('player', {
+      videoId: L.video_id,
+      playerVars: { controls: 0, disablekb: 1, modestbranding: 1, rel: 0, enablejsapi: 1, playsinline: 1, fs: 0, iv_load_policy: 3, start: Math.floor(start), origin: location.origin },
+      events: { onReady: function () { onReady(false); }, onStateChange: onState, onError: function () { setCover('Bu video oynatılamıyor.', false); } }
+    });
+  });
+}
+function onReady(recued) {
+  playerReady = true;
+  cur = resumeSec();
+  try { player.setPlaybackRate(RATES[rateIdx]); } catch (e) { /* yok */ }
+  setTimeout(function () { $('cover').classList.add('gone'); }, recued ? 400 : 100);
+  if (!pollT) pollT = setInterval(tick, 350);
+  updateTimeline(cur);
+  if (PREVIEW === 'pause' && view === 'watch') openPreviewPause();
+}
+function onState(e) {
+  if (!e) return;
+  setPlayIcon(e.data === 1);
+  if (e.data === 0 && allPassed() && view === 'watch') finishVideo();
+}
+function setPlayIcon(playing) {
+  $('playIcon').innerHTML = playing ? '<path d="M2.5 1.5h2.5v9H2.5zM7 1.5h2.5v9H7z" fill="currentColor"/>' : '<path d="M3 1.5v9l7.5-4.5z" fill="currentColor"/>';
+}
+function pstate() { try { return player.getPlayerState(); } catch (e) { return -1; } }
+
+function tick() {
+  if (!playerReady || view !== 'watch' || !player || !player.getCurrentTime) return;
+  var ct = player.getCurrentTime() || 0;
+  cur = ct;
+  updateTimeline(ct);
+  if (pauseOpen) return;
+  var ns = nextStop();
+  if (ns && ct >= ns.time_sec) { hitStop(ns); return; }
+  if (!ns) {
+    var end = contentEnd();
+    if (end && ct >= end - 1 && pstate() === 1) { finishVideo(); return; }
+  }
+  if (pstate() === 1 && Date.now() - lastPost > 5000) postProgress(false);
+}
+function hitStop(ns) {
+  try {
+    player.pauseVideo();
+    if (cur > ns.time_sec + 0.4) player.seekTo(ns.time_sec, true);
+  } catch (e) { /* yok */ }
+  cur = ns.time_sec;
+  postProgress(false);
+  openPause(ns);
+}
+function finishVideo() {
+  try { player.pauseVideo(); } catch (e) { /* yok */ }
+  if (S.video_completed || finishing) return;
+  finishing = true;
+  S.video_completed = true;
+  postProgress(true);
+  updateBoss();
+  toast('Ders bitti. Boss açıldı');
+}
+function postProgress(ended) {
+  lastPost = Date.now();
+  if (L.id === 'demo') return;
+  api('/api/lessons/' + L.id + '/progress', { time_sec: Math.floor(cur), ended: !!ended }).then(function (d) {
+    if (d && d.state) {
+      S.max_watched_sec = d.state.max_watched_sec;
+      if (d.state.video_completed) S.video_completed = true;
+      updateBoss();
+    }
+  }).catch(function () { /* sessiz */ });
+}
+
+/* ---------- oynatıcı kontrolleri ---------- */
+function togglePlay() {
+  if (!playerReady || pauseOpen || view !== 'watch') return;
+  var ns = nextStop();
+  if (pstate() === 1) { player.pauseVideo(); return; }
+  if (ns && cur >= ns.time_sec) { hitStop(ns); return; }
+  player.playVideo();
+}
+function seekAbs(t) {
+  if (!playerReady || pauseOpen) return;
+  t = Math.max(0, t);
+  var ns = nextStop();
+  if (ns && t >= ns.time_sec) {
+    player.seekTo(ns.time_sec, true);
+    cur = ns.time_sec;
+    hitStop(ns);
+    return;
+  }
+  var end = contentEnd();
+  if (!ns && end && t >= end - 1) {
+    player.seekTo(Math.max(0, end - 1), true);
+    cur = end - 1;
+    finishVideo();
+    return;
+  }
+  player.seekTo(t, true);
+  cur = t;
+  updateTimeline(t);
+}
+function seekBy(d) {
+  if (!playerReady || pauseOpen) return;
+  seekAbs((player.getCurrentTime() || 0) + d);
+}
+$('shield').onclick = togglePlay;
+$('shield').ondblclick = function () { toggleFS(); };
+$('playBtn').onclick = togglePlay;
+$('backBtn15').onclick = function () { seekBy(-15); };
+$('fwdBtn15').onclick = function () { seekBy(15); };
+$('rateBtn').onclick = function () {
+  rateIdx = (rateIdx + 1) % RATES.length;
+  $('rateBtn').textContent = (RATES[rateIdx] + '').replace('.', ',') + '×';
+  if (playerReady) { try { player.setPlaybackRate(RATES[rateIdx]); } catch (e) { /* yok */ } }
+};
+$('track').addEventListener('click', function (e) {
+  if (e.target.closest && e.target.closest('.sd')) return;
+  toast('İleri-geri için −15s / +15s (← / →) kullan');
+});
+
+/* ---------- zaman çizgisi ---------- */
+function buildStops() {
+  var box = $('stops');
+  box.textContent = '';
+  stops().forEach(function (s) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sd';
+    b.dataset.id = s.id;
+    b.style.left = Math.min(100, (s.time_sec / duration()) * 100) + '%';
+    b.innerHTML = '<i></i><span>' + esc(s.time_label || fmt(s.time_sec)) + '</span>';
+    b.onclick = function (e) {
+      e.stopPropagation();
+      var ns = nextStop();
+      if (passedMap()[s.id]) toast('Bu durağı geçtin');
+      else if (ns && ns.id === s.id && cur >= s.time_sec - 0.5) hitStop(s);
+      else toast('Sırası henüz gelmedi');
+    };
+    box.appendChild(b);
+  });
+}
+function updateTimeline(ct) {
+  if (!L) return;
+  var d = duration();
+  $('fill').style.width = Math.min(100, (ct / d) * 100) + '%';
+  $('timeTxt').textContent = fmt(ct) + ' / ' + fmt(d);
+  var ns = nextStop();
+  [].forEach.call($('stops').children, function (b) {
+    var cls = 'sd';
+    if (passedMap()[b.dataset.id]) cls += ' passed';
+    else if (ns && ns.id === b.dataset.id) cls += ' next';
+    if (b.className !== cls) b.className = cls;
+  });
+  if (player && playerReady) setPlayIcon(pstate() === 1);
+  updateBoss();
+}
+function updateBoss() {
+  var b = $('bossBtn');
+  var unlocked = bossUnlocked();
+  b.classList.toggle('open', unlocked && !S.boss_defeated);
+  b.classList.toggle('done', !!S.boss_defeated);
+  $('bossIcon').textContent = unlocked ? '🔓' : '🔒';
+  $('bossLbl').hidden = !unlocked;
+  $('bossLbl').textContent = S.boss_defeated ? 'Boss düştü · Defter' : 'Sis Kapısı · Boss\'a gir';
+  b.setAttribute('aria-label', unlocked ? 'Boss\'a gir' : 'Boss kilitli');
+}
+$('bossBtn').onclick = function () {
+  if (!bossUnlocked()) {
+    var b = this;
+    b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake');
+    toast('Önce ' + stops().length + ' durağı geçip dersi bitir');
+    return;
+  }
+  if (S.boss_defeated && vaultUnlocked() && PREVIEW !== 'boss') { setView('vault'); return; }
+  setView('boss');
+};
+
+/* ---------- tam ekran ---------- */
+function fsEl() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+function exitFS() { var f = document.exitFullscreen || document.webkitExitFullscreen; if (f) { var p = f.call(document); if (p && p.catch) p.catch(function () { }); } }
+function toggleFS() {
+  if (view !== 'watch') return;
+  if (fsEl()) { exitFS(); return; }
+  var el = $('shell'), rq = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!rq) { toast('Bu tarayıcıda tam ekran yok'); return; }
+  var p = rq.call(el);
+  if (p && p.catch) p.catch(function () { toast('Tam ekran açılamadı'); });
+}
+function onFS() {
+  var f = fsEl();
+  $('shell').classList.toggle('is-fs', f === $('shell'));
+  (f || document.body).appendChild($('toast'));
+  (f || document.body).appendChild($('qDrawer'));
+  setTimeout(function () { drawFlow(); }, 60);
+}
+document.addEventListener('fullscreenchange', onFS);
+document.addEventListener('webkitfullscreenchange', onFS);
+$('fsBtn').onclick = toggleFS;
+
+/* ---------- kare yakalama ---------- */
+function renderCount() {
+  var n = S.frames.length + capturing;
+  $('capCount').textContent = String(n);
+  $('capCount').classList.toggle('pending', capturing > 0);
+  if (!$('pop').hidden) renderPop();
+}
+function capture() {
+  if (!L || !playerReady || view !== 'watch') return;
+  var g = $('capGroup');
+  g.classList.add('flash');
+  setTimeout(function () { g.classList.remove('flash'); }, 160);
+  var sh = $('shutter');
+  sh.classList.remove('go'); void sh.offsetWidth; sh.classList.add('go');
+  capturing++;
+  renderCount();
+  api('/api/lessons/' + L.id + '/capture', { time_sec: player.getCurrentTime() || 0 }).then(function (d) {
+    S.frames = d.frames || S.frames;
+    if (d.frame) selected.add(d.frame.filename);
+  }).catch(function (e) { toast('Kare yakalanamadı: ' + e.message); }).then(function () {
+    capturing--;
+    renderCount();
+  });
+}
+$('capBtn').onclick = capture;
+function closePop() { $('pop').hidden = true; $('capArrow').setAttribute('aria-expanded', 'false'); }
+function renderPop() {
+  var pop = $('pop');
+  pop.textContent = '';
+  if (!S.frames.length) {
+    pop.innerHTML = '<span class="empty-pop">Henüz kare yok. S tuşu kare yakalar.</span>';
+    return;
+  }
+  S.frames.forEach(function (f) {
+    var d = document.createElement('div');
+    d.className = 'fr';
+    d.innerHTML = '<img alt="Yakalanan kare ' + esc(f.time_label) + '" src="' + esc(f.url) + '"><span class="cap">' + esc(f.time_label) + '</span>';
+    var x = document.createElement('button');
+    x.className = 'del'; x.type = 'button'; x.setAttribute('aria-label', 'Kareyi sil'); x.textContent = '×';
+    x.onclick = function (e) {
+      e.stopPropagation();
+      api('/api/lessons/' + L.id + '/frames/delete', { filename: f.filename }).then(function (r) {
+        S.frames = r.frames || [];
+        selected.delete(f.filename);
+        renderCount();
+      }).catch(function (er) { toast(er.message); });
+    };
+    d.appendChild(x);
+    pop.appendChild(d);
+  });
+}
+function togglePop(e) {
+  e.stopPropagation();
+  var open = $('pop').hidden;
+  if (open) renderPop();
+  $('pop').hidden = !open;
+  $('capArrow').setAttribute('aria-expanded', String(open));
+}
+$('capCount').onclick = togglePop;
+$('capArrow').onclick = togglePop;
+$('pop').onclick = function (e) { e.stopPropagation(); };
+document.addEventListener('click', function () { closePop(); closeMenu(); });
+
+/* ---------- Soru parkı (Q) ve tartışma ---------- */
+var qWasPlaying = false, activeQid = null, qBusy = false;
+function questionsList() { return (S && S.questions) || []; }
+function renderQCount() {
+  var qsList = questionsList();
+  var openCnt = qsList.filter(function (x) { return !x.resolved; }).length;
+  $('qCount').textContent = String(qsList.length);
+  $('qCount').title = qsList.length ? (qsList.length + ' soru (' + openCnt + ' açık)') : 'Henüz park edilen soru yok';
+  if ($('rmQCount')) $('rmQCount').textContent = String(qsList.length);
+  if (!$('qDrawer').hidden) renderQDrawer();
+}
+function openQQuick() {
+  if (!L || view !== 'watch') return;
+  closePop(); closeMenu();
+  qWasPlaying = playerReady && pstate() === 1;
+  if (qWasPlaying) { try { player.pauseVideo(); } catch (e) { /* yok */ } }
+  var t = playerReady && player.getCurrentTime ? (player.getCurrentTime() || cur || 0) : cur || 0;
+  $('qQuickTs').textContent = fmt(t);
+  $('qQuickInput').value = '';
+  $('qQuick').hidden = false;
+  setTimeout(function () { $('qQuickInput').focus(); }, 30);
+}
+function closeQQuick(resume) {
+  if ($('qQuick').hidden) return;
+  $('qQuick').hidden = true;
+  if (resume && qWasPlaying && playerReady && !pauseOpen && view === 'watch') {
+    try { player.playVideo(); } catch (e) { /* yok */ }
+  }
+  qWasPlaying = false;
+}
+function parkQuestion(text, resumeAfter) {
+  text = (text || '').trim();
+  if (text.length < 2 || !L) return Promise.resolve();
+  var rm = isRoomMode() ? activeRoomObj() : null;
+  var t = isRoomMode() ? 0 : (playerReady && player.getCurrentTime ? (player.getCurrentTime() || cur || 0) : cur || 0);
+  var payload = { text: text, time_sec: Math.floor(t) };
+  if (rm) { payload.room_id = rm.id; payload.time_label = 'Oda ' + rm.index; }
+  var g = $('qGroup');
+  if (g) { g.classList.add('flash'); setTimeout(function () { g.classList.remove('flash'); }, 180); }
+  if (L.id === 'demo') {
+    var localQ = { id: 'q-' + Date.now(), time_sec: Math.floor(t), time_label: payload.time_label || fmt(t), room_id: payload.room_id || null, text: text, messages: [], resolved: false };
+    S.questions.push(localQ);
+    renderQCount();
+    toast('Soru park edildi (' + localQ.time_label + ')');
+    if (resumeAfter) closeQQuick(true);
+    return Promise.resolve(localQ);
+  }
+  return api('/api/lessons/' + L.id + '/questions', payload).then(function (d) {
+    S.questions = d.questions || S.questions;
+    renderQCount();
+    toast('Soru park edildi (' + ((d.question && d.question.time_label) || payload.time_label || fmt(t)) + ')');
+    if (resumeAfter) closeQQuick(true);
+    return d.question;
+  }).catch(function (e) { toast(e.message); });
+}
+$('qBtn').onclick = function (e) { e.stopPropagation(); if ($('qQuick').hidden) openQQuick(); else closeQQuick(true); };
+$('qQuick').onclick = function (e) { e.stopPropagation(); };
+$('qQuickForm').onsubmit = function (e) {
+  e.preventDefault();
+  var v = $('qQuickInput').value.trim();
+  if (v.length < 2) return;
+  $('qQuickSave').disabled = true;
+  parkQuestion(v, true).then(function () { $('qQuickSave').disabled = false; });
+};
+$('qQuickInput').onkeydown = function (e) {
+  if (e.key === 'Escape') { e.preventDefault(); closeQQuick(true); }
+};
+
+function openQDrawer(qid) {
+  if (!L) return;
+  closeQQuick(false); closePop(); closeMenu();
+  if (playerReady && pstate() === 1) { try { player.pauseVideo(); } catch (e) { /* yok */ } }
+  activeQid = qid || null;
+  $('qDrawer').hidden = false;
+  $('qArrow').setAttribute('aria-expanded', 'true');
+  renderQDrawer();
+}
+function closeQDrawer() {
+  $('qDrawer').hidden = true;
+  $('qArrow').setAttribute('aria-expanded', 'false');
+}
+function renderQDrawer() {
+  var list = questionsList();
+  var q = activeQid ? list.filter(function (x) { return x.id === activeQid; })[0] : null;
+  if (!q) activeQid = null;
+  $('qdBack').hidden = !q;
+  $('qdTitle').textContent = q ? 'Tartışma' : ('Soru parkı (' + list.length + ')');
+  $('qdListWrap').hidden = !!q;
+  $('qdThread').hidden = !q;
+
+  if (!q) {
+    var box = $('qdList');
+    box.textContent = '';
+    if (!list.length) {
+      box.innerHTML = '<p class="quiet" style="padding:18px 0">Çalışırken aklına gelen soruları <b>Q</b> tuşuyla anında park et. Akışın bozulmaz; dilediğin zaman burada tartışırız.</p>';
+      return;
+    }
+    list.slice().reverse().forEach(function (item) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'qd-item' + (item.resolved ? ' resolved' : '');
+      var cnt = (item.messages || []).length;
+      var tag = item.resolved ? '✓ Çözüldü' : cnt ? (Math.ceil(cnt / 2) + ' tur · Tartış') : 'Tartış →';
+      b.innerHTML = '<div class="qd-itop"><span>' + esc(item.time_label || fmt(item.time_sec)) + '</span><span class="tag">' + tag + '</span></div><div class="qd-itxt">' + esc(item.text) + '</div>';
+      b.onclick = function () { activeQid = item.id; renderQDrawer(); };
+      box.appendChild(b);
+    });
+    return;
+  }
+
+  $('qdThreadTs').textContent = (q.time_label || fmt(q.time_sec)) + ' · park edilen soru';
+  $('qdThreadQ').textContent = q.text;
+  $('qdResolve').textContent = q.resolved ? '✓ Çözüldü' : 'Çözüldü işaretle';
+  var msgsEl = $('qdMsgs');
+  msgsEl.textContent = '';
+  var msgs = q.messages || [];
+  if (!msgs.length) {
+    var intro = document.createElement('p');
+    intro.className = 'quiet';
+    intro.textContent = 'Bu soru henüz tartışılmadı. Aşağıdan başlatabilir ya da kendi düşünceni ekleyerek sorabilirsin.';
+    msgsEl.appendChild(intro);
+    var stBtn = document.createElement('button');
+    stBtn.type = 'button';
+    stBtn.className = 'pill sm qd-start';
+    stBtn.textContent = 'Tartışmayı başlat';
+    stBtn.disabled = qBusy;
+    stBtn.onclick = function () { sendQDiscuss(q.id, ''); };
+    msgsEl.appendChild(stBtn);
+  } else {
+    msgs.forEach(function (m) {
+      var div = document.createElement('div');
+      div.className = 'qd-m rich ' + (m.role === 'user' ? 'user' : 'assistant');
+      setRich(div, m.md || '');
+      msgsEl.appendChild(div);
+    });
+    msgsEl.scrollTop = msgsEl.scrollHeight;
+  }
+}
+function sendQDiscuss(qid, message) {
+  if (!L || qBusy) return;
+  qBusy = true;
+  $('qdSend').disabled = true;
+  $('qdReplyTxt').disabled = true;
+  $('qdStatus').className = 'note busy';
+  $('qdStatus').textContent = 'Sezgisel yanıt hazırlanıyor...';
+  api('/api/lessons/' + L.id + '/questions/' + encodeURIComponent(qid) + '/discuss', { message: message }).then(function (d) {
+    S.questions = d.questions || S.questions;
+    $('qdReplyTxt').value = '';
+    $('qdStatus').className = 'note'; $('qdStatus').textContent = '';
+    renderQCount();
+    renderQDrawer();
+  }).catch(function (e) {
+    $('qdStatus').className = 'note'; $('qdStatus').textContent = e.message;
+  }).then(function () {
+    qBusy = false;
+    $('qdSend').disabled = false;
+    $('qdReplyTxt').disabled = false;
+  });
+}
+$('qCount').onclick = function (e) { e.stopPropagation(); openQDrawer(); };
+$('qArrow').onclick = function (e) { e.stopPropagation(); openQDrawer(); };
+$('qdClose').onclick = closeQDrawer;
+$('qdBack').onclick = function () { activeQid = null; renderQDrawer(); };
+$('qdAddForm').onsubmit = function (e) {
+  e.preventDefault();
+  var v = $('qdAddInput').value.trim();
+  if (v.length < 2) return;
+  $('qdAddInput').value = '';
+  parkQuestion(v, false);
+};
+$('qdReplyForm').onsubmit = function (e) {
+  e.preventDefault();
+  if (!activeQid) return;
+  var txt = $('qdReplyTxt').value.trim();
+  var q = questionsList().filter(function (x) { return x.id === activeQid; })[0];
+  if (!txt && q && (q.messages || []).length > 0) return;
+  sendQDiscuss(activeQid, txt);
+};
+$('qdReplyTxt').onkeydown = function (e) {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('qdReplyForm').requestSubmit(); }
+};
+$('qdResolve').onclick = function () {
+  if (!activeQid || !L) return;
+  api('/api/lessons/' + L.id + '/questions/' + encodeURIComponent(activeQid) + '/resolve', {}).then(function (d) {
+    S.questions = d.questions || S.questions;
+    renderQCount();
+    renderQDrawer();
+  }).catch(function (e) { toast(e.message); });
+};
+$('qdDel').onclick = function () {
+  if (!activeQid || !L) return;
+  api('/api/lessons/' + L.id + '/questions/' + encodeURIComponent(activeQid) + '/delete', {}).then(function (d) {
+    S.questions = d.questions || S.questions;
+    activeQid = null;
+    renderQCount();
+    renderQDrawer();
+    toast('Soru silindi');
+  }).catch(function (e) { toast(e.message); });
+};
+
+/* ---------- Roguelike Oda Modu ---------- */
+function syncRoomMenuCount() {
+  if (!L || !isRoomMode()) return;
+  var clearedCnt = roomsList().filter(function (r) { return r.cleared || roomProgress(r.id).cleared; }).length;
+  lessons.forEach(function (item) {
+    if (item.id === L.id) {
+      item.rooms_cleared = clearedCnt;
+      item.boss_defeated = !!S.boss_defeated;
+    }
+  });
+  renderMenu();
+}
+
+function renderRooms() {
+  if (!isRoomMode()) return;
+  var list = roomsList();
+  var fur = firstUnclearedRoom();
+  var room = activeRoomObj();
+  if (!room || room.locked) {
+    room = fur || list[0];
+    activeRoomId = room ? room.id : null;
+  }
+  if (!room) return;
+
+  // Stepper
+  var stepsBox = $('rmSteps');
+  stepsBox.textContent = '';
+  list.forEach(function (r) {
+    var rp = roomProgress(r.id);
+    var isCleared = !!r.cleared || !!rp.cleared;
+    var isFrontier = !isCleared && fur && fur.id === r.id;
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'rm-step' + (r.id === room.id ? ' on' : '') + (isCleared ? ' cleared' : '') + (isFrontier ? ' frontier' : '') + (r.locked ? ' locked' : '');
+    var shortT = r.short_title || (r.title || '').split(',')[0].slice(0, 22);
+    b.innerHTML = '<i class="dot"></i><span>' + (r.locked ? '🔒 ' : '') + r.index + ' · ' + esc(shortT) + '</span>';
+    b.onclick = function () {
+      if (r.locked) {
+        toast('Önce önceki odayı en az ' + (L.pass_threshold || 8) + '/10 ile geçmelisin');
+        return;
+      }
+      if (activeRoomId !== r.id) {
+        activeRoomId = r.id;
+        selectedBurnedId = null;
+        renderRooms();
+        var st = $('vRooms');
+        if (st) st.scrollTop = 0;
+      }
+    };
+    stepsBox.appendChild(b);
+  });
+
+  // Boss button in Room bar
+  var rb = $('rmBossBtn');
+  var unlocked = bossUnlocked();
+  rb.classList.toggle('open', unlocked && !S.boss_defeated);
+  rb.classList.toggle('done', !!S.boss_defeated);
+  $('rmBossIcon').textContent = unlocked ? '🔓' : '🔒';
+  $('rmBossLbl').textContent = S.boss_defeated ? 'Boss düştü · Defter' : unlocked ? 'Sis Kapısı · Boss' : 'Boss';
+  rb.setAttribute('aria-label', unlocked ? 'Boss\'a gir' : 'Boss kilitli');
+
+  // Reader pane
+  var rp = roomProgress(room.id);
+  var isCleared = !!room.cleared || !!rp.cleared;
+  var thr = L.pass_threshold || 8;
+  $('rmStamp').textContent = 'ODA ' + room.index + ' / ' + list.length + (isCleared ? ' · GEÇİLDİ' : '');
+  $('rmRef').textContent = L.source_ref || '';
+  $('rmTitle').textContent = room.title || '';
+  $('rmSub').textContent = room.subtitle || '';
+  setRich($('rmProse'), room.lesson_md || '');
+
+  var blinded = !!(rp.active_question && !isCleared);
+  $('rmRead').classList.toggle('blinded', blinded);
+  $('rmBlind').hidden = !blinded;
+
+  setupRoomVisual(room.visual || null);
+  renderRoomGate(room, rp, thr);
+  syncRoomMenuCount();
+}
+
+$('rmBossBtn').onclick = function () {
+  if (!bossUnlocked()) {
+    var b = this;
+    b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake');
+    toast('Önce tüm odaları en az ' + ((L && L.pass_threshold) || 8) + '/10 ile geçmelisin');
+    return;
+  }
+  if (S.boss_defeated && vaultUnlocked() && PREVIEW !== 'boss') { setView('vault'); return; }
+  setView('boss');
+};
+$('rmQBtn').onclick = function (e) { e.stopPropagation(); openQDrawer(); };
+
+function renderAxes(bd, room) {
+  bd = bd || {};
+  var secondLbl = (room && room.rigor_label) || (L && L.rigor_label) || 'Teknik';
+  return '<div class="rm-axes">' +
+    '<div class="rm-ax"><span>Sezgi</span><b>' + esc(bd.intuition == null ? 0 : bd.intuition) + ' / 4</b></div>' +
+    '<div class="rm-ax"><span>' + esc(secondLbl) + '</span><b>' + esc(bd.math == null ? 0 : bd.math) + ' / 4</b></div>' +
+    '<div class="rm-ax"><span>Netlik</span><b>' + esc(bd.clarity == null ? 0 : bd.clarity) + ' / 2</b></div>' +
+    '</div>';
+}
+
+function renderRoomGate(room, rp, thr) {
+  var body = $('rmGBody');
+  body.textContent = '';
+  var burned = rp.burned || [];
+  var isCleared = !!room.cleared || !!rp.cleared;
+  $('rmGStat').textContent = 'Eşik ≥ ' + thr + '/10' + (burned.length ? (' · Yakılan: ' + burned.length) : '');
+
+  // Case 1: Cleared room
+  if (isCleared) {
+    var ca = rp.cleared_attempt || {};
+    var card = document.createElement('div');
+    card.className = 'rm-scorecard pass';
+    card.innerHTML =
+      '<div class="rm-sc-top"><span class="rm-badge pass">✓ Geçildi</span><span class="rm-sc-num">' + esc(ca.score != null ? ca.score : thr) + '<small> / 10</small></span></div>' +
+      renderAxes(ca.breakdown, room);
+    var fb = document.createElement('div');
+    fb.className = 'rich';
+    setRich(fb, ca.feedback_md || 'Bu odanın mantığı ve matematiği oturdu.');
+    card.appendChild(fb);
+    body.appendChild(card);
+
+    var nextRow = document.createElement('div');
+    nextRow.className = 'rm-next-row';
+    var list = roomsList();
+    var idx = list.findIndex(function (x) { return x.id === room.id; });
+    var nextRm = idx >= 0 && idx + 1 < list.length ? list[idx + 1] : null;
+    var go = document.createElement('button');
+    go.type = 'button';
+    go.className = 'pill';
+    if (nextRm) {
+      go.textContent = 'Oda ' + nextRm.index + '\'e geç →';
+      go.onclick = function () { activeRoomId = nextRm.id; selectedBurnedId = null; renderRooms(); var st = $('vRooms'); if (st) st.scrollTop = 0; };
+    } else {
+      go.textContent = S.boss_defeated ? 'Defter → Notlar' : 'Sis Kapısı · Boss\'a gir →';
+      go.onclick = function () { setView(S.boss_defeated ? 'vault' : 'boss'); };
+    }
+    nextRow.appendChild(go);
+    body.appendChild(nextRow);
+
+    if (burned.length) {
+      var histBtn = document.createElement('button');
+      histBtn.type = 'button';
+      histBtn.className = 'linkbtn inline';
+      histBtn.textContent = 'Yakılan ' + burned.length + ' soruyu göster';
+      var histBox = document.createElement('div');
+      histBox.hidden = true;
+      histBox.style.display = 'grid';
+      histBox.style.gap = '10px';
+      burned.forEach(function (b, i) {
+        var qd = document.createElement('div');
+        qd.className = 'rm-quote';
+        qd.innerHTML = '<strong>Deneme #' + (b.attempt_num || (i + 1)) + ' (' + b.score + '/10):</strong> ' + esc(b.gap_summary || b.angle || '');
+        histBox.appendChild(qd);
+      });
+      histBtn.onclick = function () {
+        histBox.hidden = !histBox.hidden;
+        histBtn.textContent = histBox.hidden ? ('Yakılan ' + burned.length + ' soruyu göster') : 'Yakılan soruları gizle';
+      };
+      body.appendChild(histBtn);
+      body.appendChild(histBox);
+    }
+    return;
+  }
+
+  // Case 2: Active closed-book trial question
+  if (rp.active_question) {
+    var aq = rp.active_question;
+    var att = aq.attempt_num || (burned.length + 1);
+    var meta = document.createElement('div');
+    meta.className = 'rm-qmeta';
+    meta.innerHTML = '<span>DENEME #' + esc(att) + (att > 1 ? ' · TAZE SORU' : '') + '</span><span>KAPALI DEFTER</span>';
+    body.appendChild(meta);
+
+    var qEl = document.createElement('div');
+    qEl.className = 'rich rm-q';
+    setRich(qEl, aq.prompt_md || '');
+    body.appendChild(qEl);
+
+    var form = document.createElement('form');
+    form.className = 'rm-form';
+    form.autocomplete = 'off';
+    form.innerHTML =
+      '<textarea rows="6" aria-label="Kapı cevabın"></textarea>' +
+      '<div class="rm-factions"><span class="hintkey">⌘/Ctrl + Enter</span><button class="pill" type="submit" disabled>Cevabı gönder</button></div>' +
+      '<p class="note" aria-live="polite"></p>';
+    var ta = form.querySelector('textarea');
+    var subBtn = form.querySelector('button[type=submit]');
+    var note = form.querySelector('.note');
+    ta.placeholder = aq.placeholder || 'Sezgiyi ve hesabı kendi sözlerinle yaz...';
+    ta.oninput = function () { subBtn.disabled = roomBusy || ta.value.trim().length < 10; };
+    ta.onkeydown = function (e) {
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); form.requestSubmit(); }
+    };
+    form.onsubmit = function (e) {
+      e.preventDefault();
+      var ans = ta.value.trim();
+      if (ans.length < 10 || roomBusy) return;
+      roomBusy = true;
+      ta.disabled = true; subBtn.disabled = true;
+      note.className = 'note busy';
+      note.textContent = 'Hakem 10 puanlık rubrikle değerlendiriyor...';
+      api('/api/lessons/' + L.id + '/rooms/' + encodeURIComponent(room.id) + '/submit', { answer: ans }).then(function (d) {
+        if (d.lesson) { L = d.lesson; S = L.state = normalizeState(d.lesson.state); }
+        else if (d.state) { S = L.state = normalizeState(d.state); }
+        selectedBurnedId = null;
+        if (d.evaluation && d.evaluation.passed) {
+          toast('Oda ' + room.index + ' geçildi (' + d.evaluation.score + '/10)');
+        } else if (d.evaluation) {
+          toast('Soru yakıldı (' + d.evaluation.score + '/10) · Hatayı tartışıp yeni soru çek');
+        }
+        roomBusy = false;
+        renderRooms();
+      }).catch(function (err) {
+        roomBusy = false;
+        note.className = 'note'; note.textContent = err.message;
+        ta.disabled = false; subBtn.disabled = ta.value.trim().length < 10;
+      });
+    };
+    body.appendChild(form);
+    setTimeout(function () { try { ta.focus({ preventScroll: true }); } catch (e) { /* yok */ } }, 120);
+    return;
+  }
+
+  // Case 3: Burned question(s) -> Debrief + Reroll fresh unseen question
+  if (burned.length > 0) {
+    var bRec = burned.filter(function (x) { return x.id === selectedBurnedId; })[0] || burned[burned.length - 1];
+    selectedBurnedId = bRec.id;
+
+    if (burned.length > 1) {
+      var chips = document.createElement('div');
+      chips.className = 'rm-bchips';
+      burned.forEach(function (item, idx) {
+        var cb = document.createElement('button');
+        cb.type = 'button';
+        cb.className = 'rm-bchip' + (item.id === bRec.id ? ' on' : '');
+        cb.textContent = '#' + (item.attempt_num || (idx + 1)) + ' · ' + item.score + '/10';
+        cb.onclick = function () { selectedBurnedId = item.id; renderRooms(); };
+        chips.appendChild(cb);
+      });
+      body.appendChild(chips);
+    }
+
+    var bCard = document.createElement('div');
+    bCard.className = 'rm-scorecard burn';
+    bCard.innerHTML =
+      '<div class="rm-sc-top"><span class="rm-badge burn">Yakıldı · Diskalifiye</span><span class="rm-sc-num">' + esc(bRec.score) + '<small> / 10</small></span></div>' +
+      renderAxes(bRec.breakdown, room);
+
+    var fbEl = document.createElement('div');
+    fbEl.className = 'rich';
+    setRich(fbEl, bRec.feedback_md || 'Bu denemede kritik mekanizma eksik kaldı.');
+    bCard.appendChild(fbEl);
+
+    var qFold = document.createElement('details');
+    qFold.className = 'rm-qfold';
+    qFold.innerHTML = '<summary>Yakılan soruyu ve cevabını gör</summary>';
+    var qQuote = document.createElement('div');
+    qQuote.className = 'rm-quote rich';
+    setRich(qQuote, '**Soru:** ' + (bRec.prompt_md || '') + (bRec.answer ? ('\n\n**Cevabın:** ' + bRec.answer) : ''));
+    qFold.appendChild(qQuote);
+    bCard.appendChild(qFold);
+    body.appendChild(bCard);
+
+    // Inline debrief thread on the burned question
+    var deb = document.createElement('div');
+    deb.className = 'rm-debrief';
+    var debLab = document.createElement('p');
+    debLab.className = 'lab';
+    debLab.textContent = 'Hatayı tartış (yeni soru çekmeden kör noktayı kapat)';
+    deb.appendChild(debLab);
+
+    var msgs = bRec.discussion || [];
+    if (msgs.length) {
+      var mBox = document.createElement('div');
+      mBox.className = 'rm-debrief-msgs';
+      msgs.forEach(function (m) {
+        var mdDiv = document.createElement('div');
+        mdDiv.className = 'rm-dm rich ' + (m.role === 'user' ? 'user' : 'assistant');
+        setRich(mdDiv, m.md || '');
+        mBox.appendChild(mdDiv);
+      });
+      deb.appendChild(mBox);
+      setTimeout(function () { mBox.scrollTop = mBox.scrollHeight; }, 30);
+    }
+
+    var dForm = document.createElement('form');
+    dForm.className = 'rm-debrief-form';
+    dForm.autocomplete = 'off';
+    dForm.innerHTML = '<input type="text" placeholder="Neden böyle oldu, şu adımı aç..." aria-label="Hatayı tartış"><button class="ghost sm" type="submit">Tartış</button>';
+    var dIn = dForm.querySelector('input');
+    var dBtn = dForm.querySelector('button');
+    var dNote = document.createElement('p');
+    dNote.className = 'note';
+    dForm.onsubmit = function (e) {
+      e.preventDefault();
+      var txt = dIn.value.trim();
+      if ((txt.length < 2 && msgs.length > 0) || roomBusy) return;
+      roomBusy = true;
+      dIn.disabled = true; dBtn.disabled = true;
+      dNote.className = 'note busy'; dNote.textContent = 'Sezgisel açıklama hazırlanıyor...';
+      api('/api/lessons/' + L.id + '/rooms/' + encodeURIComponent(room.id) + '/discuss', { burned_id: bRec.id, message: txt }).then(function (d) {
+        if (d.state) S = L.state = normalizeState(d.state);
+        roomBusy = false;
+        renderRooms();
+      }).catch(function (err) {
+        roomBusy = false;
+        dIn.disabled = false; dBtn.disabled = false;
+        dNote.className = 'note'; dNote.textContent = err.message;
+      });
+    };
+    deb.appendChild(dForm);
+    deb.appendChild(dNote);
+    body.appendChild(deb);
+
+    // Reroll button (fresh unseen question from a different angle)
+    var rRow = document.createElement('div');
+    rRow.className = 'rm-reroll-row';
+    var rBtn = document.createElement('button');
+    rBtn.type = 'button';
+    rBtn.className = 'pill';
+    rBtn.textContent = 'Yeni Soru Çek (Farklı Açı)';
+    var rNote = document.createElement('p');
+    rNote.className = 'note';
+    rBtn.onclick = function () {
+      if (roomBusy) return;
+      roomBusy = true;
+      rBtn.disabled = true;
+      rNote.className = 'note busy';
+      rNote.textContent = 'Önceki açıları yakıp taze soru üretiliyor...';
+      api('/api/lessons/' + L.id + '/rooms/' + encodeURIComponent(room.id) + '/reroll', {}).then(function (d) {
+        if (d.state) S = L.state = normalizeState(d.state);
+        roomBusy = false;
+        renderRooms();
+      }).catch(function (err) {
+        roomBusy = false;
+        rBtn.disabled = false;
+        rNote.className = 'note'; rNote.textContent = err.message;
+      });
+    };
+    rRow.appendChild(rBtn);
+    rRow.appendChild(rNote);
+    body.appendChild(rRow);
+    return;
+  }
+
+  // Case 4: Fresh untouched room -> Ready to challenge the Gate
+  var intro = document.createElement('p');
+  intro.className = 'rm-intro';
+  intro.innerHTML = 'Sol taraftaki anlatımı bitirdiysen kapıyı açmayı dene. Deneme açıldığında <b>anlatım gizlenir</b>; geçmek için 10 üzerinden en az <b>' + esc(thr) + '</b> gerekir. Altında kalırsan soru <b>yakılır</b>, hatayı tartışır ve farklı açıdan taze soru çekersin.';
+  body.appendChild(intro);
+
+  var startBtn = document.createElement('button');
+  startBtn.type = 'button';
+  startBtn.className = 'pill';
+  startBtn.textContent = 'Kapıyı Dene';
+  var sNote = document.createElement('p');
+  sNote.className = 'note';
+  startBtn.onclick = function () {
+    if (roomBusy) return;
+    roomBusy = true;
+    startBtn.disabled = true;
+    sNote.className = 'note busy';
+    sNote.textContent = 'Kapı açılıyor...';
+    api('/api/lessons/' + L.id + '/rooms/' + encodeURIComponent(room.id) + '/start', {}).then(function (d) {
+      if (d.state) S = L.state = normalizeState(d.state);
+      roomBusy = false;
+      renderRooms();
+    }).catch(function (err) {
+      roomBusy = false;
+      startBtn.disabled = false;
+      sNote.className = 'note'; sNote.textContent = err.message;
+    });
+  };
+  body.appendChild(startBtn);
+  body.appendChild(sNote);
+}
+
+/* ---------- Oda içi 1-kontrollü etkileşimli görseller ---------- */
+function seededNormals(seed, count) {
+  var out = [], s = seed >>> 0;
+  function rnd() { s = (s * 1664525 + 1013904223) >>> 0; return (s + 0.5) / 4294967296; }
+  for (var i = 0; i < count; i += 2) {
+    var u1 = Math.max(1e-7, rnd()), u2 = rnd();
+    var r = Math.sqrt(-2 * Math.log(u1)), th = 2 * Math.PI * u2;
+    out.push(r * Math.cos(th));
+    if (i + 1 < count) out.push(r * Math.sin(th));
+  }
+  return out;
+}
+var BM_Z = seededNormals(20261219, 450);
+var OU_Z = [0, 1, 2, 3, 4].map(function (k) { return seededNormals(7711 + k * 97, 220); });
+var SAMP_PTS = (function () {
+  var z = seededNormals(90210, 120), out = [];
+  for (var i = 0; i < 48; i++) {
+    var sx = z[i * 2] * 0.55, sy = z[i * 2 + 1] * 0.55;
+    var upper = (i % 2 === 0);
+    var ang = (i / 48) * Math.PI * 2;
+    var tx = (upper ? 0.15 : -0.1) + Math.cos(ang) * 0.36 + z[(i * 2 + 17) % 120] * 0.08;
+    var ty = (upper ? 0.62 : -0.58) + Math.sin(ang) * 0.22 + z[(i * 2 + 31) % 120] * 0.07;
+    out.push({ sx: sx, sy: sy, tx: tx, ty: ty, hi: i === 0 || i === 1 });
+  }
+  return out;
+})();
+
+var KNOWN_VISUALS = {
+  sampling_space: true,
+  flow_field: true,
+  euler_step: true,
+  brownian_scale: true,
+  ou_equilibrium: true
+};
+
+function setupRoomVisual(kind) {
+  var box = $('rmVis');
+  if (!kind || !KNOWN_VISUALS[kind]) { box.hidden = true; roomVisKind = null; return; }
+  box.hidden = false;
+  var sl = $('rmSlider');
+  if (roomVisKind !== kind) {
+    roomVisKind = kind;
+    if (kind === 'sampling_space') {
+      $('rmVisTitle').textContent = '2D oyuncak uzay · Gürültüden (p_init) veri adacıklarına (p_data)';
+      $('rmSliderLab').textContent = 'Dönüşüm t';
+      sl.min = '0'; sl.max = '100'; sl.step = '1'; sl.value = '45';
+    } else if (kind === 'flow_field') {
+      $('rmVisTitle').textContent = 'Doğrusal akış · u(x) = −2x';
+      $('rmSliderLab').textContent = 'Zaman t';
+      sl.min = '0'; sl.max = '100'; sl.step = '1'; sl.value = '35';
+    } else if (kind === 'euler_step') {
+      $('rmVisTitle').textContent = 'Euler adımı vs gerçek eğri · u(x) = −2x';
+      $('rmSliderLab').textContent = 'Adım boyu h';
+      sl.min = '10'; sl.max = '125'; sl.step = '5'; sl.value = '25';
+    } else if (kind === 'brownian_scale') {
+      $('rmVisTitle').textContent = 'Ölçek testi: h vs √h vs 1';
+      $('rmSliderLab').textContent = 'Adım sayısı n';
+      sl.min = '10'; sl.max = '300'; sl.step = '10'; sl.value = '80';
+    } else if (kind === 'ou_equilibrium') {
+      $('rmVisTitle').textContent = 'Ornstein-Uhlenbeck · θ = 0,5';
+      $('rmSliderLab').textContent = 'Gürültü σ';
+      sl.min = '0'; sl.max = '200'; sl.step = '5'; sl.value = '70';
+    }
+  }
+  drawRoomVisual();
+}
+
+$('rmSlider').oninput = drawRoomVisual;
+window.addEventListener('resize', function () {
+  if (view === 'rooms' && roomVisKind) drawRoomVisual();
+});
+
+function drawRoomVisual() {
+  if (!roomVisKind || $('rmVis').hidden) return;
+  var c = $('rmCanvas');
+  var r = c.getBoundingClientRect();
+  if (!r.width) return;
+  var dpr = window.devicePixelRatio || 1;
+  c.width = Math.round(r.width * dpr);
+  c.height = Math.round(r.height * dpr);
+  var W = 540, H = 176;
+  var ctx = c.getContext('2d');
+  ctx.setTransform(c.width / W, 0, 0, c.height / H, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  var val = parseFloat($('rmSlider').value || '0');
+
+  if (roomVisKind === 'sampling_space') {
+    var t = val / 100;
+    var e = t * t * (3 - 2 * t);
+    var lx = 118, rx = 422, cy = H / 2 + 4;
+    // Left dashed circle: p_init = N(0, I)
+    ctx.setLineDash([3, 4]); ctx.strokeStyle = 'rgba(234,231,224,.18)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(lx, cy, 46, 0, 7); ctx.stroke();
+    // Right dashed islands: p_data
+    ctx.strokeStyle = 'rgba(71,184,129,.35)';
+    ctx.beginPath(); ctx.ellipse(rx + 8, cy - 34, 34, 18, -0.15, 0, 7); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(rx - 6, cy + 32, 34, 18, 0.15, 0, 7); ctx.stroke();
+    ctx.setLineDash([]);
+    // Labels
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(234,231,224,.55)'; ctx.fillText('p_init (gürültü)', lx - 38, 18);
+    ctx.fillStyle = '#47B881'; ctx.fillText('p_data (veri tepeleri)', rx - 54, 18);
+    // Faint guide lines for 2 highlighted samples
+    SAMP_PTS.forEach(function (p) {
+      var x0 = lx + p.sx * 36, y0 = cy - p.sy * 36;
+      var x1 = rx + p.tx * 54, y1 = cy - p.ty * 54;
+      var cx = x0 + (x1 - x0) * e;
+      var cy2 = y0 + (y1 - y0) * e - Math.sin(Math.PI * e) * (p.ty > 0 ? 12 : -12);
+      if (p.hi) {
+        ctx.strokeStyle = 'rgba(220,160,60,.32)'; ctx.lineWidth = 1.1;
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo((x0 + x1) / 2, (y0 + y1) / 2 - (p.ty > 0 ? 22 : -22), x1, y1); ctx.stroke();
+      }
+      ctx.fillStyle = p.hi ? '#DCA03C' : (e > 0.85 ? 'rgba(71,184,129,.75)' : 'rgba(234,231,224,.48)');
+      ctx.beginPath(); ctx.arc(cx, cy2, p.hi ? 4.5 : 2.3, 0, 7); ctx.fill();
+    });
+    var phase = t < 0.08 ? 'saf gürültü (X₀ ~ p_init)' : t > 0.92 ? 'veri adacıkları (X₁ ~ p_data)' : 'gürültüden veriye kayış';
+    $('rmVisNum').textContent = 't = ' + t.toFixed(2).replace('.', ',') + '  ·  ' + phase;
+  } else if (roomVisKind === 'flow_field') {
+    var t = val / 100;
+    var padL = 36, padR = 24, padT = 22, padB = 26;
+    var px = function (tt) { return padL + tt * (W - padL - padR); };
+    var py = function (xx) { return H - padB - ((xx + 4.5) / 9) * (H - padT - padB); };
+    // Zero axis
+    ctx.strokeStyle = 'rgba(234,231,224,.15)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(padL, py(0)); ctx.lineTo(W - padR, py(0)); ctx.stroke();
+    // Multiple non-crossing trajectories
+    [-4, -2, 2, 4].forEach(function (x0) {
+      ctx.strokeStyle = x0 === 4 ? 'rgba(234,231,224,.55)' : 'rgba(234,231,224,.16)';
+      ctx.lineWidth = x0 === 4 ? 1.6 : 1;
+      ctx.beginPath();
+      for (var i = 0; i <= 50; i++) {
+        var ti = i / 50, xi = x0 * Math.exp(-2 * ti);
+        if (i === 0) ctx.moveTo(px(ti), py(xi)); else ctx.lineTo(px(ti), py(xi));
+      }
+      ctx.stroke();
+      var xt = x0 * Math.exp(-2 * t);
+      ctx.fillStyle = x0 === 4 ? '#DCA03C' : 'rgba(71,184,129,.55)';
+      ctx.beginPath(); ctx.arc(px(t), py(xt), x0 === 4 ? 5.5 : 3.2, 0, 7); ctx.fill();
+    });
+    // Vertical t marker
+    ctx.setLineDash([3, 4]); ctx.strokeStyle = 'rgba(220,160,60,.38)';
+    ctx.beginPath(); ctx.moveTo(px(t), padT); ctx.lineTo(px(t), H - padB); ctx.stroke(); ctx.setLineDash([]);
+    var curX = 4 * Math.exp(-2 * t);
+    $('rmVisNum').textContent = 't = ' + t.toFixed(2).replace('.', ',') + '  ·  X(t) = ' + curX.toFixed(2).replace('.', ',');
+  } else if (roomVisKind === 'euler_step') {
+    var h = val / 100;
+    var padL = 34, padR = 24, padT = 18, padB = 24, Tmax = 3.0;
+    var px = function (tt) { return padL + (tt / Tmax) * (W - padL - padR); };
+    var py = function (xx) { return H / 2 - Math.max(-2.2, Math.min(2.2, xx)) * ((H - padT - padB) / 4.4); };
+    ctx.strokeStyle = 'rgba(234,231,224,.14)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(padL, py(0)); ctx.lineTo(W - padR, py(0)); ctx.stroke();
+    // Exact e^{-2t}
+    ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(71,184,129,.7)'; ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    for (var i = 0; i <= 60; i++) {
+      var tt = (i / 60) * Tmax, ex = Math.exp(-2 * tt);
+      if (i === 0) ctx.moveTo(px(tt), py(ex)); else ctx.lineTo(px(tt), py(ex));
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+    // Euler path
+    var mult = 1 - 2 * h;
+    var col = h > 1.0 ? '#D9534F' : h > 0.5 ? '#DCA03C' : '#EAE7E0';
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.8;
+    var x = 1, tcur = 0;
+    ctx.beginPath(); ctx.moveTo(px(0), py(1));
+    var pts = [[0, 1]];
+    for (var step = 0; step < 30 && tcur + h <= Tmax + 1e-6; step++) {
+      x = x * mult;
+      tcur += h;
+      pts.push([tcur, x]);
+      ctx.lineTo(px(tcur), py(x));
+      if (Math.abs(x) > 8) break;
+    }
+    ctx.stroke();
+    pts.forEach(function (pt) {
+      ctx.beginPath(); ctx.arc(px(pt[0]), py(pt[1]), 3, 0, 7); ctx.fill();
+    });
+    var status = h > 1.0 ? 'PATLAR' : h > 0.5 ? 'SALINIR' : 'PÜRÜZSÜZ';
+    $('rmVisNum').textContent = 'h = ' + h.toFixed(2).replace('.', ',') + '  ·  çarpan (1−2h) = ' + mult.toFixed(2).replace('.', ',') + ' · ' + status;
+  } else if (roomVisKind === 'brownian_scale') {
+    var n = Math.max(10, Math.round(val));
+    var h = 1 / n;
+    var padL = 22, padR = 22, padT = 22, padB = 22;
+    var px = function (i) { return padL + (i / n) * (W - padL - padR); };
+    var py = function (v) { return H / 2 - Math.max(-4.2, Math.min(4.2, v)) * ((H - padT - padB) / 8.4); };
+    ctx.strokeStyle = 'rgba(234,231,224,.12)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(padL, py(0)); ctx.lineTo(W - padR, py(0)); ctx.stroke();
+    var series = [
+      { scale: h, col: 'rgba(234,231,224,.35)', lw: 1.2 },
+      { scale: 1, col: 'rgba(217,83,79,.65)', lw: 1.2 },
+      { scale: Math.sqrt(h), col: '#47B881', lw: 1.8 }
+    ];
+    series.forEach(function (s) {
+      var acc = 0;
+      ctx.strokeStyle = s.col; ctx.lineWidth = s.lw;
+      ctx.beginPath(); ctx.moveTo(px(0), py(0));
+      for (var i = 1; i <= n; i++) {
+        acc += s.scale * BM_Z[(i - 1) % BM_Z.length];
+        ctx.lineTo(px(i), py(acc));
+      }
+      ctx.stroke();
+    });
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.fillStyle = '#47B881'; ctx.fillText('√h · Var(1) = 1,00', padL, 14);
+    ctx.fillStyle = 'rgba(234,231,224,.5)'; ctx.fillText('h · Var(1) = ' + h.toFixed(3).replace('.', ','), padL + 145, 14);
+    ctx.fillStyle = 'rgba(217,83,79,.85)'; ctx.fillText('1 · Var(1) = ' + n, padL + 295, 14);
+    $('rmVisNum').textContent = 'n = ' + n + ' · √h teorik Var(W₁) = 1,00';
+  } else if (roomVisKind === 'ou_equilibrium') {
+    var sigma = val / 100, theta = 0.5;
+    var padL = 26, padR = 86, padT = 18, padB = 20, steps = 160, dt = 0.05;
+    var px = function (i) { return padL + (i / steps) * (W - padL - padR); };
+    var py = function (v) { return H / 2 - Math.max(-3.6, Math.min(3.6, v)) * ((H - padT - padB) / 7.2); };
+    ctx.strokeStyle = 'rgba(234,231,224,.14)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(padL, py(0)); ctx.lineTo(W - padR, py(0)); ctx.stroke();
+    var starts = [-2.2, -1.0, 0.2, 1.3, 2.4];
+    starts.forEach(function (x0, k) {
+      var x = x0;
+      ctx.strokeStyle = k === 2 ? '#DCA03C' : 'rgba(234,231,224,.32)';
+      ctx.lineWidth = k === 2 ? 1.6 : 1.05;
+      ctx.beginPath(); ctx.moveTo(px(0), py(x));
+      for (var i = 1; i <= steps; i++) {
+        x = x + dt * (-theta * x) + sigma * Math.sqrt(dt) * OU_Z[k][i];
+        ctx.lineTo(px(i), py(x));
+      }
+      ctx.stroke();
+    });
+    // Right-side stationary Gaussian bell N(0, sigma^2 / (2 theta))
+    var varInf = (sigma * sigma) / (2 * theta);
+    var bx0 = W - padR + 12;
+    ctx.strokeStyle = '#47B881'; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    if (sigma < 0.03) {
+      ctx.moveTo(bx0, py(0)); ctx.lineTo(bx0 + 54, py(0));
+    } else {
+      for (var j = 0; j <= 60; j++) {
+        var yv = -3.4 + (j / 60) * 6.8;
+        var dens = Math.exp(-(yv * yv) / (2 * varInf));
+        var xx = bx0 + dens * 54;
+        if (j === 0) ctx.moveTo(xx, py(yv)); else ctx.lineTo(xx, py(yv));
+      }
+    }
+    ctx.stroke();
+    $('rmVisNum').textContent = 'σ = ' + sigma.toFixed(2).replace('.', ',') + '  ·  Var(∞) = σ²/(2θ) = ' + varInf.toFixed(2).replace('.', ',');
+  }
+}
+/* ---------- Auto-Pause: Tahmin Kilidi ---------- */
+function openPreviewPause() {
+  var s = nextStop() || stops()[0];
+  if (s) openPause(s);
+}
+function openPause(stop) {
+  if (pauseOpen) return;
+  pauseOpen = true;
+  pauseStop = stop;
+  setPlayIcon(false);
+  $('shell').classList.add('paused');
+  $('pausePanel').hidden = false;
+  $('ppStamp').textContent = stop.time_label || fmt(stop.time_sec);
+  setRich($('ppQ'), stop.prompt_md);
+  $('ppText').value = '';
+  $('ppText').disabled = false;
+  $('ppConf').value = 50; $('ppConfV').textContent = '50';
+  $('ppLock').disabled = true;
+  $('ppNote').textContent = ''; $('ppNote').className = 'note';
+  $('ppDrawer').hidden = true; $('ppP0').setAttribute('aria-expanded', 'false');
+  var done = passedMap()[stop.id];
+  if (done) showResult(done); else { $('ppForm').hidden = false; $('ppResult').hidden = true; }
+  $('ppP0').hidden = !(stop.perde0_md || stop.perde0_interactive);
+  if (!done) setTimeout(function () { try { $('ppText').focus({ preventScroll: true }); } catch (e) { /* yok */ } }, 150);
+}
+function showResult(r) {
+  $('ppForm').hidden = true;
+  $('ppResult').hidden = false;
+  setRich($('ppFb'), r.feedback_md || '');
+  var w = r.watch_for_md || '';
+  $('ppWatchBox').hidden = !w;
+  if (w) setRich($('ppWatch'), w);
+}
+function closePause() {
+  pauseOpen = false;
+  $('pausePanel').hidden = true;
+  $('shell').classList.remove('paused');
+  pauseStop = null;
+  if (playerReady && view === 'watch') { try { player.playVideo(); } catch (e) { /* yok */ } }
+}
+$('ppGo').onclick = closePause;
+$('ppConf').oninput = function () { $('ppConfV').textContent = this.value; };
+$('ppText').oninput = function () { $('ppLock').disabled = this.value.trim().length < 10; };
+$('ppText').onkeydown = function (e) {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('ppForm').requestSubmit(); }
+};
+$('ppForm').onsubmit = function (e) {
+  e.preventDefault();
+  var pred = $('ppText').value.trim();
+  if (pred.length < 10 || !pauseStop) return;
+  var stop = pauseStop, note = $('ppNote');
+  $('ppText').disabled = true; $('ppLock').disabled = true;
+  note.className = 'note busy'; note.textContent = 'Tahminin okunuyor';
+  api('/api/lessons/' + L.id + '/stops/' + encodeURIComponent(stop.id) + '/submit', { prediction: pred, confidence: parseInt($('ppConf').value, 10) }).then(function (d) {
+    if (d.state) { S = L.state = d.state; S.passed_stops = S.passed_stops || {}; S.frames = S.frames || []; S.notebook_pages = S.notebook_pages || []; S.questions = S.questions || []; }
+    note.className = 'note'; note.textContent = '';
+    showResult(d.result || passedMap()[stop.id] || {});
+    updateTimeline(cur);
+  }).catch(function (err) {
+    note.className = 'note'; note.textContent = err.message;
+    $('ppText').disabled = false; $('ppLock').disabled = $('ppText').value.trim().length < 10;
+  });
+};
+
+/* Perde 0 */
+var flowT = 0;
+$('ppP0').onclick = function () {
+  var open = $('ppDrawer').hidden;
+  $('ppDrawer').hidden = !open;
+  this.setAttribute('aria-expanded', String(open));
+  if (!open || !pauseStop) return;
+  $('ppP0Title').textContent = pauseStop.perde0_title || 'Perde 0';
+  setRich($('ppP0Md'), pauseStop.perde0_md || '');
+  $('ppFlow').hidden = !pauseStop.perde0_interactive;
+  if (pauseStop.perde0_interactive) { $('ppT').value = 0; flowT = 0; setTimeout(drawFlow, 30); }
+};
+$('ppT').oninput = function () { flowT = this.value / 100; drawFlow(); };
+function bez(t) {
+  var u = 1 - t;
+  return [u * u * u * 40 + 3 * u * u * t * 110 + 3 * u * t * t * 190 + t * t * t * 300,
+          u * u * u * 140 + 3 * u * u * t * 170 + 3 * u * t * t * 30 + t * t * t * 62];
+}
+function drawFlow() {
+  var c = $('ppCanvas');
+  if ($('ppFlow').hidden || $('ppDrawer').hidden) return;
+  var r = c.getBoundingClientRect();
+  if (!r.width) return;
+  var dpr = window.devicePixelRatio || 1;
+  c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr);
+  var x = c.getContext('2d');
+  x.setTransform(c.width / 360, 0, 0, c.height / 180, 0, 0);
+  x.clearRect(0, 0, 360, 180);
+  x.strokeStyle = 'rgba(234,231,224,.16)'; x.fillStyle = 'rgba(234,231,224,.22)'; x.lineWidth = 1;
+  for (var gx = 30; gx < 350; gx += 44) for (var gy = 24; gy < 170; gy += 36) {
+    var best = 0, dist = 1e9;
+    for (var j = 0; j <= 40; j++) { var q = bez(j / 40), m = Math.hypot(q[0] - gx, q[1] - gy); if (m < dist) { dist = m; best = j / 40; } }
+    var a = bez(Math.max(0, best - .02)), b = bez(Math.min(1, best + .02)), n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    var dx = (b[0] - a[0]) / n * 8, dy = (b[1] - a[1]) / n * 8;
+    x.beginPath(); x.moveTo(gx - dx, gy - dy); x.lineTo(gx + dx, gy + dy); x.stroke();
+    x.beginPath(); x.arc(gx + dx, gy + dy, 1.3, 0, 7); x.fill();
+  }
+  x.setLineDash([3, 4]); x.strokeStyle = 'rgba(234,231,224,.45)'; x.beginPath();
+  for (var k = 0; k <= 40; k++) { var p = bez(k / 40); if (k) x.lineTo(p[0], p[1]); else x.moveTo(p[0], p[1]); }
+  x.stroke(); x.setLineDash([]);
+  x.strokeStyle = '#47B881'; x.beginPath(); x.arc(300, 62, 7, 0, 7); x.stroke();
+  var pt = bez(flowT);
+  x.fillStyle = '#DCA03C'; x.beginPath(); x.arc(pt[0], pt[1], 6, 0, 7); x.fill();
+  $('ppTLab').textContent = 't = ' + flowT.toFixed(2).replace('.', ',') + (flowT < .05 ? ' · gürültü' : flowT > .95 ? ' · veri' : ' · akışta');
+}
+
+/* ---------- Boss ---------- */
+function renderBoss() {
+  var phases = (L.boss && L.boss.phases) || [];
+  var idx = Math.min(parseInt(S.boss_phase_idx || 0, 10), phases.length);
+  var defeated = !!S.boss_defeated || (phases.length && idx >= phases.length);
+  var bars = $('bBars');
+  bars.textContent = '';
+  phases.forEach(function (p, i) {
+    var el = document.createElement('i');
+    el.className = defeated || i < idx ? 'done' : i === idx ? 'cur' : '';
+    bars.appendChild(el);
+  });
+  var arena = $('bArena');
+  arena.textContent = '';
+  if (defeated) {
+    $('bPhase').textContent = 'Bloom Boss';
+    var w = document.createElement('div');
+    w.className = 'fell';
+    w.innerHTML = '<h2>Boss düştü · Ders Kavrandı</h2>';
+    var go = document.createElement('button');
+    go.className = 'pill'; go.type = 'button'; go.textContent = 'Defter → Notlar';
+    go.onclick = function () { setView('vault'); };
+    w.appendChild(go);
+    if (questionsList().length) {
+      var qb = document.createElement('button');
+      qb.className = 'ghost'; qb.type = 'button'; qb.style.marginLeft = '12px';
+      qb.textContent = 'Sorularını tartış (' + questionsList().length + ')';
+      qb.onclick = function () { openQDrawer(); };
+      w.appendChild(qb);
+    }
+    arena.appendChild(w);
+    return;
+  }
+  var ph = phases[idx];
+  if (!ph) { arena.innerHTML = '<p class="quiet">Bu derste Boss fazı yok.</p>'; return; }
+  var lab = /^\s*Faz\s*\d/i.test(ph.bloom_label || '') ? ph.bloom_label : 'Faz ' + (idx + 1) + ' · ' + (ph.bloom_label || ph.title || '');
+  $('bPhase').textContent = lab;
+  var q = document.createElement('div');
+  q.className = 'rich bq';
+  setRich(q, ph.prompt_md);
+  arena.appendChild(q);
+  var form = document.createElement('form');
+  form.style.width = '100%';
+  form.innerHTML = '<textarea rows="4" aria-label="Cevabın"></textarea><div class="actions"><button class="pill" type="submit" disabled>Vur</button><span class="hintkey">⌘/Ctrl + Enter</span></div>';
+  var ta = form.querySelector('textarea'), btn = form.querySelector('button');
+  ta.placeholder = ph.placeholder || 'Cevabın...';
+  var fb = document.createElement('div');
+  fb.className = 'bfb'; fb.hidden = true;
+  arena.appendChild(form);
+  arena.appendChild(fb);
+  ta.oninput = function () { btn.disabled = ta.value.trim().length < 5; };
+  ta.onkeydown = function (e) { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); form.requestSubmit(); } };
+  setTimeout(function () { try { ta.focus({ preventScroll: true }); } catch (e) { /* yok */ } }, 120);
+  form.onsubmit = function (e) {
+    e.preventDefault();
+    var ans = ta.value.trim();
+    if (ans.length < 5) return;
+    ta.disabled = true; btn.disabled = true;
+    fb.hidden = false; fb.className = 'bfb'; fb.textContent = 'Değerlendiriliyor...';
+    api('/api/lessons/' + L.id + '/boss/submit', { answer: ans }).then(function (d) {
+      var ev = d.evaluation || d;
+      if (d.state) { S = L.state = normalizeState(d.state); }
+      if (ev.passed) {
+        var cur = bars.children[idx];
+        if (cur) cur.className = 'done';
+        form.hidden = true;
+        fb.className = 'bfb pass';
+        setRich(fb, ev.feedback_md || 'Hamle isabet etti.');
+        var next = document.createElement('button');
+        next.className = 'pill'; next.type = 'button'; next.style.marginTop = '26px';
+        next.textContent = S.boss_defeated ? 'Devam' : 'Sonraki faz';
+        next.onclick = renderBoss;
+        arena.appendChild(next);
+      } else {
+        fb.className = 'bfb fail';
+        setRich(fb, ev.feedback_md || 'Çizgi inmedi. Tekrar dene.');
+        ta.disabled = false; btn.disabled = false;
+        ta.focus();
+      }
+    }).catch(function (err) {
+      fb.className = 'bfb fail'; fb.textContent = err.message;
+      ta.disabled = false; btn.disabled = ta.value.trim().length < 5;
+    });
+  };
+}
+
+/* ---------- Vault ---------- */
+function renderVault() {
+  renderPages(); renderVFrames(); renderQr(); renderDraft();
+}
+function renderPages() {
+  var box = $('vPages');
+  box.textContent = '';
+  (S.notebook_pages || []).forEach(function (p, i) {
+    var a = document.createElement('a');
+    a.href = p.url; a.target = '_blank'; a.rel = 'noopener';
+    a.innerHTML = '<img alt="Defter sayfası ' + (i + 1) + '" src="' + esc(p.url) + '">';
+    box.appendChild(a);
+  });
+}
+function renderVFrames() {
+  var box = $('vFrames');
+  var head = $('vFramesHead');
+  box.textContent = '';
+  if (isRoomMode() && !S.frames.length) {
+    if (head) head.hidden = true;
+    box.hidden = true;
+    return;
+  }
+  if (head) head.hidden = false;
+  box.hidden = false;
+  if (!S.frames.length) { box.innerHTML = '<span class="none">Derste S tuşuyla kare yakalayabilirsin.</span>'; return; }
+  S.frames.forEach(function (f) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'vf' + (selected.has(f.filename) ? '' : ' off');
+    b.setAttribute('aria-pressed', String(selected.has(f.filename)));
+    b.title = selected.has(f.filename) ? 'Nota dahil, çıkarmak için tıkla' : 'Nota dahil değil, eklemek için tıkla';
+    b.innerHTML = '<img alt="Kare ' + esc(f.time_label) + '" src="' + esc(f.url) + '"><span>' + esc(f.time_label) + '</span><em>✓</em>';
+    b.onclick = function () {
+      if (selected.has(f.filename)) selected.delete(f.filename); else selected.add(f.filename);
+      renderVFrames();
+    };
+    box.appendChild(b);
+  });
+}
+var qrFor = '';
+function renderQr() {
+  var url = L.lan_url || '';
+  $('vUrl').textContent = url;
+  if (qrFor === url && $('vQr').firstChild) return;
+  qrFor = url;
+  var box = $('vQr');
+  box.textContent = '';
+  box.classList.remove('nolib');
+  if (typeof window.qrcode !== 'function' || !url) {
+    box.classList.add('nolib');
+    box.textContent = 'QR yüklenemedi';
+    return;
+  }
+  try {
+    var qr = window.qrcode(0, 'M');
+    qr.addData(url); qr.make();
+    var n = qr.getModuleCount(), d = '';
+    for (var y = 0; y < n; y++) for (var x = 0; x < n; x++) if (qr.isDark(y, x)) d += 'M' + x + ' ' + y + 'h1v1h-1z';
+    box.innerHTML = '<svg viewBox="0 0 ' + n + ' ' + n + '" shape-rendering="crispEdges" role="img" aria-label="QR kodu"><path fill="#0E0F12" d="' + d + '"/></svg>';
+  } catch (e) {
+    box.classList.add('nolib');
+    box.textContent = 'QR üretilemedi';
+  }
+}
+function renderDraft() {
+  var has = !!(draft && draft.markdown);
+  $('vTabs').hidden = !has;
+  $('vEmptyOut').hidden = has;
+  $('vCommit').disabled = !has;
+  $('vCommit').textContent = S.vault_committed ? 'Notlara yazıldı ✓' : 'Notlara yaz';
+  var info = S.vault_commit_info;
+  $('vInfo').textContent = S.vault_committed && info && info.note_path ? info.note_path.split('/').slice(-2).join('/') : '';
+  if (!has) { $('vArticle').hidden = true; $('vRaw').hidden = true; return; }
+  $('vArticle').hidden = draftTab !== 'prev';
+  $('vRaw').hidden = draftTab !== 'raw';
+  [].forEach.call($('vTabs').children, function (b) { b.classList.toggle('on', b.dataset.tab === draftTab); });
+  if (draftTab === 'prev') setRich($('vArticle'), draft.markdown, { frontmatter: true });
+  else $('vRaw').value = draft.markdown;
+}
+[].forEach.call($('vTabs').children, function (b) {
+  b.onclick = function () { draftTab = b.dataset.tab; renderDraft(); };
+});
+$('vRaw').oninput = function () { if (draft) draft.markdown = this.value; };
+$('vPrev').onclick = function () {
+  var btn = this, note = $('vNote');
+  btn.disabled = true;
+  note.className = 'note busy'; note.textContent = 'Not üretiliyor, bu bir dakika sürebilir';
+  api('/api/lessons/' + L.id + '/vault/preview', { selected_frames: Array.from(selected) }).then(function (d) {
+    draft = d.draft; S.vault_draft = draft; S.vault_committed = false;
+    draftTab = 'prev';
+    note.className = 'note'; note.textContent = '';
+    renderDraft();
+  }).catch(function (e) {
+    note.className = 'note'; note.textContent = e.message;
+  }).then(function () { btn.disabled = false; });
+};
+$('vCommit').onclick = function () {
+  if (!draft) return;
+  var btn = this;
+  btn.disabled = true; btn.textContent = 'Yazılıyor...';
+  api('/api/lessons/' + L.id + '/vault/commit', { draft: draft }).then(function (d) {
+    S.vault_committed = true; S.vault_commit_info = d.committed;
+    renderDraft();
+    toast('Notlara yazıldı');
+  }).catch(function (e) {
+    toast(e.message);
+    renderDraft();
+  });
+};
+
+/* dosya yükleme + telefon sayfalarını yoklama */
+function compress(file, max) {
+  return new Promise(function (res, rej) {
+    var url = URL.createObjectURL(file), img = new Image();
+    img.onload = function () {
+      var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, max / Math.max(w, h));
+      w = Math.round(w * k); h = Math.round(h * k);
+      var c = document.createElement('canvas'); c.width = w; c.height = h;
+      var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      res(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('Görsel okunamadı')); };
+    img.src = url;
+  });
+}
+function uploadFiles(files) {
+  var list = Array.prototype.filter.call(files, function (f) { return f.type.indexOf('image/') === 0; });
+  if (!list.length) { toast('Bir görsel dosyası seç'); return; }
+  $('vDrop').classList.add('busy');
+  list.reduce(function (p, f) {
+    return p.then(function () {
+      return compress(f, 1800).then(function (data) {
+        return api('/api/lessons/' + L.id + '/notebook', { data_url: data, filename: f.name });
+      }).then(function (d) { S.notebook_pages = d.notebook_pages || S.notebook_pages; renderPages(); });
+    }).catch(function (e) { toast(e.message); });
+  }, Promise.resolve()).then(function () { $('vDrop').classList.remove('busy'); });
+}
+$('vFile').onchange = function () { uploadFiles(this.files); this.value = ''; };
+['dragover', 'dragleave', 'drop'].forEach(function (t) {
+  $('vDrop').addEventListener(t, function (e) {
+    e.preventDefault();
+    this.classList.toggle('over', t === 'dragover');
+    if (t === 'drop' && e.dataTransfer) uploadFiles(e.dataTransfer.files);
+  });
+});
+function startVaultPoll() {
+  stopVaultPoll();
+  if (L.id === 'demo') return;
+  vaultT = setInterval(function () {
+    if (view !== 'vault') return;
+    api('/api/lessons/' + L.id).then(function (d) {
+      var st = d.state || {};
+      var sigP = JSON.stringify((S.notebook_pages || []).map(function (p) { return p.filename; }));
+      var nP = JSON.stringify((st.notebook_pages || []).map(function (p) { return p.filename; }));
+      if (sigP !== nP) { S.notebook_pages = st.notebook_pages || []; renderPages(); }
+      var sigF = JSON.stringify((S.frames || []).map(function (p) { return p.filename; }));
+      var nF = JSON.stringify((st.frames || []).map(function (p) { return p.filename; }));
+      if (sigF !== nF) {
+        (st.frames || []).forEach(function (f) { if (!S.frames.some(function (x) { return x.filename === f.filename; })) selected.add(f.filename); });
+        S.frames = st.frames || []; renderVFrames();
+      }
+    }).catch(function () { /* sessiz */ });
+  }, 3000);
+}
+function stopVaultPoll() { if (vaultT) { clearInterval(vaultT); vaultT = null; } }
+
+/* ---------- klavye ---------- */
+document.addEventListener('keydown', function (e) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'Escape') { closeMenu(); closePop(); closeQQuick(true); closeQDrawer(); return; }
+  var t = e.target, tag = (t.tagName || '').toLowerCase();
+  if (tag === 'textarea' || (tag === 'input' && t.type !== 'range' && t.type !== 'file')) return;
+  if (view === 'rooms' && L) {
+    if (e.key === 'q' || e.key === 'Q') { e.preventDefault(); if (!e.repeat) openQDrawer(); }
+    return;
+  }
+  if (view !== 'watch' || !L) return;
+  var k = e.key;
+  if (k === 'q' || k === 'Q') { e.preventDefault(); if (!e.repeat) { if ($('qQuick').hidden) openQQuick(); else closeQQuick(true); } return; }
+  if (k === 's' || k === 'S') { if (!e.repeat) capture(); return; }
+  if (k === 'f' || k === 'F') { if (!e.repeat) toggleFS(); return; }
+  if (pauseOpen) return;
+  if (k === ' ' || k === 'k' || k === 'K') { e.preventDefault(); if (!e.repeat) togglePlay(); }
+  else if (k === 'ArrowLeft') { e.preventDefault(); seekBy(-15); }
+  else if (k === 'ArrowRight') { e.preventDefault(); seekBy(15); }
+});
+document.addEventListener('keyup', function (e) {
+  if (e.key === ' ' && view === 'watch' && !/textarea|input/i.test((e.target.tagName || ''))) e.preventDefault();
+});
+window.addEventListener('beforeunload', function () {
+  if (L && L.id !== 'demo' && playerReady && !pauseOpen) {
+    try { fetch('/api/lessons/' + L.id + '/progress', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ time_sec: Math.floor(cur), ended: false }) }); } catch (e) { /* yok */ }
+  }
+});
+
+init();
+})();

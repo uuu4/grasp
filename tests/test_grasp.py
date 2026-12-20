@@ -1,0 +1,696 @@
+"""Grasp backend tests: stdlib only, self-contained & topic-agnostic (no live Claude CLI)."""
+from __future__ import annotations
+
+import base64
+import copy
+import http.client
+import json
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import compiler  # noqa: E402
+import server  # noqa: E402
+
+VIDEO_LESSON_ID = "sample-video-lesson"
+ROOMS_LESSON_ID = "sample-rooms-lesson"
+
+PNG_1x1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+)
+PNG_DATA_URL = "data:image/png;base64," + base64.b64encode(PNG_1x1).decode()
+
+
+def _no_cli(*a, **kw):
+    raise AssertionError("Live Claude CLI must never be called in tests")
+
+
+def _deep_keys(obj):
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            yield k
+            yield from _deep_keys(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _deep_keys(v)
+
+
+def _sample_video_lesson() -> dict:
+    return {
+        "id": VIDEO_LESSON_ID,
+        "mode": "video",
+        "video_id": "dQw4w9WgXcQ",
+        "title": "Sample Systems Lecture",
+        "short_name": "Systems Lecture",
+        "subtitle": "Virtual memory and paging",
+        "duration_sec": 5000,
+        "content_end_sec": 4800,
+        "vault_folder": "Operating-Systems",
+        "stops": [
+            {
+                "id": "stop-1", "time_sec": 1200, "time_label": "20:00",
+                "short_title": "Page Table", "kind": "pre-reveal",
+                "prompt_md": "Why not store a single flat array per process?",
+                "rubric": "Memory overhead grows with virtual address space.",
+                "perde0_title": "Address Translation",
+                "perde0_md": "A page table maps virtual pages to physical frames.",
+            },
+            {
+                "id": "stop-2", "time_sec": 2400, "time_label": "40:00",
+                "short_title": "TLB", "kind": "pre-reveal",
+                "prompt_md": "What happens if every memory access requires two RAM reads?",
+                "rubric": "Latency doubles without caching translations in a TLB.",
+                "perde0_title": "Fast Lookup",
+                "perde0_md": "Hardware keeps hot translations on-chip.",
+            },
+            {
+                "id": "stop-3", "time_sec": 3600, "time_label": "1:00:00",
+                "short_title": "Page Fault", "kind": "pre-reveal",
+                "prompt_md": "Who handles a missing page entry: hardware or OS?",
+                "rubric": "Hardware traps; OS loads page from disk and restarts instruction.",
+                "perde0_title": "Fault Trap",
+                "perde0_md": "Missing pages trigger an OS handler.",
+            },
+            {
+                "id": "stop-4", "time_sec": 4500, "time_label": "1:15:00",
+                "short_title": "Thrashing", "kind": "pre-reveal",
+                "prompt_md": "Why does CPU utilization collapse when working sets exceed RAM?",
+                "rubric": "Processes constantly evict each other's active pages.",
+                "perde0_title": "Working Set",
+                "perde0_md": "Active pages must fit in physical frames.",
+            },
+        ],
+        "boss": {
+            "title": "Operating Systems Boss",
+            "phases": [
+                {
+                    "id": "phase-1", "bloom_label": "Faz 1 · Apply", "title": "Multi-level Sizing",
+                    "prompt_md": "Calculate table size for 32-bit addresses and 4KB pages.",
+                    "placeholder": "Write calculation...", "rubric": "2^20 entries * 4B = 4MB.",
+                },
+                {
+                    "id": "phase-2", "bloom_label": "Faz 2 · Transfer", "title": "Library Index",
+                    "prompt_md": "Design a two-level index for a warehouse.",
+                    "placeholder": "Explain...", "rubric": "Sparse top-level index saves space.",
+                },
+                {
+                    "id": "phase-3", "bloom_label": "Faz 3 · Evaluate", "title": "Flawed Claims",
+                    "prompt_md": "Refute two subtle claims about TLB flushes.",
+                    "placeholder": "Critique...", "rubric": "ASID avoids full flush; big pages trade internal fragmentation.",
+                },
+            ],
+        },
+        "state": {
+            "max_watched_sec": 0, "video_completed": False, "passed_stops": {},
+            "boss_phase_idx": 0, "boss_defeated": False, "boss_breaks": [],
+            "questions": [], "frames": [], "notebook_pages": [],
+            "vault_draft": None, "vault_committed": False,
+        },
+    }
+
+
+def _sample_rooms_lesson() -> dict:
+    rooms = []
+    for i in range(1, 4):
+        rooms.append({
+            "id": f"room-{i}",
+            "index": i,
+            "short_title": f"Concept {i}",
+            "title": f"Room {i}: Core Idea",
+            "subtitle": f"Intuition first for step {i}",
+            "visual": None,
+            "rigor_label": "Teknik & Uygulama",
+            "concept_core": f"Core mechanism for room {i}.",
+            "lesson_md": f"### Room {i}\n\nIntuitive explanation for room {i}.",
+            "seed_question": {
+                "id": f"q-r{i}-seed",
+                "attempt_num": 1,
+                "angle": f"Angle {i}",
+                "rigor_label": "Teknik & Uygulama",
+                "prompt_md": f"Explain the core mechanism of room {i} and one edge case.",
+                "placeholder": "Write in your own words...",
+                "rubric": {
+                    "intuition": "4p: explains why the mechanism works.",
+                    "math": "4p: handles edge case accurately.",
+                    "clarity": "2p: consistent and clear.",
+                },
+            },
+        })
+    return {
+        "id": ROOMS_LESSON_ID,
+        "mode": "rooms",
+        "video_id": None,
+        "title": "Distributed Consensus Foundations",
+        "short_name": "Distributed Consensus",
+        "subtitle": "Leader election, logs, and safety",
+        "source_ref": "Systems Notes",
+        "vault_folder": "Distributed-Systems",
+        "rigor_label": "Teknik & Uygulama",
+        "pass_threshold": 8,
+        "duration_sec": 0,
+        "content_end_sec": 0,
+        "stops": [],
+        "rooms": rooms,
+        "boss": {
+            "title": "Consensus Bloom Boss",
+            "phases": [
+                {"id": "phase-1", "bloom_label": "Faz 1 · Apply", "title": "Quorum Math", "prompt_md": "Why 3 nodes tolerate 1 failure?", "placeholder": "...", "rubric": "Quorum 2."},
+                {"id": "phase-2", "bloom_label": "Faz 2 · Transfer", "title": "Split Brain", "prompt_md": "Prevent split decisions in a committee.", "placeholder": "...", "rubric": "Strict majority intersection."},
+                {"id": "phase-3", "bloom_label": "Faz 3 · Evaluate", "title": "Faulty Protocol", "prompt_md": "Spot two flaws.", "placeholder": "...", "rubric": "Stale leader + uncommitted overwrite."},
+            ],
+        },
+        "state": {
+            "max_watched_sec": 0, "video_completed": False, "rooms_completed": False,
+            "passed_stops": {}, "room_progress": {},
+            "boss_phase_idx": 0, "boss_defeated": False, "boss_breaks": [],
+            "questions": [], "frames": [], "notebook_pages": [],
+            "vault_draft": None, "vault_committed": False,
+        },
+    }
+
+
+class TestTopicAgnosticConfig(unittest.TestCase):
+    def test_no_personal_hardcoding_in_source(self):
+        for rel in ("compiler.py", "server.py", "static/app.js", "static/index.html", "static/mobile.html"):
+            txt = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertNotIn("/Users/", txt, f"Hardcoded user path leaked in {rel}")
+            self.assertNotIn("C:\\Users\\", txt, f"Hardcoded Windows path leaked in {rel}")
+            self.assertNotIn("Obsidian '🧠", txt, f"Hardcoded personal vault leaked in {rel}")
+
+    def test_evaluate_room_answer_calibration_and_rigor_label(self):
+        rm = _sample_rooms_lesson()["rooms"][0]
+        rm["rigor_label"] = "Kanıt & Analiz"
+        q = rm["seed_question"]
+        q["rigor_label"] = "Kanıt & Analiz"
+        captured = {}
+
+        def fake_cli(prompt, **kw):
+            captured["prompt"] = prompt
+            return json.dumps({
+                "breakdown": {"intuition": 4, "math": 3, "clarity": 2},
+                "feedback_md": "Mekanizma net.",
+                "gap_summary": "",
+            })
+
+        with mock.patch.object(compiler, "call_claude_cli", side_effect=fake_cli):
+            res = compiler.evaluate_room_answer(rm, q, "Benim kendi sözlerimle detaylı cevabım.")
+        self.assertEqual(res["score"], 9)
+        self.assertTrue(res["passed"])
+        self.assertEqual(res["gap_summary"], "")
+        self.assertIn("Kanıt & Analiz", captured["prompt"])
+        self.assertIn("TEK EKSEN CEZASI", captured["prompt"])
+        self.assertIn("RUBRİK KELİME AVCILIĞI YASAK", captured["prompt"])
+
+
+class TestSanitize(unittest.TestCase):
+    def test_no_rubric_leak(self):
+        lesson = _sample_video_lesson()
+        out = server.sanitize_lesson_for_client(lesson)
+        self.assertNotIn("rubric", set(_deep_keys(out)))
+        self.assertNotIn('"rubric"', json.dumps(out, ensure_ascii=False))
+        self.assertEqual(len(out["stops"]), 4)
+        self.assertEqual(len(out["boss"]["phases"]), 3)
+        self.assertIn("rubric", lesson["stops"][0])
+
+
+class TestHttpFlow(unittest.TestCase):
+    """Sequential end-to-end video mode flow on an isolated ThreadingHTTPServer."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="grasp-test-"))
+        cls.data_dir = cls.tmp / "data"
+        cls.notes_dir = cls.tmp / "notes"
+        cls.notes_dir.mkdir(parents=True)
+        (cls.data_dir / VIDEO_LESSON_ID).mkdir(parents=True)
+        cls.lesson = _sample_video_lesson()
+        (cls.data_dir / VIDEO_LESSON_ID / "lesson.json").write_text(
+            json.dumps(cls.lesson, ensure_ascii=False), encoding="utf-8"
+        )
+
+        cls.patches = [
+            mock.patch.object(compiler, "DATA_DIR", cls.data_dir),
+            mock.patch.object(compiler, "VAULT_KNOWLEDGE", cls.notes_dir),
+            mock.patch.object(compiler, "call_claude_cli", _no_cli),
+        ]
+        for p in cls.patches:
+            p.start()
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.GraspHandler)
+        cls.port = cls.httpd.server_address[1]
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.thread.join(5)
+        for p in reversed(cls.patches):
+            p.stop()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def req(self, method, path, body=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            data = json.dumps(body).encode() if body is not None else None
+            headers = {"Content-Type": "application/json"} if data is not None else {}
+            conn.request(method, path, body=data, headers=headers)
+            r = conn.getresponse()
+            raw = r.read()
+            try:
+                return r.status, json.loads(raw.decode("utf-8"))
+            except ValueError:
+                return r.status, raw
+        finally:
+            conn.close()
+
+    def post(self, sub, body=None):
+        return self.req("POST", f"/api/lessons/{VIDEO_LESSON_ID}/{sub}", body or {})
+
+    def state(self):
+        return json.loads((self.data_dir / VIDEO_LESSON_ID / "lesson.json").read_text(encoding="utf-8"))["state"]
+
+    def boss(self, passed, answer="uzun bir cevap denemesi"):
+        ev = {"passed": passed, "feedback_md": "fb", "break_summary": "" if passed else "yanilgi X"}
+        with mock.patch.object(compiler, "evaluate_boss_answer", return_value=ev):
+            return self.post("boss/submit", {"answer": answer})
+
+    def stop_submit(self, sid):
+        ev = {"feedback_md": "ok", "watch_for_md": "w", "high_confidence_tension": False}
+        with mock.patch.object(compiler, "evaluate_stop_prediction", return_value=ev):
+            return self.post(f"stops/{sid}/submit", {"prediction": "benim uzun tahminim burada", "confidence": 70})
+
+    def test_01_get_lessons_list(self):
+        st, body = self.req("GET", "/api/lessons")
+        self.assertEqual(st, 200)
+        ids = [l["id"] for l in body["lessons"]]
+        self.assertIn(VIDEO_LESSON_ID, ids)
+        self.assertNotIn("rubric", json.dumps(body))
+
+    def test_02_get_lesson_no_rubric(self):
+        st, body = self.req("GET", f"/api/lessons/{VIDEO_LESSON_ID}")
+        self.assertEqual(st, 200)
+        self.assertNotIn("rubric", set(_deep_keys(body)))
+        self.assertEqual(len(body["stops"]), 4)
+        self.assertEqual(len(body["boss"]["phases"]), 3)
+
+    def test_02b_unknown_lesson_404(self):
+        st, _ = self.req("GET", "/api/lessons/does-not-exist")
+        self.assertEqual(st, 404)
+
+    def test_03_boss_locked_initially(self):
+        st, body = self.boss(True)
+        self.assertEqual(st, 403)
+        self.assertIn("error", body)
+        self.assertFalse(self.state()["boss_defeated"])
+
+    def test_04_progress_capped_at_first_stop(self):
+        st, body = self.post("progress", {"time_sec": 5000})
+        self.assertEqual(st, 200)
+        self.assertEqual(body["state"]["max_watched_sec"], 1200)
+        self.assertFalse(body["state"]["video_completed"])
+        st, body = self.post("progress", {"time_sec": 5000, "ended": True})
+        self.assertEqual(body["state"]["max_watched_sec"], 1200)
+        self.assertFalse(body["state"]["video_completed"])
+
+    def test_05_stop_submit_validation_and_unknown_stop(self):
+        st, _ = self.post("stops/stop-1/submit", {"prediction": "kisa", "confidence": 50})
+        self.assertEqual(st, 400)
+        st, _ = self.post("stops/nope/submit", {"prediction": "yeterince uzun tahmin"})
+        self.assertEqual(st, 404)
+
+    def test_06_pass_stops_sequentially_cap_moves(self):
+        expected_caps = [2400, 3600, 4500]
+        for i, sid in enumerate(["stop-1", "stop-2", "stop-3", "stop-4"]):
+            st, body = self.stop_submit(sid)
+            self.assertEqual(st, 200)
+            self.assertIn(sid, body["state"]["passed_stops"])
+            if i < 3:
+                st, p = self.post("progress", {"time_sec": 5000})
+                self.assertEqual(p["state"]["max_watched_sec"], expected_caps[i])
+                self.assertFalse(p["state"]["video_completed"])
+        self.assertEqual(len(self.state()["passed_stops"]), 4)
+
+    def test_07_boss_still_locked_without_video_completed(self):
+        self.assertFalse(self.state()["video_completed"])
+        st, _ = self.boss(True)
+        self.assertEqual(st, 403)
+
+    def test_08_video_not_completed_before_content_end(self):
+        st, body = self.post("progress", {"time_sec": 4000})
+        self.assertFalse(body["state"]["video_completed"])
+        st, _ = self.boss(True)
+        self.assertEqual(st, 403)
+
+    def test_09_video_completes_at_content_end(self):
+        st, body = self.post("progress", {"time_sec": self.lesson["content_end_sec"]})
+        self.assertEqual(st, 200)
+        self.assertTrue(body["state"]["video_completed"])
+
+    def test_10_boss_wrong_answer_does_not_advance(self):
+        st, body = self.boss(False)
+        self.assertEqual(st, 200)
+        self.assertFalse(body["evaluation"]["passed"])
+        s = self.state()
+        self.assertEqual(s["boss_phase_idx"], 0)
+        self.assertEqual(len(s["boss_breaks"]), 1)
+
+    def test_11_vault_preview_locked_until_boss_defeated(self):
+        with mock.patch.object(compiler, "synthesize_vault_note", side_effect=AssertionError("must not run")):
+            st, _ = self.post("vault/preview", {})
+        self.assertEqual(st, 403)
+        st, _ = self.post("vault/commit", {"draft": {"markdown": "x"}})
+        self.assertEqual(st, 403)
+
+    def test_12_boss_short_answer_rejected(self):
+        st, _ = self.boss(True, answer="abc")
+        self.assertEqual(st, 400)
+
+    def test_13_boss_three_phases_defeat(self):
+        for expected_idx in (1, 2, 3):
+            st, body = self.boss(True)
+            self.assertEqual(st, 200)
+            self.assertEqual(body["state"]["boss_phase_idx"], expected_idx)
+        self.assertTrue(self.state()["boss_defeated"])
+        st, body = self.boss(True)
+        self.assertEqual(st, 200)
+        self.assertTrue(body.get("already_defeated"))
+
+    def test_14_notebook_frames_notes_commit(self):
+        st, body = self.post("notebook", {"data_url": PNG_DATA_URL, "filename": "p1.png"})
+        self.assertEqual(st, 200)
+        fname = body["page"]["filename"]
+        self.assertEqual((self.data_dir / VIDEO_LESSON_ID / "notebook" / fname).read_bytes(), PNG_1x1)
+        st, _ = self.post("notebook", {"data_url": "garbage"})
+        self.assertEqual(st, 400)
+        st, _ = self.req("GET", body["page"]["url"])
+        self.assertEqual(st, 200)
+
+        def fake_capture(video_id, t, out_path):
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_bytes(b"\xff\xd8" + b"0" * 2000)
+            return out_path
+
+        with mock.patch.object(compiler, "capture_frame", side_effect=fake_capture):
+            st, cap = self.post("capture", {"time_sec": 100, "label": "kare A"})
+            self.assertEqual(st, 200)
+            frame = cap["frame"]["filename"]
+            st, cap2 = self.post("capture", {"time_sec": 200, "label": "kare B"})
+            frame2 = cap2["frame"]["filename"]
+
+        draft = {
+            "filename": "Virtual-Memory.md",
+            "title": "Virtual Memory",
+            "moc_entry": "- [[Virtual-Memory]] : paging intuition",
+            "markdown": f"---\ntitle: Virtual Memory\n---\nText\n![[{frame}]]\n",
+            "folder": "Operating-Systems",
+            "selected_frames": [frame],
+        }
+        with mock.patch.object(compiler, "synthesize_vault_note", return_value=draft):
+            st, body = self.post("vault/preview", {"selected_frames": [frame]})
+        self.assertEqual(st, 200)
+
+        st, body = self.post("vault/commit", {})
+        self.assertEqual(st, 200)
+        target = self.notes_dir / "Operating-Systems"
+        self.assertTrue((target / "Virtual-Memory.md").exists())
+        self.assertTrue((target / "attachments" / frame).exists())
+        self.assertFalse((target / "attachments" / frame2).exists())
+        moc = target / "MOC - Operating-Systems.md"
+        self.assertIn("[[Virtual-Memory]]", moc.read_text(encoding="utf-8"))
+
+        # idempotent MOC entry
+        st, _ = self.post("vault/commit", {})
+        self.assertEqual(st, 200)
+        self.assertEqual(moc.read_text(encoding="utf-8").count("[[Virtual-Memory]]"), 1)
+
+        st, body = self.post("frames/delete", {"filename": frame2})
+        self.assertEqual(st, 200)
+        self.assertEqual([f["filename"] for f in body["frames"]], [frame])
+
+    def test_15_questions_park_discuss_resolve_delete(self):
+        st, _ = self.post("questions", {"text": "a", "time_sec": 2135})
+        self.assertEqual(st, 400)
+        st, body = self.post("questions", {"text": "Why use multilevel page tables?", "time_sec": 2135})
+        self.assertEqual(st, 200)
+        qid = body["question"]["id"]
+
+        with mock.patch.object(compiler, "discuss_question", return_value="Because address spaces are sparse."):
+            st, body = self.post(f"questions/{qid}/discuss", {"message": ""})
+            self.assertEqual(st, 200)
+            self.assertEqual(len(body["question"]["messages"]), 1)
+            st, body = self.post(f"questions/{qid}/discuss", {"message": "What about 64-bit?"})
+            self.assertEqual(st, 200)
+            self.assertEqual(len(body["question"]["messages"]), 3)
+
+        st, body = self.post(f"questions/{qid}/resolve", {})
+        self.assertEqual(st, 200)
+        self.assertTrue(body["question"]["resolved"])
+
+        st, body = self.post(f"questions/{qid}/delete", {})
+        self.assertEqual(st, 200)
+        self.assertEqual(body["questions"], [])
+
+
+class TestRoomModeAndCompilerHttpFlow(unittest.TestCase):
+    """End-to-end roguelike Room Mode + topic-agnostic room compiler tests."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="grasp-rooms-test-"))
+        cls.data_dir = cls.tmp / "data"
+        cls.notes_dir = cls.tmp / "notes"
+        cls.notes_dir.mkdir(parents=True)
+        (cls.data_dir / ROOMS_LESSON_ID).mkdir(parents=True)
+        (cls.data_dir / ROOMS_LESSON_ID / "lesson.json").write_text(
+            json.dumps(_sample_rooms_lesson(), ensure_ascii=False), encoding="utf-8"
+        )
+
+        cls.patches = [
+            mock.patch.object(compiler, "DATA_DIR", cls.data_dir),
+            mock.patch.object(compiler, "VAULT_KNOWLEDGE", cls.notes_dir),
+            mock.patch.object(compiler, "call_claude_cli", _no_cli),
+        ]
+        for p in cls.patches:
+            p.start()
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.GraspHandler)
+        cls.port = cls.httpd.server_address[1]
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.thread.join(5)
+        for p in reversed(cls.patches):
+            p.stop()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def req(self, method, path, body=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            data = json.dumps(body).encode() if body is not None else None
+            headers = {"Content-Type": "application/json"} if data is not None else {}
+            conn.request(method, path, body=data, headers=headers)
+            r = conn.getresponse()
+            raw = r.read()
+            try:
+                return r.status, json.loads(raw.decode("utf-8"))
+            except ValueError:
+                return r.status, raw
+        finally:
+            conn.close()
+
+    def post(self, sub, body=None):
+        return self.req("POST", f"/api/lessons/{ROOMS_LESSON_ID}/{sub}", body or {})
+
+    def test_01_list_and_sanitize_no_leaks(self):
+        st, body = self.req("GET", "/api/lessons")
+        self.assertEqual(st, 200)
+        item = next(l for l in body["lessons"] if l["id"] == ROOMS_LESSON_ID)
+        self.assertEqual(item["mode"], "rooms")
+        self.assertEqual(item["rooms_total"], 3)
+        self.assertEqual(item["rooms_cleared"], 0)
+
+        st, les = self.req("GET", f"/api/lessons/{ROOMS_LESSON_ID}")
+        self.assertEqual(st, 200)
+        keys = set(_deep_keys(les))
+        self.assertNotIn("rubric", keys)
+        self.assertNotIn("seed_question", keys)
+        self.assertNotIn("concept_core", keys)
+        self.assertEqual(les["rigor_label"], "Teknik & Uygulama")
+        self.assertFalse(les["rooms"][0]["locked"])
+        self.assertTrue(les["rooms"][1]["locked"])
+        self.assertNotIn("lesson_md", les["rooms"][1])
+
+    def test_02_locked_room_and_boss_rejected_403(self):
+        for ep in ("rooms/room-2/start", "rooms/room-2/submit", "rooms/room-2/reroll", "rooms/room-2/discuss"):
+            st, _ = self.post(ep, {"answer": "uzun bir cevap denemesi", "message": "soru"})
+            self.assertEqual(st, 403, f"expected 403 on {ep}")
+        st, _ = self.post("boss/submit", {"answer": "boss cevabi denemesi"})
+        self.assertEqual(st, 403)
+
+    def test_03_start_burn_discuss_reroll_pass_room1(self):
+        st, body = self.post("rooms/room-1/start", {})
+        self.assertEqual(st, 200)
+        self.assertNotIn("rubric", set(_deep_keys(body)))
+        self.assertEqual(body["room_state"]["active_question"]["id"], "q-r1-seed")
+
+        st, _ = self.post("rooms/room-1/reroll", {})
+        self.assertEqual(st, 409)
+
+        st, _ = self.post("rooms/room-1/submit", {"answer": "kisa"})
+        self.assertEqual(st, 400)
+
+        fail_ev = {
+            "score": 6, "pass_threshold": 8, "passed": False,
+            "breakdown": {"intuition": 2, "math": 2, "clarity": 2},
+            "feedback_md": "Sınır durumu eksik kaldı.",
+            "gap_summary": "Ağ bölünmesi durumunu atladı.",
+        }
+        with mock.patch.object(compiler, "evaluate_room_answer", return_value=fail_ev):
+            st, body = self.post("rooms/room-1/submit", {"answer": "Yeterince uzun ama eksik cevap denemesi."})
+        self.assertEqual(st, 200)
+        self.assertFalse(body["evaluation"]["passed"])
+        self.assertIsNone(body["room_state"]["active_question"])
+        self.assertEqual(len(body["room_state"]["burned"]), 1)
+
+        st, _ = self.post("rooms/room-1/submit", {"answer": "ikinci kez ayni soruya cevap veriyorum"})
+        self.assertEqual(st, 409)
+
+        with mock.patch.object(compiler, "discuss_room_mistake", return_value="Çoğunluk kesişimi şart."):
+            st, body = self.post("rooms/room-1/discuss", {"message": "Neden çoğunluk gerekiyor?"})
+        self.assertEqual(st, 200)
+        self.assertEqual(len(body["burned"]["discussion"]), 2)
+
+        fresh_q = {
+            "id": "q-roll-999", "attempt_num": 2, "angle": "Ters senaryo",
+            "rigor_label": "Teknik & Uygulama",
+            "prompt_md": "İki ayrı azınlık aynı anda lider seçerse ne olur?",
+            "placeholder": "Yaz...",
+            "rubric": {"intuition": "g1", "math": "g2", "clarity": "g3"},
+        }
+        with mock.patch.object(compiler, "generate_fresh_room_question", return_value=fresh_q):
+            st, body = self.post("rooms/room-1/reroll", {})
+        self.assertEqual(st, 200)
+        self.assertEqual(body["room_state"]["active_question"]["id"], "q-roll-999")
+        self.assertNotIn("rubric", set(_deep_keys(body)))
+
+        pass_ev = {
+            "score": 9, "pass_threshold": 8, "passed": True,
+            "breakdown": {"intuition": 4, "math": 3, "clarity": 2},
+            "feedback_md": "Tam isabet.", "gap_summary": "",
+        }
+        with mock.patch.object(compiler, "evaluate_room_answer", return_value=pass_ev):
+            st, body = self.post("rooms/room-1/submit", {"answer": "Çoğunluk şartı iki ayrı lider oluşmasını engeller."})
+        self.assertEqual(st, 200)
+        self.assertTrue(body["room_state"]["cleared"])
+        self.assertFalse(body["lesson"]["rooms"][1]["locked"])
+        self.assertTrue(body["lesson"]["rooms"][2]["locked"])
+
+    def test_04_clear_remaining_rooms_and_boss(self):
+        pass_ev = {
+            "score": 8, "pass_threshold": 8, "passed": True,
+            "breakdown": {"intuition": 3, "math": 3, "clarity": 2},
+            "feedback_md": "Geçtin.", "gap_summary": "",
+        }
+        for rid in ("room-2", "room-3"):
+            st, _ = self.post(f"rooms/{rid}/start", {})
+            self.assertEqual(st, 200)
+            with mock.patch.object(compiler, "evaluate_room_answer", return_value=pass_ev):
+                st, body = self.post(f"rooms/{rid}/submit", {"answer": "Bu oda için yeterli uzunlukta doğru mekanizma cevabı."})
+            self.assertEqual(st, 200)
+        self.assertTrue(body["state"]["rooms_completed"])
+
+        ev_ok = {"passed": True, "feedback_md": "İsabet.", "break_summary": ""}
+        for expected in (1, 2, 3):
+            with mock.patch.object(compiler, "evaluate_boss_answer", return_value=ev_ok):
+                st, b = self.post("boss/submit", {"answer": "Faz cevabı türetme ve sezgisel açıklama."})
+            self.assertEqual(st, 200)
+            self.assertEqual(b["state"]["boss_phase_idx"], expected)
+        self.assertTrue(b["state"]["boss_defeated"])
+
+    def test_05_compile_any_topic_room_lesson_and_delete(self):
+        fake_plan = {
+            "title": "CRISPR-Cas9 Gen Düzenleme",
+            "short_name": "CRISPR-Cas9",
+            "subtitle": "Rehber RNA ve hedefli DNA kesimi",
+            "source_ref": "Moleküler Biyoloji",
+            "rigor_label": "Mekanizma",
+            "rooms": [
+                {
+                    "id": "room-1", "index": 1, "short_title": "Rehber RNA",
+                    "title": "Cas9 Hedefi Nasıl Bulur?", "subtitle": "PAM dizisi ve eşleşme",
+                    "rigor_label": "Mekanizma", "concept_core": "gRNA + PAM recognition",
+                    "lesson_md": "### Hedef arama\n\nCas9 önce PAM arar.",
+                    "seed_question": {
+                        "angle": "PAM zorunluluğu", "prompt_md": "PAM olmazsa ne olur?",
+                        "placeholder": "Yaz...",
+                        "rubric": {"intuition": "4p", "math": "4p", "clarity": "2p"},
+                    },
+                },
+                {
+                    "id": "room-2", "index": 2, "short_title": "Onarım",
+                    "title": "NHEJ vs HDR", "subtitle": "Kesik sonrası hücre yanıtı",
+                    "rigor_label": "Mekanizma", "concept_core": "NHEJ knockout vs HDR edit",
+                    "lesson_md": "### İki onarım yolu\n\nNHEJ hızlı ama hatalı.",
+                    "seed_question": {
+                        "angle": "Onarım seçimi", "prompt_md": "Gen nakavtı için hangisi?",
+                        "placeholder": "Yaz...",
+                        "rubric": {"intuition": "4p", "math": "4p", "clarity": "2p"},
+                    },
+                },
+            ],
+            "boss": {
+                "title": "CRISPR Boss",
+                "phases": [
+                    {"id": "phase-1", "bloom_label": "Faz 1 · Apply", "title": "Off-target", "prompt_md": "Soru 1", "rubric": "R1"},
+                    {"id": "phase-2", "bloom_label": "Faz 2 · Transfer", "title": "Transfer", "prompt_md": "Soru 2", "rubric": "R2"},
+                    {"id": "phase-3", "bloom_label": "Faz 3 · Evaluate", "title": "Evaluate", "prompt_md": "Soru 3", "rubric": "R3"},
+                ],
+            },
+        }
+        st, _ = self.req("POST", "/api/compile-rooms", {"topic": ""})
+        self.assertEqual(st, 400)
+
+        fake_pdf = base64.b64encode(b"%PDF-1.4\n%fake\n").decode()
+        with mock.patch.object(compiler, "call_claude_cli", return_value=json.dumps(fake_plan, ensure_ascii=False)) as cli:
+            st, les = self.req("POST", "/api/compile-rooms", {
+                "topic": "CRISPR-Cas9",
+                "source_text": "Kısa ders notu",
+                "source_name": "crispr.pdf",
+                "source_pdf_b64": f"data:application/pdf;base64,{fake_pdf}",
+                "num_rooms": 2,
+            })
+        self.assertEqual(st, 200)
+        self.assertEqual(les["mode"], "rooms")
+        self.assertEqual(les["rigor_label"], "Mekanizma")
+        self.assertEqual(len(les["rooms"]), 2)
+        self.assertNotIn("rubric", set(_deep_keys(les)))
+        self.assertEqual(cli.call_args.kwargs.get("tools"), "Read")
+        new_id = les["id"]
+        self.assertTrue((self.data_dir / new_id / "source.pdf").exists())
+        self.assertTrue((self.data_dir / new_id / "source.txt").exists())
+
+        # Delete compiled lesson cleanly
+        st, del_res = self.req("POST", f"/api/lessons/{new_id}/delete", {})
+        self.assertEqual(st, 200)
+        self.assertEqual(del_res["deleted"], new_id)
+        self.assertFalse((self.data_dir / new_id).exists())
+
+        # Deleting unknown lesson returns 404
+        st, _ = self.req("POST", "/api/lessons/nonexistent/delete", {})
+        self.assertEqual(st, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()
