@@ -206,8 +206,9 @@ class TestTopicAgnosticConfig(unittest.TestCase):
         self.assertTrue(res["passed"])
         self.assertEqual(res["gap_summary"], "")
         self.assertIn("Kanıt & Analiz", captured["prompt"])
-        self.assertIn("TEK EKSEN CEZASI", captured["prompt"])
-        self.assertIn("RUBRİK KELİME AVCILIĞI YASAK", captured["prompt"])
+        self.assertIn("SINGLE-AXIS PENALTY", captured["prompt"])
+        self.assertIn("NO RUBRIC KEYWORD PARROTING", captured["prompt"])
+        self.assertIn("LANGUAGE RULE", captured["prompt"])
 
 
 class TestSanitize(unittest.TestCase):

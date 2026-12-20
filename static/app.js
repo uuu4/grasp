@@ -19,7 +19,7 @@ function api(path, body) {
   var opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
   return fetch(path, opt).then(function (r) {
     return r.json().catch(function () { return null; }).then(function (d) {
-      if (!r.ok) throw new Error((d && d.error) || ('Hata ' + r.status));
+      if (!r.ok) throw new Error((d && d.error) || ('Error ' + r.status));
       return d;
     });
   });
@@ -192,15 +192,15 @@ function bossUnlocked() {
 function vaultUnlocked() { return PREVIEW === 'vault' || (!!S && !!S.boss_defeated); }
 
 function demoLesson() {
-  var mk = function (i, t) { return { id: 'stop-' + i, time_sec: t, time_label: fmt(t), short_title: 'Durak ' + i, prompt_md: 'Hocanın açıklayacağı mekanizmanın ana fikrini kendi sözlerinle tahmin et.', perde0_title: 'Önce sezgiyi kur', perde0_md: 'Önce büyük resmi somut bir örnekle kur, sonra ayrıntıyı üstüne ekle.', perde0_interactive: false }; };
+  var mk = function (i, t) { return { id: 'stop-' + i, time_sec: t, time_label: fmt(t), short_title: 'Stop ' + i, prompt_md: 'Predict the core mechanism the lecturer is about to introduce in your own words.', perde0_title: 'Intuition first', perde0_md: 'Build the mental picture with a concrete example before adding formalism.', perde0_interactive: false }; };
   return {
-    id: 'demo', mode: 'video', video_id: 'aqz-KE-bpKQ', title: 'Örnek ders', short_name: 'Örnek ders', duration_sec: 600, content_end_sec: 580,
+    id: 'demo', mode: 'video', video_id: 'aqz-KE-bpKQ', title: 'Sample Lecture', short_name: 'Sample Lecture', duration_sec: 600, content_end_sec: 580,
     vault_folder: 'General', lan_url: 'http://127.0.0.1:8765/m/demo',
     stops: [mk(1, 60), mk(2, 180), mk(3, 320), mk(4, 450)],
-    boss: { title: 'Boss', phases: [
-      { id: 'phase-1', bloom_label: 'Faz 1 · Apply', title: 'Uygulama', prompt_md: 'Ana mekanizmayı somut bir sınır durumunda uygula.', placeholder: 'Cevabını yaz...' },
-      { id: 'phase-2', bloom_label: 'Faz 2 · Transfer', title: 'Transfer', prompt_md: 'Aynı prensibi farklı bir alana nasıl aktarırsın?', placeholder: 'Cevabını yaz...' },
-      { id: 'phase-3', bloom_label: 'Faz 3 · Evaluate', title: 'Değerlendirme', prompt_md: 'Verilen iddiadaki temel açığı yakala.', placeholder: 'Cevabını yaz...' }
+    boss: { title: 'Bloom Boss', phases: [
+      { id: 'phase-1', bloom_label: 'Phase 1 · Apply', title: 'Apply', prompt_md: 'Apply the core mechanism to a concrete boundary case.', placeholder: 'Write your answer...' },
+      { id: 'phase-2', bloom_label: 'Phase 2 · Transfer', title: 'Transfer', prompt_md: 'How would you transfer this principle to a completely different domain?', placeholder: 'Write your answer...' },
+      { id: 'phase-3', bloom_label: 'Phase 3 · Evaluate', title: 'Evaluate', prompt_md: 'Spot the hidden flaw in the claim above.', placeholder: 'Write your answer...' }
     ] },
     state: { max_watched_sec: 0, video_completed: false, passed_stops: {}, boss_phase_idx: 0, boss_defeated: false, frames: [], notebook_pages: [] }
   };
@@ -288,8 +288,8 @@ function renderMenu() {
     var b = document.createElement('button');
     b.type = 'button';
     if (L && l.id === L.id) b.className = 'on';
-    var badge = l.boss_defeated ? 'kavrandı'
-      : l.mode === 'rooms' ? ((l.rooms_cleared || 0) + '/' + (l.rooms_total || 0) + ' oda')
+    var badge = l.boss_defeated ? 'mastered'
+      : l.mode === 'rooms' ? ((l.rooms_cleared || 0) + '/' + (l.rooms_total || 0) + ' rooms')
       : (l.stops_passed + '/' + l.stops_total);
     b.innerHTML = '<span>' + esc(l.short_name || l.title) + '</span><small>' + esc(badge) + '</small>';
     b.onclick = function () { closeMenu(); if (!L || l.id !== L.id) openLesson(l.id); };
@@ -309,7 +309,7 @@ var roomPendingFile = { name: '', text: '', pdf_b64: '' };
 function resetRoomFile() {
   roomPendingFile = { name: '', text: '', pdf_b64: '' };
   if ($('roomFile')) $('roomFile').value = '';
-  if ($('roomFileLbl')) $('roomFileLbl').textContent = 'PDF, Markdown veya metin ekle';
+  if ($('roomFileLbl')) $('roomFileLbl').textContent = 'Attach PDF, Markdown, or text';
   if ($('roomFileClear')) $('roomFileClear').hidden = true;
 }
 function handleRoomFile(f) {
@@ -389,14 +389,14 @@ if ($('roomCompileForm')) $('roomCompileForm').onsubmit = function (e) {
   var pasted = $('roomSource').value.trim();
   var srcText = [pasted, roomPendingFile.text].filter(Boolean).join('\n\n');
   if (!topic && !roomPendingFile.name) {
-    $('roomCompileNote').textContent = 'Bir konu başlığı yaz veya kaynak dosya ekle.';
+    $('roomCompileNote').textContent = 'Enter a topic or attach a source file.';
     $('roomTopic').focus();
     return;
   }
   var note = $('roomCompileNote');
   $('roomCompileGo').disabled = true;
   note.className = 'note busy';
-  note.textContent = 'Odalar ve 3 fazlı Bloom Boss derleniyor, bu 1-2 dakika sürebilir...';
+  note.textContent = 'Compiling rooms and 3-phase Bloom Boss — this may take 1–2 minutes...';
   api('/api/compile-rooms', {
     topic: topic,
     source_text: srcText,
@@ -415,11 +415,11 @@ if ($('roomCompileForm')) $('roomCompileForm').onsubmit = function (e) {
 $('compileForm').onsubmit = function (e) {
   e.preventDefault();
   var url = $('compileUrl').value.trim();
-  if (!url) { $('compileNote').textContent = 'Bir YouTube bağlantısı yapıştır.'; $('compileUrl').focus(); return; }
+  if (!url) { $('compileNote').textContent = 'Paste a YouTube lecture URL.'; $('compileUrl').focus(); return; }
   var note = $('compileNote');
   $('compileGo').disabled = true;
   note.className = 'note busy';
-  note.textContent = 'Altyazı çekiliyor, duraklar ve Boss derleniyor...';
+  note.textContent = 'Fetching transcript, stops, and Bloom Boss...';
   api('/api/compile', { url: url }).then(function (d) {
     note.className = 'note'; note.textContent = '';
     $('compileUrl').value = '';
@@ -452,7 +452,7 @@ function setView(v) {
   $('vBoss').hidden = v !== 'boss';
   $('vVault').hidden = v !== 'vault';
   $('returnBtn').hidden = (v === 'watch' || v === 'rooms');
-  if ($('returnLbl')) $('returnLbl').textContent = isRoomMode() ? 'Odalara dön' : 'Videoya dön';
+  if ($('returnLbl')) $('returnLbl').textContent = isRoomMode() ? 'Back to rooms' : 'Back to video';
   if ($('rmBossBtn')) $('rmBossBtn').hidden = v !== 'rooms';
   if ($('rmQBtn')) $('rmQBtn').hidden = v !== 'rooms';
   if ($('readProg')) $('readProg').hidden = v !== 'rooms';
@@ -478,7 +478,7 @@ function loadYT(cb) {
   window.onYouTubeIframeAPIReady = function () { var c = ytCbs; ytCbs = []; c.forEach(function (f) { f(); }); };
   var s = document.createElement('script');
   s.src = 'https://www.youtube.com/iframe_api';
-  s.onerror = function () { setCover('Video yüklenemedi. Bağlantını kontrol et.', false); };
+  s.onerror = function () { setCover('Could not load video. Check your connection.', false); };
   document.head.appendChild(s);
 }
 function setCover(msg, busy) {
@@ -496,7 +496,7 @@ function resumeSec() {
 }
 function mountPlayer() {
   playerReady = false;
-  setCover('Hazırlanıyor', true);
+  setCover('Loading', true);
   loadYT(function () {
     var start = resumeSec();
     if (player && player.cueVideoById) {
@@ -509,7 +509,7 @@ function mountPlayer() {
     player = new window.YT.Player('player', {
       videoId: L.video_id,
       playerVars: { controls: 0, disablekb: 1, modestbranding: 1, rel: 0, enablejsapi: 1, playsinline: 1, fs: 0, iv_load_policy: 3, start: Math.floor(start), origin: location.origin },
-      events: { onReady: function () { onReady(false); }, onStateChange: onState, onError: function () { setCover('Bu video oynatılamıyor.', false); } }
+      events: { onReady: function () { onReady(false); }, onStateChange: onState, onError: function () { setCover('This video cannot be played.', false); } }
     });
   });
 }
@@ -562,7 +562,7 @@ function finishVideo() {
   S.video_completed = true;
   postProgress(true);
   updateBoss();
-  toast('Ders bitti. Boss açıldı');
+  toast('Lecture complete. Boss unlocked');
 }
 function postProgress(ended) {
   lastPost = Date.now();
@@ -621,7 +621,7 @@ $('rateBtn').onclick = function () {
 };
 $('track').addEventListener('click', function (e) {
   if (e.target.closest && e.target.closest('.sd')) return;
-  toast('İleri-geri için −15s / +15s (← / →) kullan');
+  toast('Use −15s / +15s (← / →) to scrub');
 });
 
 /* ---------- zaman çizgisi ---------- */
@@ -638,9 +638,9 @@ function buildStops() {
     b.onclick = function (e) {
       e.stopPropagation();
       var ns = nextStop();
-      if (passedMap()[s.id]) toast('Bu durağı geçtin');
+      if (passedMap()[s.id]) toast('Stop already passed');
       else if (ns && ns.id === s.id && cur >= s.time_sec - 0.5) hitStop(s);
-      else toast('Sırası henüz gelmedi');
+      else toast('Not reached yet');
     };
     box.appendChild(b);
   });
@@ -667,14 +667,14 @@ function updateBoss() {
   b.classList.toggle('done', !!S.boss_defeated);
   $('bossIcon').innerHTML = S.boss_defeated ? ICONS.check : unlocked ? ICONS.unlock : ICONS.lock;
   $('bossLbl').hidden = !unlocked;
-  $('bossLbl').textContent = S.boss_defeated ? 'Boss düştü · Notlar' : 'Sis Kapısı · Boss\'a gir';
-  b.setAttribute('aria-label', unlocked ? 'Boss\'a gir' : 'Boss kilitli');
+  $('bossLbl').textContent = S.boss_defeated ? 'Boss defeated · Notes' : 'Enter Boss Fight';
+  b.setAttribute('aria-label', unlocked ? 'Enter Boss Fight' : 'Boss locked');
 }
 $('bossBtn').onclick = function () {
   if (!bossUnlocked()) {
     var b = this;
     b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake');
-    toast('Önce ' + stops().length + ' durağı geçip dersi bitir');
+    toast('Pass all ' + stops().length + ' stops and finish the lecture first');
     return;
   }
   if (S.boss_defeated && vaultUnlocked() && PREVIEW !== 'boss') { setView('vault'); return; }
@@ -688,9 +688,9 @@ function toggleFS() {
   if (view !== 'watch') return;
   if (fsEl()) { exitFS(); return; }
   var el = $('shell'), rq = el.requestFullscreen || el.webkitRequestFullscreen;
-  if (!rq) { toast('Bu tarayıcıda tam ekran yok'); return; }
+  if (!rq) { toast('Fullscreen is not supported in this browser'); return; }
   var p = rq.call(el);
-  if (p && p.catch) p.catch(function () { toast('Tam ekran açılamadı'); });
+  if (p && p.catch) p.catch(function () { toast('Could not enter fullscreen'); });
 }
 function onFS() {
   var f = fsEl();
@@ -722,7 +722,7 @@ function capture() {
   api('/api/lessons/' + L.id + '/capture', { time_sec: player.getCurrentTime() || 0 }).then(function (d) {
     S.frames = d.frames || S.frames;
     if (d.frame) selected.add(d.frame.filename);
-  }).catch(function (e) { toast('Kare yakalanamadı: ' + e.message); }).then(function () {
+  }).catch(function (e) { toast('Frame capture failed: ' + e.message); }).then(function () {
     capturing--;
     renderCount();
   });
@@ -733,15 +733,15 @@ function renderPop() {
   var pop = $('pop');
   pop.textContent = '';
   if (!S.frames.length) {
-    pop.innerHTML = '<span class="empty-pop">Henüz kare yok. S tuşu kare yakalar.</span>';
+    pop.innerHTML = '<span class="empty-pop">No frames yet. Press S to capture.</span>';
     return;
   }
   S.frames.forEach(function (f) {
     var d = document.createElement('div');
     d.className = 'fr';
-    d.innerHTML = '<img alt="Yakalanan kare ' + esc(f.time_label) + '" src="' + esc(f.url) + '"><span class="cap">' + esc(f.time_label) + '</span>';
+    d.innerHTML = '<img alt="Captured frame ' + esc(f.time_label) + '" src="' + esc(f.url) + '"><span class="cap">' + esc(f.time_label) + '</span>';
     var x = document.createElement('button');
-    x.className = 'del'; x.type = 'button'; x.setAttribute('aria-label', 'Kareyi sil'); x.textContent = '×';
+    x.className = 'del'; x.type = 'button'; x.setAttribute('aria-label', 'Delete frame'); x.textContent = '×';
     x.onclick = function (e) {
       e.stopPropagation();
       api('/api/lessons/' + L.id + '/frames/delete', { filename: f.filename }).then(function (r) {
@@ -773,7 +773,7 @@ function renderQCount() {
   var qsList = questionsList();
   var openCnt = qsList.filter(function (x) { return !x.resolved; }).length;
   $('qCount').textContent = String(qsList.length);
-  $('qCount').title = qsList.length ? (qsList.length + ' soru (' + openCnt + ' açık)') : 'Henüz park edilen soru yok';
+  $('qCount').title = qsList.length ? (qsList.length + ' questions (' + openCnt + ' open)') : 'No parked questions yet';
   if ($('rmQCount')) $('rmQCount').textContent = String(qsList.length);
   if (!$('qDrawer').hidden) renderQDrawer();
 }
@@ -802,21 +802,21 @@ function parkQuestion(text, resumeAfter) {
   var rm = isRoomMode() ? activeRoomObj() : null;
   var t = isRoomMode() ? 0 : (playerReady && player.getCurrentTime ? (player.getCurrentTime() || cur || 0) : cur || 0);
   var payload = { text: text, time_sec: Math.floor(t) };
-  if (rm) { payload.room_id = rm.id; payload.time_label = 'Oda ' + rm.index; }
+  if (rm) { payload.room_id = rm.id; payload.time_label = 'Room ' + rm.index; }
   var g = $('qGroup');
   if (g) { g.classList.add('flash'); setTimeout(function () { g.classList.remove('flash'); }, 180); }
   if (L.id === 'demo') {
     var localQ = { id: 'q-' + Date.now(), time_sec: Math.floor(t), time_label: payload.time_label || fmt(t), room_id: payload.room_id || null, text: text, messages: [], resolved: false };
     S.questions.push(localQ);
     renderQCount();
-    toast('Soru park edildi (' + localQ.time_label + ')');
+    toast('Question parked (' + localQ.time_label + ')');
     if (resumeAfter) closeQQuick(true);
     return Promise.resolve(localQ);
   }
   return api('/api/lessons/' + L.id + '/questions', payload).then(function (d) {
     S.questions = d.questions || S.questions;
     renderQCount();
-    toast('Soru park edildi (' + ((d.question && d.question.time_label) || payload.time_label || fmt(t)) + ')');
+    toast('Question parked (' + ((d.question && d.question.time_label) || payload.time_label || fmt(t)) + ')');
     if (resumeAfter) closeQQuick(true);
     return d.question;
   }).catch(function (e) { toast(e.message); });
@@ -852,7 +852,7 @@ function renderQDrawer() {
   var q = activeQid ? list.filter(function (x) { return x.id === activeQid; })[0] : null;
   if (!q) activeQid = null;
   $('qdBack').hidden = !q;
-  $('qdTitle').textContent = q ? 'Tartışma' : ('Soru parkı (' + list.length + ')');
+  $('qdTitle').textContent = q ? 'Discussion' : ('Question park (' + list.length + ')');
   $('qdListWrap').hidden = !!q;
   $('qdThread').hidden = !q;
 
@@ -860,7 +860,7 @@ function renderQDrawer() {
     var box = $('qdList');
     box.textContent = '';
     if (!list.length) {
-      box.innerHTML = '<p class="quiet" style="padding:18px 0">Çalışırken aklına gelen soruları <b>Q</b> tuşuyla anında park et. Akışın bozulmaz; dilediğin zaman burada tartışırız.</p>';
+      box.innerHTML = '<p class="quiet" style="padding:18px 0">Press <b>Q</b> while studying to park questions without breaking flow. Discuss them here anytime.</p>';
       return;
     }
     list.slice().reverse().forEach(function (item) {
@@ -868,7 +868,7 @@ function renderQDrawer() {
       b.type = 'button';
       b.className = 'qd-item' + (item.resolved ? ' resolved' : '');
       var cnt = (item.messages || []).length;
-      var tag = item.resolved ? '✓ Çözüldü' : cnt ? (Math.ceil(cnt / 2) + ' tur · Tartış') : 'Tartış →';
+      var tag = item.resolved ? '✓ Resolved' : cnt ? (Math.ceil(cnt / 2) + ' turns · Discuss') : 'Discuss →';
       b.innerHTML = '<div class="qd-itop"><span>' + esc(item.time_label || fmt(item.time_sec)) + '</span><span class="tag">' + tag + '</span></div><div class="qd-itxt">' + esc(item.text) + '</div>';
       b.onclick = function () { activeQid = item.id; renderQDrawer(); };
       box.appendChild(b);
@@ -876,21 +876,21 @@ function renderQDrawer() {
     return;
   }
 
-  $('qdThreadTs').textContent = (q.time_label || fmt(q.time_sec)) + ' · park edilen soru';
+  $('qdThreadTs').textContent = (q.time_label || fmt(q.time_sec)) + ' · parked question';
   $('qdThreadQ').textContent = q.text;
-  $('qdResolve').textContent = q.resolved ? '✓ Çözüldü' : 'Çözüldü işaretle';
+  $('qdResolve').textContent = q.resolved ? '✓ Resolved' : 'Mark resolved';
   var msgsEl = $('qdMsgs');
   msgsEl.textContent = '';
   var msgs = q.messages || [];
   if (!msgs.length) {
     var intro = document.createElement('p');
     intro.className = 'quiet';
-    intro.textContent = 'Bu soru henüz tartışılmadı. Aşağıdan başlatabilir ya da kendi düşünceni ekleyerek sorabilirsin.';
+    intro.textContent = 'Not discussed yet. Start a thread below or add your own guess first.';
     msgsEl.appendChild(intro);
     var stBtn = document.createElement('button');
     stBtn.type = 'button';
     stBtn.className = 'pill sm qd-start';
-    stBtn.textContent = 'Tartışmayı başlat';
+    stBtn.textContent = 'Start discussion';
     stBtn.disabled = qBusy;
     stBtn.onclick = function () { sendQDiscuss(q.id, ''); };
     msgsEl.appendChild(stBtn);
@@ -910,7 +910,7 @@ function sendQDiscuss(qid, message) {
   $('qdSend').disabled = true;
   $('qdReplyTxt').disabled = true;
   $('qdStatus').className = 'note busy';
-  $('qdStatus').textContent = 'Sezgisel yanıt hazırlanıyor...';
+  $('qdStatus').textContent = 'Thinking through an intuitive explanation...';
   api('/api/lessons/' + L.id + '/questions/' + encodeURIComponent(qid) + '/discuss', { message: message }).then(function (d) {
     S.questions = d.questions || S.questions;
     $('qdReplyTxt').value = '';
@@ -962,7 +962,7 @@ $('qdDel').onclick = function () {
     activeQid = null;
     renderQCount();
     renderQDrawer();
-    toast('Soru silindi');
+    toast('Question deleted');
   }).catch(function (e) { toast(e.message); });
 };
 
@@ -1005,7 +1005,7 @@ function renderRooms() {
     b.innerHTML = '<span class="st-ico">' + stIco + '</span><span class="st-num">' + r.index + '</span><span>' + esc(shortT) + '</span>';
     b.onclick = function () {
       if (r.locked) {
-        toast('Önce önceki odayı en az ' + (L.pass_threshold || 8) + '/10 ile geçmelisin');
+        toast('Clear the previous room with at least ' + (L.pass_threshold || 8) + '/10 first');
         return;
       }
       if (activeRoomId !== r.id) {
@@ -1026,8 +1026,8 @@ function renderRooms() {
   rb.classList.toggle('open', unlocked && !S.boss_defeated);
   rb.classList.toggle('done', !!S.boss_defeated);
   $('rmBossIcon').innerHTML = S.boss_defeated ? ICONS.check : unlocked ? ICONS.unlock : ICONS.lock;
-  $('rmBossLbl').textContent = S.boss_defeated ? 'Boss düştü · Notlar' : unlocked ? 'Boss\'a gir' : 'Boss';
-  rb.setAttribute('aria-label', unlocked ? 'Boss\'a gir' : 'Boss kilitli');
+  $('rmBossLbl').textContent = S.boss_defeated ? 'Boss defeated · Notes' : unlocked ? 'Enter Boss' : 'Boss';
+  rb.setAttribute('aria-label', unlocked ? 'Enter Boss' : 'Boss locked');
 
   // Reader pane
   var rp = roomProgress(room.id);
@@ -1054,7 +1054,7 @@ $('rmBossBtn').onclick = function () {
   if (!bossUnlocked()) {
     var b = this;
     b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake');
-    toast('Önce tüm odaları en az ' + ((L && L.pass_threshold) || 8) + '/10 ile geçmelisin');
+    toast('Clear all rooms with at least ' + ((L && L.pass_threshold) || 8) + '/10 first');
     return;
   }
   if (S.boss_defeated && vaultUnlocked() && PREVIEW !== 'boss') { setView('vault'); return; }
@@ -1064,11 +1064,11 @@ $('rmQBtn').onclick = function (e) { e.stopPropagation(); openQDrawer(); };
 
 function renderAxes(bd, room) {
   bd = bd || {};
-  var secondLbl = (room && room.rigor_label) || (L && L.rigor_label) || 'Teknik';
+  var secondLbl = (room && room.rigor_label) || (L && L.rigor_label) || 'Technical';
   return '<div class="rm-axes">' +
-    '<div class="rm-ax"><span>Sezgi</span><b>' + esc(bd.intuition == null ? 0 : bd.intuition) + ' / 4</b></div>' +
+    '<div class="rm-ax"><span>Intuition</span><b>' + esc(bd.intuition == null ? 0 : bd.intuition) + ' / 4</b></div>' +
     '<div class="rm-ax"><span title="' + esc(secondLbl) + '">' + esc(secondLbl) + '</span><b>' + esc(bd.math == null ? 0 : bd.math) + ' / 4</b></div>' +
-    '<div class="rm-ax"><span>Netlik</span><b>' + esc(bd.clarity == null ? 0 : bd.clarity) + ' / 2</b></div>' +
+    '<div class="rm-ax"><span>Clarity</span><b>' + esc(bd.clarity == null ? 0 : bd.clarity) + ' / 2</b></div>' +
     '</div>';
 }
 
@@ -1077,7 +1077,7 @@ function renderRoomGate(room, rp, thr) {
   body.textContent = '';
   var burned = rp.burned || [];
   var isCleared = !!room.cleared || !!rp.cleared;
-  $('rmGStat').textContent = '≥ ' + thr + '/10' + (burned.length ? (' · ' + burned.length + ' yakıldı') : '');
+  $('rmGStat').textContent = '≥ ' + thr + '/10' + (burned.length ? (' · ' + burned.length + ' burned') : '');
 
   // Case 1: Cleared room
   if (isCleared) {
@@ -1085,11 +1085,11 @@ function renderRoomGate(room, rp, thr) {
     var card = document.createElement('div');
     card.className = 'rm-scorecard pass';
     card.innerHTML =
-      '<div class="rm-sc-top"><span class="rm-badge pass">' + ICONS.check + ' Geçildi</span><span class="rm-sc-num">' + esc(ca.score != null ? ca.score : thr) + '<small> / 10</small></span></div>' +
+      '<div class="rm-sc-top"><span class="rm-badge pass">' + ICONS.check + ' Cleared</span><span class="rm-sc-num">' + esc(ca.score != null ? ca.score : thr) + '<small> / 10</small></span></div>' +
       renderAxes(ca.breakdown, room);
     var fb = document.createElement('div');
     fb.className = 'rich';
-    setRich(fb, ca.feedback_md || 'Bu odanın mantığı ve matematiği oturdu.');
+    setRich(fb, ca.feedback_md || 'Solid grasp of this room\'s core mechanism.');
     card.appendChild(fb);
     body.appendChild(card);
 
@@ -1102,10 +1102,10 @@ function renderRoomGate(room, rp, thr) {
     go.type = 'button';
     go.className = 'pill';
     if (nextRm) {
-      go.textContent = 'Oda ' + nextRm.index + '\'e geç →';
-      go.onclick = function () { activeRoomId = nextRm.id; selectedBurnedId = null; renderRooms(); var st = $('vRooms'); if (st) st.scrollTop = 0; };
+      go.textContent = 'Next: Room ' + nextRm.index + ' →';
+      go.onclick = function () { activeRoomId = nextRm.id; selectedBurnedId = null; renderRooms(); var st = $('vRooms'); if (st) st.scrollTop = 0; updateReadProgress(); };
     } else {
-      go.textContent = S.boss_defeated ? 'Defter → Notlar' : 'Sis Kapısı · Boss\'a gir →';
+      go.textContent = S.boss_defeated ? 'Notebook → Notes' : 'Enter Bloom Boss →';
       go.onclick = function () { setView(S.boss_defeated ? 'vault' : 'boss'); };
     }
     nextRow.appendChild(go);
@@ -1115,7 +1115,7 @@ function renderRoomGate(room, rp, thr) {
       var histBtn = document.createElement('button');
       histBtn.type = 'button';
       histBtn.className = 'linkbtn inline';
-      histBtn.textContent = 'Yakılan ' + burned.length + ' soruyu göster';
+      histBtn.textContent = 'Show ' + burned.length + ' burned ' + (burned.length === 1 ? 'question' : 'questions');
       var histBox = document.createElement('div');
       histBox.hidden = true;
       histBox.style.display = 'grid';
@@ -1123,12 +1123,12 @@ function renderRoomGate(room, rp, thr) {
       burned.forEach(function (b, i) {
         var qd = document.createElement('div');
         qd.className = 'rm-quote';
-        qd.innerHTML = '<strong>Deneme #' + (b.attempt_num || (i + 1)) + ' (' + b.score + '/10):</strong> ' + esc(b.gap_summary || b.angle || '');
+        qd.innerHTML = '<strong>Attempt #' + (b.attempt_num || (i + 1)) + ' (' + b.score + '/10):</strong> ' + esc(b.gap_summary || b.angle || '');
         histBox.appendChild(qd);
       });
       histBtn.onclick = function () {
         histBox.hidden = !histBox.hidden;
-        histBtn.textContent = histBox.hidden ? ('Yakılan ' + burned.length + ' soruyu göster') : 'Yakılan soruları gizle';
+        histBtn.textContent = histBox.hidden ? ('Show ' + burned.length + ' burned ' + (burned.length === 1 ? 'question' : 'questions')) : 'Hide burned questions';
       };
       body.appendChild(histBtn);
       body.appendChild(histBox);
@@ -1142,7 +1142,7 @@ function renderRoomGate(room, rp, thr) {
     var att = aq.attempt_num || (burned.length + 1);
     var meta = document.createElement('div');
     meta.className = 'rm-qmeta';
-    meta.innerHTML = '<span>DENEME #' + esc(att) + (att > 1 ? ' · TAZE SORU' : '') + '</span><span>KAPALI DEFTER</span>';
+    meta.innerHTML = '<span>ATTEMPT #' + esc(att) + (att > 1 ? ' · FRESH ANGLE' : '') + '</span><span>CLOSED BOOK</span>';
     body.appendChild(meta);
 
     var qEl = document.createElement('div');
@@ -1154,13 +1154,13 @@ function renderRoomGate(room, rp, thr) {
     form.className = 'rm-form';
     form.autocomplete = 'off';
     form.innerHTML =
-      '<textarea rows="6" aria-label="Kapı cevabın"></textarea>' +
-      '<div class="rm-factions"><span class="hintkey">⌘/Ctrl + Enter</span><button class="pill" type="submit" disabled>Cevabı gönder</button></div>' +
+      '<textarea rows="6" aria-label="Gate answer"></textarea>' +
+      '<div class="rm-factions"><span class="hintkey">⌘/Ctrl + Enter</span><button class="pill" type="submit" disabled>Submit answer</button></div>' +
       '<p class="note" aria-live="polite"></p>';
     var ta = form.querySelector('textarea');
     var subBtn = form.querySelector('button[type=submit]');
     var note = form.querySelector('.note');
-    ta.placeholder = aq.placeholder || 'Sezgiyi ve hesabı kendi sözlerinle yaz...';
+    ta.placeholder = aq.placeholder || 'Explain the mechanism and reasoning in your own words...';
     ta.oninput = function () { subBtn.disabled = roomBusy || ta.value.trim().length < 10; };
     ta.onkeydown = function (e) {
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); form.requestSubmit(); }
@@ -1172,15 +1172,15 @@ function renderRoomGate(room, rp, thr) {
       roomBusy = true;
       ta.disabled = true; subBtn.disabled = true;
       note.className = 'note busy';
-      note.textContent = 'Hakem 10 puanlık rubrikle değerlendiriyor...';
+      note.textContent = 'Evaluating with 10-point rubric...';
       api('/api/lessons/' + L.id + '/rooms/' + encodeURIComponent(room.id) + '/submit', { answer: ans }).then(function (d) {
         if (d.lesson) { L = d.lesson; S = L.state = normalizeState(d.lesson.state); }
         else if (d.state) { S = L.state = normalizeState(d.state); }
         selectedBurnedId = null;
         if (d.evaluation && d.evaluation.passed) {
-          toast('Oda ' + room.index + ' geçildi (' + d.evaluation.score + '/10)');
+          toast('Room ' + room.index + ' cleared (' + d.evaluation.score + '/10)');
         } else if (d.evaluation) {
-          toast('Soru yakıldı (' + d.evaluation.score + '/10) · Hatayı tartışıp yeni soru çek');
+          toast('Question burned (' + d.evaluation.score + '/10) · Debrief and draw a new angle');
         }
         roomBusy = false;
         renderRooms();
@@ -1217,20 +1217,20 @@ function renderRoomGate(room, rp, thr) {
     var bCard = document.createElement('div');
     bCard.className = 'rm-scorecard burn';
     bCard.innerHTML =
-      '<div class="rm-sc-top"><span class="rm-badge burn">Yakıldı · Diskalifiye</span><span class="rm-sc-num">' + esc(bRec.score) + '<small> / 10</small></span></div>' +
+      '<div class="rm-sc-top"><span class="rm-badge burn">Burned · Disqualified</span><span class="rm-sc-num">' + esc(bRec.score) + '<small> / 10</small></span></div>' +
       renderAxes(bRec.breakdown, room);
 
     var fbEl = document.createElement('div');
     fbEl.className = 'rich';
-    setRich(fbEl, bRec.feedback_md || 'Bu denemede kritik mekanizma eksik kaldı.');
+    setRich(fbEl, bRec.feedback_md || 'A key piece of the mechanism was missing.');
     bCard.appendChild(fbEl);
 
     var qFold = document.createElement('details');
     qFold.className = 'rm-qfold';
-    qFold.innerHTML = '<summary>Yakılan soruyu ve cevabını gör</summary>';
+    qFold.innerHTML = '<summary>View burned question &amp; your answer</summary>';
     var qQuote = document.createElement('div');
     qQuote.className = 'rm-quote rich';
-    setRich(qQuote, '**Soru:** ' + (bRec.prompt_md || '') + (bRec.answer ? ('\n\n**Cevabın:** ' + bRec.answer) : ''));
+    setRich(qQuote, '**Question:** ' + (bRec.prompt_md || '') + (bRec.answer ? ('\n\n**Your answer:** ' + bRec.answer) : ''));
     qFold.appendChild(qQuote);
     bCard.appendChild(qFold);
     body.appendChild(bCard);
@@ -1240,7 +1240,7 @@ function renderRoomGate(room, rp, thr) {
     deb.className = 'rm-debrief';
     var debLab = document.createElement('p');
     debLab.className = 'lab';
-    debLab.textContent = 'Hatayı tartış (yeni soru çekmeden kör noktayı kapat)';
+    debLab.textContent = 'Debrief your gap before drawing a new angle';
     deb.appendChild(debLab);
 
     var msgs = bRec.discussion || [];
@@ -1260,7 +1260,7 @@ function renderRoomGate(room, rp, thr) {
     var dForm = document.createElement('form');
     dForm.className = 'rm-debrief-form';
     dForm.autocomplete = 'off';
-    dForm.innerHTML = '<input type="text" placeholder="Neden böyle oldu, şu adımı aç..." aria-label="Hatayı tartış"><button class="ghost sm" type="submit">Tartış</button>';
+    dForm.innerHTML = '<input type="text" placeholder="Why did that break? Walk me through that step..." aria-label="Discuss mistake"><button class="ghost sm" type="submit">Discuss</button>';
     var dIn = dForm.querySelector('input');
     var dBtn = dForm.querySelector('button');
     var dNote = document.createElement('p');
@@ -1271,7 +1271,7 @@ function renderRoomGate(room, rp, thr) {
       if ((txt.length < 2 && msgs.length > 0) || roomBusy) return;
       roomBusy = true;
       dIn.disabled = true; dBtn.disabled = true;
-      dNote.className = 'note busy'; dNote.textContent = 'Sezgisel açıklama hazırlanıyor...';
+      dNote.className = 'note busy'; dNote.textContent = 'Preparing intuitive explanation...';
       api('/api/lessons/' + L.id + '/rooms/' + encodeURIComponent(room.id) + '/discuss', { burned_id: bRec.id, message: txt }).then(function (d) {
         if (d.state) S = L.state = normalizeState(d.state);
         roomBusy = false;
@@ -1292,7 +1292,7 @@ function renderRoomGate(room, rp, thr) {
     var rBtn = document.createElement('button');
     rBtn.type = 'button';
     rBtn.className = 'pill';
-    rBtn.textContent = 'Yeni Soru Çek (Farklı Açı)';
+    rBtn.textContent = 'Draw Fresh Question (New Angle)';
     var rNote = document.createElement('p');
     rNote.className = 'note';
     rBtn.onclick = function () {
@@ -1300,7 +1300,7 @@ function renderRoomGate(room, rp, thr) {
       roomBusy = true;
       rBtn.disabled = true;
       rNote.className = 'note busy';
-      rNote.textContent = 'Önceki açıları yakıp taze soru üretiliyor...';
+      rNote.textContent = 'Burning previous angles and generating a fresh question...';
       api('/api/lessons/' + L.id + '/rooms/' + encodeURIComponent(room.id) + '/reroll', {}).then(function (d) {
         if (d.state) S = L.state = normalizeState(d.state);
         roomBusy = false;
@@ -1320,21 +1320,21 @@ function renderRoomGate(room, rp, thr) {
   // Case 4: Fresh untouched room -> Ready to challenge the Gate
   var intro = document.createElement('p');
   intro.className = 'rm-intro';
-  intro.textContent = 'Sol taraftaki anlatımı kavradıysan kapıyı açmayı dene.';
+  intro.textContent = 'Ready to prove you grasp this room? Open the gate.';
   body.appendChild(intro);
 
   var rules = document.createElement('ul');
   rules.className = 'rm-rules';
   rules.innerHTML =
-    '<li><i></i><span>Sınav açılınca anlatım <b>gizlenir</b> (kapalı defter).</span></li>' +
-    '<li><i></i><span>Geçiş eşiği <b>' + esc(thr) + '/10</b> · ezber değil, mekanizma ölçülür.</span></li>' +
-    '<li><i></i><span>Altında kalırsan soru <b>yakılır</b>, hatayı tartışıp yeni açı çekersin.</span></li>';
+    '<li><i></i><span>The lesson is <b>hidden</b> once the trial starts (closed book).</span></li>' +
+    '<li><i></i><span>Pass threshold <b>' + esc(thr) + '/10</b> · tests mechanism, not keywords.</span></li>' +
+    '<li><i></i><span>Below threshold <b>burns</b> the question; debrief and draw a fresh angle.</span></li>';
   body.appendChild(rules);
 
   var startBtn = document.createElement('button');
   startBtn.type = 'button';
   startBtn.className = 'pill';
-  startBtn.textContent = 'Kapıyı Dene';
+  startBtn.textContent = 'Challenge Gate';
   var sNote = document.createElement('p');
   sNote.className = 'note';
   startBtn.onclick = function () {
@@ -1342,7 +1342,7 @@ function renderRoomGate(room, rp, thr) {
     roomBusy = true;
     startBtn.disabled = true;
     sNote.className = 'note busy';
-    sNote.textContent = 'Kapı açılıyor...';
+    sNote.textContent = 'Opening gate...';
     api('/api/lessons/' + L.id + '/rooms/' + encodeURIComponent(room.id) + '/start', {}).then(function (d) {
       if (d.state) S = L.state = normalizeState(d.state);
       roomBusy = false;
@@ -1400,24 +1400,24 @@ function setupRoomVisual(kind) {
   if (roomVisKind !== kind) {
     roomVisKind = kind;
     if (kind === 'sampling_space') {
-      $('rmVisTitle').textContent = '2D oyuncak uzay · Gürültüden (p_init) veri adacıklarına (p_data)';
-      $('rmSliderLab').textContent = 'Dönüşüm t';
+      $('rmVisTitle').textContent = '2D toy space · Noise (p_init) to data islands (p_data)';
+      $('rmSliderLab').textContent = 'Time t';
       sl.min = '0'; sl.max = '100'; sl.step = '1'; sl.value = '45';
     } else if (kind === 'flow_field') {
-      $('rmVisTitle').textContent = 'Doğrusal akış · u(x) = −2x';
-      $('rmSliderLab').textContent = 'Zaman t';
+      $('rmVisTitle').textContent = 'Linear flow · u(x) = −2x';
+      $('rmSliderLab').textContent = 'Time t';
       sl.min = '0'; sl.max = '100'; sl.step = '1'; sl.value = '35';
     } else if (kind === 'euler_step') {
-      $('rmVisTitle').textContent = 'Euler adımı vs gerçek eğri · u(x) = −2x';
-      $('rmSliderLab').textContent = 'Adım boyu h';
+      $('rmVisTitle').textContent = 'Euler step vs exact curve · u(x) = −2x';
+      $('rmSliderLab').textContent = 'Step size h';
       sl.min = '10'; sl.max = '125'; sl.step = '5'; sl.value = '25';
     } else if (kind === 'brownian_scale') {
-      $('rmVisTitle').textContent = 'Ölçek testi: h vs √h vs 1';
-      $('rmSliderLab').textContent = 'Adım sayısı n';
+      $('rmVisTitle').textContent = 'Scaling test: h vs √h vs 1';
+      $('rmSliderLab').textContent = 'Steps n';
       sl.min = '10'; sl.max = '300'; sl.step = '10'; sl.value = '80';
     } else if (kind === 'ou_equilibrium') {
-      $('rmVisTitle').textContent = 'Ornstein-Uhlenbeck · θ = 0,5';
-      $('rmSliderLab').textContent = 'Gürültü σ';
+      $('rmVisTitle').textContent = 'Ornstein-Uhlenbeck · θ = 0.5';
+      $('rmSliderLab').textContent = 'Noise σ';
       sl.min = '0'; sl.max = '200'; sl.step = '5'; sl.value = '70';
     }
   }
@@ -1457,8 +1457,8 @@ function drawRoomVisual() {
     ctx.setLineDash([]);
     // Labels
     ctx.font = '11px system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(234,231,224,.55)'; ctx.fillText('p_init (gürültü)', lx - 38, 18);
-    ctx.fillStyle = '#47B881'; ctx.fillText('p_data (veri tepeleri)', rx - 54, 18);
+    ctx.fillStyle = 'rgba(234,231,224,.55)'; ctx.fillText('p_init (noise)', lx - 32, 18);
+    ctx.fillStyle = '#47B881'; ctx.fillText('p_data (data islands)', rx - 52, 18);
     // Faint guide lines for 2 highlighted samples
     SAMP_PTS.forEach(function (p) {
       var x0 = lx + p.sx * 36, y0 = cy - p.sy * 36;
@@ -1472,8 +1472,8 @@ function drawRoomVisual() {
       ctx.fillStyle = p.hi ? '#DCA03C' : (e > 0.85 ? 'rgba(71,184,129,.75)' : 'rgba(234,231,224,.48)');
       ctx.beginPath(); ctx.arc(cx, cy2, p.hi ? 4.5 : 2.3, 0, 7); ctx.fill();
     });
-    var phase = t < 0.08 ? 'saf gürültü (X₀ ~ p_init)' : t > 0.92 ? 'veri adacıkları (X₁ ~ p_data)' : 'gürültüden veriye kayış';
-    $('rmVisNum').textContent = 't = ' + t.toFixed(2).replace('.', ',') + '  ·  ' + phase;
+    var phase = t < 0.08 ? 'pure noise (X₀ ~ p_init)' : t > 0.92 ? 'data islands (X₁ ~ p_data)' : 'transporting noise → data';
+    $('rmVisNum').textContent = 't = ' + t.toFixed(2) + '  ·  ' + phase;
   } else if (roomVisKind === 'flow_field') {
     var t = val / 100;
     var padL = 36, padR = 24, padT = 22, padB = 26;
@@ -1500,7 +1500,7 @@ function drawRoomVisual() {
     ctx.setLineDash([3, 4]); ctx.strokeStyle = 'rgba(220,160,60,.38)';
     ctx.beginPath(); ctx.moveTo(px(t), padT); ctx.lineTo(px(t), H - padB); ctx.stroke(); ctx.setLineDash([]);
     var curX = 4 * Math.exp(-2 * t);
-    $('rmVisNum').textContent = 't = ' + t.toFixed(2).replace('.', ',') + '  ·  X(t) = ' + curX.toFixed(2).replace('.', ',');
+    $('rmVisNum').textContent = 't = ' + t.toFixed(2) + '  ·  X(t) = ' + curX.toFixed(2);
   } else if (roomVisKind === 'euler_step') {
     var h = val / 100;
     var padL = 34, padR = 24, padT = 18, padB = 24, Tmax = 3.0;
@@ -1534,8 +1534,8 @@ function drawRoomVisual() {
     pts.forEach(function (pt) {
       ctx.beginPath(); ctx.arc(px(pt[0]), py(pt[1]), 3, 0, 7); ctx.fill();
     });
-    var status = h > 1.0 ? 'PATLAR' : h > 0.5 ? 'SALINIR' : 'PÜRÜZSÜZ';
-    $('rmVisNum').textContent = 'h = ' + h.toFixed(2).replace('.', ',') + '  ·  çarpan (1−2h) = ' + mult.toFixed(2).replace('.', ',') + ' · ' + status;
+    var status = h > 1.0 ? 'BLOWS UP' : h > 0.5 ? 'OSCILLATES' : 'SMOOTH';
+    $('rmVisNum').textContent = 'h = ' + h.toFixed(2) + '  ·  mult (1−2h) = ' + mult.toFixed(2) + ' · ' + status;
   } else if (roomVisKind === 'brownian_scale') {
     var n = Math.max(10, Math.round(val));
     var h = 1 / n;
@@ -1560,10 +1560,10 @@ function drawRoomVisual() {
       ctx.stroke();
     });
     ctx.font = '11px system-ui, sans-serif';
-    ctx.fillStyle = '#47B881'; ctx.fillText('√h · Var(1) = 1,00', padL, 14);
-    ctx.fillStyle = 'rgba(234,231,224,.5)'; ctx.fillText('h · Var(1) = ' + h.toFixed(3).replace('.', ','), padL + 145, 14);
+    ctx.fillStyle = '#47B881'; ctx.fillText('√h · Var(1) = 1.00', padL, 14);
+    ctx.fillStyle = 'rgba(234,231,224,.5)'; ctx.fillText('h · Var(1) = ' + h.toFixed(3), padL + 145, 14);
     ctx.fillStyle = 'rgba(217,83,79,.85)'; ctx.fillText('1 · Var(1) = ' + n, padL + 295, 14);
-    $('rmVisNum').textContent = 'n = ' + n + ' · √h teorik Var(W₁) = 1,00';
+    $('rmVisNum').textContent = 'n = ' + n + ' · √h theoretical Var(W₁) = 1.00';
   } else if (roomVisKind === 'ou_equilibrium') {
     var sigma = val / 100, theta = 0.5;
     var padL = 26, padR = 86, padT = 18, padB = 20, steps = 160, dt = 0.05;
@@ -1599,7 +1599,7 @@ function drawRoomVisual() {
       }
     }
     ctx.stroke();
-    $('rmVisNum').textContent = 'σ = ' + sigma.toFixed(2).replace('.', ',') + '  ·  Var(∞) = σ²/(2θ) = ' + varInf.toFixed(2).replace('.', ',');
+    $('rmVisNum').textContent = 'σ = ' + sigma.toFixed(2) + '  ·  Var(∞) = σ²/(2θ) = ' + varInf.toFixed(2);
   }
 }
 /* ---------- Auto-Pause: Tahmin Kilidi ---------- */
@@ -1654,7 +1654,7 @@ $('ppForm').onsubmit = function (e) {
   if (pred.length < 10 || !pauseStop) return;
   var stop = pauseStop, note = $('ppNote');
   $('ppText').disabled = true; $('ppLock').disabled = true;
-  note.className = 'note busy'; note.textContent = 'Tahminin okunuyor';
+  note.className = 'note busy'; note.textContent = 'Reading your prediction...';
   api('/api/lessons/' + L.id + '/stops/' + encodeURIComponent(stop.id) + '/submit', { prediction: pred, confidence: parseInt($('ppConf').value, 10) }).then(function (d) {
     if (d.state) { S = L.state = d.state; S.passed_stops = S.passed_stops || {}; S.frames = S.frames || []; S.notebook_pages = S.notebook_pages || []; S.questions = S.questions || []; }
     note.className = 'note'; note.textContent = '';
@@ -1673,7 +1673,7 @@ $('ppP0').onclick = function () {
   $('ppDrawer').hidden = !open;
   this.setAttribute('aria-expanded', String(open));
   if (!open || !pauseStop) return;
-  $('ppP0Title').textContent = pauseStop.perde0_title || 'Perde 0';
+  $('ppP0Title').textContent = pauseStop.perde0_title || 'First intuition';
   setRich($('ppP0Md'), pauseStop.perde0_md || '');
   $('ppFlow').hidden = !pauseStop.perde0_interactive;
   if (pauseStop.perde0_interactive) { $('ppT').value = 0; flowT = 0; setTimeout(drawFlow, 30); }
@@ -1709,7 +1709,7 @@ function drawFlow() {
   x.strokeStyle = '#47B881'; x.beginPath(); x.arc(300, 62, 7, 0, 7); x.stroke();
   var pt = bez(flowT);
   x.fillStyle = '#DCA03C'; x.beginPath(); x.arc(pt[0], pt[1], 6, 0, 7); x.fill();
-  $('ppTLab').textContent = 't = ' + flowT.toFixed(2).replace('.', ',') + (flowT < .05 ? ' · gürültü' : flowT > .95 ? ' · veri' : ' · akışta');
+  $('ppTLab').textContent = 't = ' + flowT.toFixed(2) + (flowT < .05 ? ' · noise' : flowT > .95 ? ' · data' : ' · flowing');
 }
 
 /* ---------- Boss ---------- */
@@ -1728,20 +1728,20 @@ function renderBoss() {
   var arena = $('bArena');
   arena.textContent = '';
   if (defeated) {
-    $('bPhase').textContent = '3 / 3 Faz Tamamlandı';
+    $('bPhase').textContent = '3 / 3 Phases Complete';
     var w = document.createElement('div');
     w.className = 'fell';
-    w.innerHTML = '<h2>Boss düştü · Ders Kavrandı</h2>';
+    w.innerHTML = '<h2>Boss Defeated · Concept Mastered</h2>';
     var acts = document.createElement('div');
     acts.className = 'fell-actions';
     var go = document.createElement('button');
-    go.className = 'pill'; go.type = 'button'; go.textContent = 'Defter → Notlar';
+    go.className = 'pill'; go.type = 'button'; go.textContent = 'Notebook → Notes';
     go.onclick = function () { setView('vault'); };
     acts.appendChild(go);
     if (questionsList().length) {
       var qb = document.createElement('button');
       qb.className = 'ghost'; qb.type = 'button';
-      qb.textContent = 'Sorularını tartış (' + questionsList().length + ')';
+      qb.textContent = 'Discuss questions (' + questionsList().length + ')';
       qb.onclick = function () { openQDrawer(); };
       acts.appendChild(qb);
     }
@@ -1750,8 +1750,8 @@ function renderBoss() {
     return;
   }
   var ph = phases[idx];
-  if (!ph) { arena.innerHTML = '<p class="quiet">Bu derste Boss fazı yok.</p>'; return; }
-  var lab = /^\s*Faz\s*\d/i.test(ph.bloom_label || '') ? ph.bloom_label : 'Faz ' + (idx + 1) + ' · ' + (ph.bloom_label || ph.title || '');
+  if (!ph) { arena.innerHTML = '<p class="quiet">No Boss phases in this lesson.</p>'; return; }
+  var lab = /^\s*(Faz|Phase)\s*\d/i.test(ph.bloom_label || '') ? ph.bloom_label : 'Phase ' + (idx + 1) + ' · ' + (ph.bloom_label || ph.title || '');
   $('bPhase').textContent = lab;
   var q = document.createElement('div');
   q.className = 'rich bq';
@@ -1759,9 +1759,9 @@ function renderBoss() {
   arena.appendChild(q);
   var form = document.createElement('form');
   form.style.width = '100%';
-  form.innerHTML = '<textarea rows="4" aria-label="Cevabın"></textarea><div class="actions"><span class="hintkey">⌘/Ctrl + Enter</span><button class="pill" type="submit" disabled>Vur</button></div>';
+  form.innerHTML = '<textarea rows="4" aria-label="Your answer"></textarea><div class="actions"><span class="hintkey">⌘/Ctrl + Enter</span><button class="pill" type="submit" disabled>Strike</button></div>';
   var ta = form.querySelector('textarea'), btn = form.querySelector('button');
-  ta.placeholder = ph.placeholder || 'Cevabın...';
+  ta.placeholder = ph.placeholder || 'Your answer...';
   var fb = document.createElement('div');
   fb.className = 'bfb'; fb.hidden = true;
   arena.appendChild(form);
@@ -1774,7 +1774,7 @@ function renderBoss() {
     var ans = ta.value.trim();
     if (ans.length < 5) return;
     ta.disabled = true; btn.disabled = true;
-    fb.hidden = false; fb.className = 'bfb'; fb.textContent = 'Değerlendiriliyor...';
+    fb.hidden = false; fb.className = 'bfb'; fb.textContent = 'Evaluating...';
     api('/api/lessons/' + L.id + '/boss/submit', { answer: ans }).then(function (d) {
       var ev = d.evaluation || d;
       if (d.state) { S = L.state = normalizeState(d.state); }
@@ -1783,15 +1783,15 @@ function renderBoss() {
         if (cur) cur.className = 'done';
         form.hidden = true;
         fb.className = 'bfb pass';
-        setRich(fb, ev.feedback_md || 'Hamle isabet etti.');
+        setRich(fb, ev.feedback_md || 'Direct hit.');
         var next = document.createElement('button');
         next.className = 'pill'; next.type = 'button'; next.style.marginTop = '26px';
-        next.textContent = S.boss_defeated ? 'Devam' : 'Sonraki faz';
+        next.textContent = S.boss_defeated ? 'Continue' : 'Next phase';
         next.onclick = renderBoss;
         arena.appendChild(next);
       } else {
         fb.className = 'bfb fail';
-        setRich(fb, ev.feedback_md || 'Çizgi inmedi. Tekrar dene.');
+        setRich(fb, ev.feedback_md || 'Not quite. Try again.');
         ta.disabled = false; btn.disabled = false;
         ta.focus();
       }
@@ -1812,7 +1812,7 @@ function renderPages() {
   (S.notebook_pages || []).forEach(function (p, i) {
     var a = document.createElement('a');
     a.href = p.url; a.target = '_blank'; a.rel = 'noopener';
-    a.innerHTML = '<img alt="Defter sayfası ' + (i + 1) + '" src="' + esc(p.url) + '">';
+    a.innerHTML = '<img alt="Notebook page ' + (i + 1) + '" src="' + esc(p.url) + '">';
     box.appendChild(a);
   });
 }
@@ -1827,14 +1827,14 @@ function renderVFrames() {
   }
   if (head) head.hidden = false;
   box.hidden = false;
-  if (!S.frames.length) { box.innerHTML = '<span class="none">Derste S tuşuyla kare yakalayabilirsin.</span>'; return; }
+  if (!S.frames.length) { box.innerHTML = '<span class="none">Press S during a lecture to capture frames.</span>'; return; }
   S.frames.forEach(function (f) {
     var b = document.createElement('button');
     b.type = 'button';
     b.className = 'vf' + (selected.has(f.filename) ? '' : ' off');
     b.setAttribute('aria-pressed', String(selected.has(f.filename)));
-    b.title = selected.has(f.filename) ? 'Nota dahil, çıkarmak için tıkla' : 'Nota dahil değil, eklemek için tıkla';
-    b.innerHTML = '<img alt="Kare ' + esc(f.time_label) + '" src="' + esc(f.url) + '"><span>' + esc(f.time_label) + '</span><em>✓</em>';
+    b.title = selected.has(f.filename) ? 'Included in note — click to exclude' : 'Excluded — click to include';
+    b.innerHTML = '<img alt="Frame ' + esc(f.time_label) + '" src="' + esc(f.url) + '"><span>' + esc(f.time_label) + '</span><em>✓</em>';
     b.onclick = function () {
       if (selected.has(f.filename)) selected.delete(f.filename); else selected.add(f.filename);
       renderVFrames();
@@ -1850,7 +1850,7 @@ function renderQr() {
     $('vCopyUrl').onclick = function () {
       if (!url) return;
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(url).then(function () { toast('Bağlantı kopyalandı'); }, function () { toast(url); });
+        navigator.clipboard.writeText(url).then(function () { toast('Link copied'); }, function () { toast(url); });
       } else { toast(url); }
     };
   }
@@ -1861,7 +1861,7 @@ function renderQr() {
   box.classList.remove('nolib');
   if (typeof window.qrcode !== 'function' || !url) {
     box.classList.add('nolib');
-    box.textContent = 'QR yüklenemedi';
+    box.textContent = 'QR unavailable';
     return;
   }
   try {
@@ -1872,7 +1872,7 @@ function renderQr() {
     box.innerHTML = '<svg viewBox="0 0 ' + n + ' ' + n + '" shape-rendering="crispEdges" role="img" aria-label="QR kodu"><path fill="#0E0F12" d="' + d + '"/></svg>';
   } catch (e) {
     box.classList.add('nolib');
-    box.textContent = 'QR üretilemedi';
+    box.textContent = 'QR failed';
   }
 }
 function renderDraft() {
@@ -1880,7 +1880,7 @@ function renderDraft() {
   $('vTabs').hidden = !has;
   $('vEmptyOut').hidden = has;
   $('vCommit').disabled = !has;
-  $('vCommit').textContent = S.vault_committed ? 'Notlara yazıldı ✓' : 'Notlara yaz';
+  $('vCommit').textContent = S.vault_committed ? 'Written to notes ✓' : 'Write to notes';
   var info = S.vault_commit_info;
   $('vInfo').textContent = S.vault_committed && info && info.note_path ? info.note_path.split('/').slice(-2).join('/') : '';
   if (!has) { $('vArticle').hidden = true; $('vRaw').hidden = true; return; }
@@ -1897,7 +1897,7 @@ $('vRaw').oninput = function () { if (draft) draft.markdown = this.value; };
 $('vPrev').onclick = function () {
   var btn = this, note = $('vNote');
   btn.disabled = true;
-  note.className = 'note busy'; note.textContent = 'Not üretiliyor, bu bir dakika sürebilir';
+  note.className = 'note busy'; note.textContent = 'Synthesizing note — this may take up to a minute...';
   api('/api/lessons/' + L.id + '/vault/preview', { selected_frames: Array.from(selected) }).then(function (d) {
     draft = d.draft; S.vault_draft = draft; S.vault_committed = false;
     draftTab = 'prev';
@@ -1910,11 +1910,11 @@ $('vPrev').onclick = function () {
 $('vCommit').onclick = function () {
   if (!draft) return;
   var btn = this;
-  btn.disabled = true; btn.textContent = 'Yazılıyor...';
+  btn.disabled = true; btn.textContent = 'Writing...';
   api('/api/lessons/' + L.id + '/vault/commit', { draft: draft }).then(function (d) {
     S.vault_committed = true; S.vault_commit_info = d.committed;
     renderDraft();
-    toast('Notlara yazıldı');
+    toast('Saved to notes');
   }).catch(function (e) {
     toast(e.message);
     renderDraft();
@@ -1933,13 +1933,13 @@ function compress(file, max) {
       URL.revokeObjectURL(url);
       res(c.toDataURL('image/jpeg', 0.85));
     };
-    img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('Görsel okunamadı')); };
+    img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('Could not read image')); };
     img.src = url;
   });
 }
 function uploadFiles(files) {
   var list = Array.prototype.filter.call(files, function (f) { return f.type.indexOf('image/') === 0; });
-  if (!list.length) { toast('Bir görsel dosyası seç'); return; }
+  if (!list.length) { toast('Select an image file'); return; }
   $('vDrop').classList.add('busy');
   list.reduce(function (p, f) {
     return p.then(function () {

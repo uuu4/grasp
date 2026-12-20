@@ -73,7 +73,7 @@ def extract_video_id(url: str) -> str:
         return m.group(1)
     if re.fullmatch(r"[A-Za-z0-9_-]{11}", url):
         return url
-    raise ValueError("Geçerli bir YouTube linki veya video ID bulunamadı.")
+    raise ValueError("No valid YouTube URL or video ID found.")
 
 
 def format_ts(sec: float) -> str:
@@ -146,7 +146,7 @@ def capture_frame(video_id: str, time_sec: float, out_path: Path) -> Path:
             )
             if out_path.exists() and out_path.stat().st_size > 1000:
                 return out_path
-        raise RuntimeError(f"Kare yakalanamadı ({ts_str}s): {last_err or r.stderr[:240]}")
+        raise RuntimeError(f"Could not capture frame ({ts_str}s): {last_err or r.stderr[:240]}")
 
 
 def fetch_youtube_metadata_and_transcript(video_id: str) -> tuple[dict[str, Any], str]:
@@ -161,7 +161,7 @@ def fetch_youtube_metadata_and_transcript(video_id: str) -> tuple[dict[str, Any]
             capture_output=True, text=True, timeout=60,
         )
         if r.returncode != 0:
-            raise RuntimeError(f"Video bilgisi alınamadı: {r.stderr[:300]}")
+            raise RuntimeError(f"Could not fetch video metadata: {r.stderr[:300]}")
         meta = json.loads(r.stdout)
         vtts = glob.glob(os.path.join(td, "*.vtt"))
         if not vtts:
@@ -176,7 +176,7 @@ def fetch_youtube_metadata_and_transcript(video_id: str) -> tuple[dict[str, Any]
             )
             vtts = glob.glob(os.path.join(td, "*.vtt"))
         if not vtts:
-            raise RuntimeError("Bu videoda Türkçe veya İngilizce altyazı bulunamadı.")
+            raise RuntimeError("No English or Turkish subtitles found for this video.")
 
         vtt = open(vtts[0], encoding="utf-8", errors="ignore").read()
 
@@ -267,69 +267,71 @@ def call_claude_cli(
         cmd.extend(["--", prompt])
         r = subprocess.run(cmd, cwd=td, capture_output=True, text=True, timeout=timeout)
         if r.returncode != 0:
-            raise RuntimeError(f"Claude CLI hatası: {(r.stderr or r.stdout)[:400]}")
+            raise RuntimeError(f"Claude CLI error: {(r.stderr or r.stdout)[:400]}")
         return r.stdout.strip()
 
 
 def evaluate_stop_prediction(stop: dict[str, Any], prediction: str, confidence: int) -> dict[str, Any]:
-    """Live intuitive PT response after user locks a pre-reveal prediction.
+    """Live intuitive response after the learner locks a pre-reveal prediction.
 
     IMPORTANT: Never spoil the upcoming lecture segment! Acknowledge their intuition,
-    sharpen what to watch for in the next 60-90 seconds, and keep tone warm & intuitive.
+    sharpen what to watch for in the next 60-90 seconds, and match the learner's language.
     """
-    prompt = f"""Sen Grasp adlı öğrenme uygulamasının sezgisel, yüksek sinyalli düşünme ortağısın.
-Öğrenci bir üniversite ders videosunda otomatik durakta, hoca cevabı açıklamadan HEMEN ÖNCE kendi tahminini kilitledi.
+    prompt = f"""You are an intuitive, high-signal thinking partner inside Grasp.
+The learner just paused at an Auto-Pause stop RIGHT BEFORE the lecturer reveals a key idea, and locked in their prediction.
 
-Durak sorusu: {stop['prompt_md']}
-Gizli pedagogi bağlamı (ÖĞRENCİYE SPOILER VERME): {stop.get('rubric', '')}
-Öğrencinin tahmini (Eminlik %{confidence}): {prediction}
+Stop prompt: {stop['prompt_md']}
+Hidden pedagogy context (DO NOT SPOIL): {stop.get('rubric', '')}
+Learner's prediction (Confidence {confidence}%): {prediction}
 
-Görev:
-1. Öğrenciye cevabı ÖNCEDEN SÖYLEME (hoca önümüzdeki 60-90 saniyede açıklayacak; keşfi elinden alma).
-2. Tahminindeki sezgisel gücü ya da gerilimi 2 kısa, çok anlaşılır Türkçe cümleyle yansıt ve sonraki 60 saniyede hocada tam olarak neye dikkat kesilmesi gerektiğini söyle.
-3. Matematiksel notasyon gerekiyorsa temiz LaTeX ($...$) kullan; kuru ders kitabı jargonu yerine önce sezgisel fikir ver.
+RULES:
+1. NEVER reveal or spoil the answer ahead of time (the lecturer will explain it in the next 60-90 seconds; preserve the discovery).
+2. In 2 short, clear sentences, reflect the intuitive strength or tension in their prediction, and point out exactly what to watch for in the next minute.
+3. LANGUAGE RULE: Respond in the same language as the stop prompt and the learner's prediction (e.g., Turkish if Turkish, English if English).
+4. Use clean LaTeX ($...$) when math notation helps; lead with intuition over jargon. Do not use em dashes (—).
 
-Yalnızca şu JSON formatında döndür:
+Return ONLY valid JSON:
 {{"feedback_md": "...", "watch_for_md": "...", "high_confidence_tension": true/false}}"""
     try:
         raw = call_claude_cli(prompt, timeout=45)
         data = _extract_json_block(raw)
         return {
-            "feedback_md": str(data.get("feedback_md") or "Tahminin kilitlendi. Şimdi hocanın yaklaşımıyla kendi sezgin arasındaki farkı izle."),
+            "feedback_md": str(data.get("feedback_md") or "Prediction locked. Now watch how the lecturer's argument aligns with or breaks your intuition."),
             "watch_for_md": str(data.get("watch_for_md") or ""),
             "high_confidence_tension": bool(data.get("high_confidence_tension", False)),
         }
     except Exception:
         return {
-            "feedback_md": "Tahminin kilitlendi. Şimdi videoyu devam ettirip hocanın gerekçesiyle kendi sezginin tam nerede örtüştüğüne veya kırıldığına bak.",
+            "feedback_md": "Prediction locked. Resume the lecture and watch where the lecturer's reasoning confirms or challenges your intuition.",
             "watch_for_md": "",
             "high_confidence_tension": False,
         }
 
 
 def evaluate_boss_answer(phase: dict[str, Any], answer: str) -> dict[str, Any]:
-    """Strict, intuitive Bloom Boss evaluator.
+    """Strict, calibrated, intuitive Bloom Boss evaluator.
 
     If wrong or incomplete: NEVER hand over the final answer! Point intuitively
     to the exact fractured assumption in 1-2 crisp sentences so the learner hits again.
     """
-    prompt = f"""Sen Grasp uygulamasının sert ama sezgisel Bloom Boss hakemisin (Stanford CS193T 'do not suggest fixes' + sezgisel anlatım ilkesi).
+    prompt = f"""You are the rigorous yet fair Bloom Boss evaluator in Grasp (Stanford CS193T 'do not suggest fixes' + intuition-first principle).
 
-Faz: {phase['bloom_label']} — {phase['title']}
-Soru: {phase['prompt_md']}
-Gizli çözüm ve kabul kriteri: {phase['rubric']}
-Öğrencinin cevabı: {answer}
+Phase: {phase['bloom_label']} - {phase['title']}
+Prompt: {phase['prompt_md']}
+Hidden solution and acceptance criteria: {phase['rubric']}
+Learner's answer: {answer}
 
-Değerlendirme kuralları:
-- Öğrenci temel mekanizmayı ve soruda açıkça istenen ana parçaları doğru yakaladıysa passed = true. Günlük dil, yazım hatası, LaTeX kullanmama veya rubrikteki kelimeleri birebir tekrar etmeme yüzünden puan kırma / bırakma.
-- Gerçek bir kavramsal yanılgı varsa, temel mekanizma yanlış kurulmuşsa veya sorunun kritik bir parçası tamamen atlanmışsa passed = false.
-- Öğrencinin açıkça doğru söylediği veya reddettiği bir noktayı "yapmadı / tersini sandı" diye uydurma; değerlendirmen yalnız cevaptaki gerçek metne dayansın.
-- passed = false iken ÇÖZÜMÜ VEYA DOĞRU FORMÜLÜ ASLA SÖYLEME! Sadece hangi varsayımının ya da adımının kırıldığını çok sezgisel, görsel/fiziksel his veren 1-2 cümleyle işaret et ki tekrar denesin.
-- passed = true iken 1-2 cümleyle sezgisel teyit ve derinleştirici tek bir dokunuş ver.
-- Matematiksel ifade gerekiyorsa düzgün LaTeX ($...$ veya $$...$$) ile yaz; emdash (—) kullanma.
-- passed = false ise break_summary alanına öğrencinin gerçekten düştüğü yanılgıyı 1 kısa cümleyle kaydet (ders sonu notu için).
+EVALUATION RULES:
+- LANGUAGE RULE: Write `feedback_md` and `break_summary` in the same language as the prompt and learner's answer (Turkish if Turkish, English if English).
+- If the learner nailed the core mechanism and the main requested parts, set passed = true. Never fail someone for casual phrasing, typos, missing LaTeX formatting, or not parroting exact rubric keywords.
+- If there is a real conceptual flaw, a reversed mechanism, or a critical requested part is missing, set passed = false.
+- EVIDENCE RULE: Never claim the learner missed or inverted something they explicitly got right; base your critique strictly on what they actually wrote.
+- When passed = false, NEVER GIVE AWAY THE SOLUTION OR FINAL FORMULA! Point intuitively to the exact fractured assumption or broken step in 1-2 crisp sentences so they try again.
+- When passed = true, confirm what they nailed in 1-2 sentences and add one brief deepening note.
+- Use clean LaTeX ($...$ or $$...$$) when math is needed. Do not use em dashes (—).
+- When passed = false, record the actual misconception in 1 short sentence in `break_summary` (for post-lesson notes).
 
-Yalnızca geçerli JSON döndür:
+Return ONLY valid JSON:
 {{"passed": true/false, "feedback_md": "...", "break_summary": "..."}}"""
     raw = call_claude_cli(prompt, timeout=60)
     data = _extract_json_block(raw)
@@ -378,14 +380,14 @@ def discuss_question(
     """Intuitive, context-grounded multi-turn discussion for a parked question (video or room mode)."""
     is_rooms = lesson.get("mode") == "rooms"
     t_sec = int(question.get("time_sec", 0))
-    t_lbl = question.get("time_label") or (format_ts(t_sec) if not is_rooms else "Oda")
+    t_lbl = question.get("time_label") or (format_ts(t_sec) if not is_rooms else "Room")
 
     history_lines = []
     for msg in question.get("messages", []):
-        role_tr = "Öğrenci" if msg.get("role") == "user" else "Rehber"
-        history_lines.append(f"{role_tr}: {msg.get('md', '')}")
+        role_lbl = "Learner" if msg.get("role") == "user" else "Guide"
+        history_lines.append(f"{role_lbl}: {msg.get('md', '')}")
     if user_followup:
-        history_lines.append(f"Öğrenci: {user_followup}")
+        history_lines.append(f"Learner: {user_followup}")
 
     if is_rooms:
         room_id = question.get("room_id")
@@ -393,44 +395,44 @@ def discuss_question(
         if not room and lesson.get("rooms"):
             room = lesson["rooms"][0]
         context_block = (
-            f"Oda: {room['title']}\nİçerik:\n{room.get('lesson_md', '')[:5000]}"
+            f"Room: {room['title']}\nContent:\n{room.get('lesson_md', '')[:5000]}"
             if room
-            else "(Oda bağlamı bulunamadı.)"
+            else "(Room context unavailable.)"
         )
         spoiler_rule = (
-            "Öğrenci bu odanın kavramını aktif olarak öğreniyor. Kapı sınavında sorulacak soru için hazır kopya cevap verme; kavramın sezgisini ve matematiğini berraklaştır. Henüz açılmamış ileri odaları gereksiz yere spoiler etme."
+            "The learner is actively studying this room. Do not hand out ready-made answers to the gate exam question; clarify the underlying intuition and formalism. Avoid spoiling locked future rooms."
         )
-        context_heading = "İlgili oda metni:"
+        context_heading = "Relevant room lesson:"
     else:
         excerpt = get_transcript_window(lesson["id"], t_sec, window_sec=210)
         video_done = bool(lesson.get("state", {}).get("video_completed", False))
-        context_block = excerpt or "(Transkript kesiti yok, dersin genel bağlamından yararlan.)"
+        context_block = excerpt or "(No transcript excerpt available; use general lesson context.)"
         spoiler_rule = (
-            "Ders tamamen bitti, tüm ders kapsamından özgürce bağ kurabilirsin."
+            "The lecture is finished; connect freely across the entire lesson."
             if video_done
-            else f"Öğrenci henüz dersin tamamını bitirmedi (şu an {t_lbl} civarında). Henüz izlemediği ileriki otomatik durakların cevaplarını spoiler etme; yalnız {t_lbl} ve öncesindeki kavramlar üstünden derin, sezgisel bir açıklama yap. Hoca bunu ileride açacaksa tek kısa cümleyle işaret edebilirsin."
+            else f"The learner has not finished the lecture yet (currently around {t_lbl}). Do not spoil answers to future Auto-Pause stops; ground your intuitive explanation in concepts up to {t_lbl}. If the lecturer expands on this later, briefly flag it in one sentence."
         )
-        context_heading = "O dakikanın etrafındaki ders transkripti:"
+        context_heading = "Transcript around this timestamp:"
 
-    prompt = f"""Sen Grasp içindeki sezgisel düşünme ortağısın. Öğrenci çalışırken aklına gelen soruyu ({t_lbl}) park etti ve şimdi bunu tartışmak istiyor.
+    prompt = f"""You are an intuitive thinking partner inside Grasp. The learner parked a question ({t_lbl}) while studying and wants to discuss it now.
 
-Ders: {lesson['title']}
-Konum: {t_lbl}
-Park edilen soru: {question['text']}
+Lesson: {lesson['title']}
+Location: {t_lbl}
+Parked question: {question['text']}
 
 {context_heading}
 {context_block}
 
-Önceki tartışma geçmişi:
-{chr(10).join(history_lines) or '(İlk yanıt: doğrudan park edilen soruyu tartış.)'}
+Conversation history:
+{chr(10).join(history_lines) or '(First reply: address the parked question directly.)'}
 
-KURALLAR:
-1. Önce SEZGİSEL ve görsel/geometrik/fiziksel fikri kur, sonra gerekirse formülü üstüne oturt. Kuru tanım yığma.
-2. Tüm matematiksel ifadeleri temiz LaTeX ($...$ satır içi, $$...$$ blok) ile yaz.
+RULES:
+1. Build the INTUITIVE, visual/geometric/concrete picture FIRST, then layer formalism on top if needed. Never dump dry textbook definitions.
+2. Use clean LaTeX ($...$ inline, $$...$$ display) for any mathematical notation.
 3. {spoiler_rule}
-4. Doğrudan, sıcak, yüksek sinyalli Türkçe konuş; emdash (—) kullanma. Gerektiğinde sonunda tartışmayı derinleştiren tek kısa bir karşı soru bırakabilirsin.
+4. LANGUAGE RULE: Respond in the same language as the learner's question and lesson content (Turkish if Turkish, English if English). Keep it direct, warm, high-signal, and do not use em dashes (—). You may end with one short counter-question to deepen understanding.
 
-Yalnızca yanıt metnini Markdown + LaTeX olarak döndür (JSON sarmalama yok)."""
+Return ONLY the response as Markdown + LaTeX (no JSON wrapper)."""
 
     return call_claude_cli(prompt, timeout=75)
 
@@ -445,54 +447,55 @@ def evaluate_room_answer(
 
     Scoring is computed server-side from the 3 breakdown integers so arithmetic drift cannot occur.
     Enforces strict single-axis penalty (no triple-counting one slip), rewards mechanism over
-    keyword parroting, and requires evidence from the student's actual text before deducting.
+    keyword parroting, and requires evidence from the learner's actual text before deducting.
     """
     rigor_label = (
         question.get("rigor_label")
         or room.get("rigor_label")
-        or "Teknik Doğruluk ve Uygulama"
+        or "Technical & Rigor"
     )
     rubric = question.get("rubric") or {}
     if isinstance(rubric, dict):
         rubric_txt = (
-            f"- Sezgi ve Mekanizma (0-4 puan): {rubric.get('intuition', '')}\n"
-            f"- {rigor_label} (0-4 puan): {rubric.get('math', '')}\n"
-            f"- Netlik ve Çelişkisizlik (0-2 puan): {rubric.get('clarity', '')}"
+            f"- Intuition & Mechanism (0-4 pts): {rubric.get('intuition', '')}\n"
+            f"- {rigor_label} (0-4 pts): {rubric.get('math', '')}\n"
+            f"- Clarity & Consistency (0-2 pts): {rubric.get('clarity', '')}"
         )
     else:
         rubric_txt = str(rubric)
 
-    prompt = f"""Sen Grasp uygulamasının Roguelike Oda Kapısı hakemisin. Öğrenci bir sonraki odaya geçebilmek için en az {pass_threshold}/10 almak zorunda; {pass_threshold} altında kalırsa bu soru YAKILACAK (diskalifiye edilecek), hatayı birlikte tartışıp farklı bir soruyla tekrar deneyecek.
+    prompt = f"""You are the Roguelike Room Gate evaluator in Grasp. The learner must score at least {pass_threshold}/10 to unlock the next room; below {pass_threshold}, this question is BURNED (disqualified), followed by a debrief and a brand-new angle.
 
-Oda: {room['title']}
-Kavram özeti: {room.get('concept_core', '')}
-Kapı sorusu: {question['prompt_md']}
+Room: {room['title']}
+Concept core: {room.get('concept_core', '')}
+Gate question: {question['prompt_md']}
 
-Gizli 10 puanlık rubrik (birebir kelime listesi değil, kavramsal rehber):
+Hidden 10-point rubric (conceptual guide, NOT a literal keyword checklist):
 {rubric_txt}
 
-Öğrencinin cevabı:
+Learner's answer:
 {answer}
 
-KALİBRASYON VE DEĞERLENDİRME KURALLARI:
-1. TAM PUAN STANDARDI: 4/4 ve 2/2 "kusursuz ders kitabı paragrafı" değil, "öğrenci öz mekanizmayı gerçekten kavramış" demektir. Öğrenci mantığı kendi günlük sözleriyle, benzetmeyle veya LaTeX yazmadan doğru kurduysa TAM PUAN ver.
-2. RUBRİK KELİME AVCILIĞI YASAK: Öğrenci temel fikri doğru anlattıysa, rubrikteki belirli bir sembolü, terimi veya yan cümleyi birebir yazmadı diye puan kırma.
-3. TEK EKSEN CEZASI (ÇİFTE/ÜÇLÜ CEZA YASAK): Tek bir hata veya eksik YALNIZ ait olduğu tek eksenden düşülür, aynı sorun yüzünden birden fazla eksenden puan kesme!
-   - Soruda açıkça istenen bir sayısal hesap/türetme atlandıysa veya işlem hatası varsa → yalnız `math` ({rigor_label}) ekseninden düş (`intuition` ve `clarity` kırılmaz).
-   - Cevabın genelinden kavramı anladığı belliyken hızlı yazmaya bağlı tek bir terim/sembol sürçmesi varsa → yalnız `clarity`'den 1 puan düş (`intuition` ve `math` kırılmaz).
-   - Gerçek bir kavramsal yanılgı (mekanizmayı ters kurma) veya ana fikri tamamen kaçırma varsa → `intuition` ekseninden ciddi düş.
-4. NETLİK (`clarity`, 0-2) KURALI: Varsayılan 2/2'dir. Yazım hatası, günlük konuşma dili, kısa yazma veya LaTeX kullanmama ASLA puan kırmaz. Yalnızca açık bir iç çelişki, iki temel kavramı birbirine karıştırma veya ne dendiği anlaşılmayan muğlaklık varsa 1/2 veya 0/2 ver.
-5. KANIT ZORUNLULUĞU (HALÜSİNASYON YASAĞI): Öğrencinin cevabında açıkça doğru söylediği veya reddettiği bir noktayı "söylemedi / tersini sandı" diye yazma. Kırdığın her puanı cevaptaki gerçek bir ifadeye veya açıkça eksik bırakılan bir alt soruya dayandır.
-6. SERTLİK DENGESİ: Gerçek kavramsal hata, yüzeysel geçiştirme veya kritik bir alt soruyu tamamen yanlış/boş bırakma durumunda acıma ve < {pass_threshold} verip yak. Ama öz mekanizma sağlam, yalnız tek ufak pürüz varsa 3+3+1=7 yapıp yakma; 8-9/10 ile geçirip tek cümlelik ince düzeltme notu bırak.
-7. Üç ekseni ayrı tam sayı puanla:
-   - intuition: 0 ile 4 arası tam sayı (Sezgi ve Mekanizma)
-   - math: 0 ile 4 arası tam sayı ({rigor_label})
-   - clarity: 0 ile 2 arası tam sayı (Netlik ve Çelişkisizlik)
-8. Toplam >= {pass_threshold} ise: 2 kısa cümleyle neyi tam isabet yakaladığını teyit et; ufak bir ifade sürçmesi varsa tek kısa cümleyle düzelt, yoksa tek ince bir derinleştirme notu bırak. gap_summary boş string olsun.
-9. Toplam < {pass_threshold} ise: Bu soru artık yakıldığı için saklamana gerek yok; 2-4 kısa, son derece sezgisel Türkçe cümleyle cevabın TAM olarak nerede kırıldığını ve doğrusunun arkasındaki sezgisel fikri açıkla. gap_summary alanına gerçekten düştüğü temel yanılgıyı/eksiği 1 kısa cümleyle yaz.
-10. Matematiksel ifade gerekiyorsa temiz LaTeX ($...$ veya $$...$$) kullan. Emdash (—) KULLANMA.
+CALIBRATION & EVALUATION RULES:
+1. FULL-MARKS STANDARD: 4/4 and 2/2 mean "this learner genuinely understands the core mechanism", NOT "polished textbook prose". Award full marks when the learner nails the reasoning in casual everyday words, metaphors, or plain text without LaTeX.
+2. NO RUBRIC KEYWORD PARROTING: If the learner clearly explains the right idea in their own words, NEVER deduct points solely because they omitted a specific rubric symbol, term, or sub-clause verbatim.
+3. SINGLE-AXIS PENALTY (NO DOUBLE/TRIPLE COUNTING): Deduct a single mistake or omission from ONE axis only, never across multiple axes at once!
+   - Skipped an explicitly requested calculation/derivation or made an arithmetic slip -> deduct from `math` ({rigor_label}) only (`intuition` and `clarity` stay intact).
+   - One fast-typing terminology/symbol slip where the rest of the answer proves conceptual understanding -> deduct 1 pt from `clarity` only (`intuition` and `math` stay intact).
+   - Genuine conceptual misconception (inverted mechanism) or missing the core point -> deduct heavily from `intuition`.
+4. CLARITY (`clarity`, 0-2) RULE: Default is 2/2. Typos, informal spoken style, brevity, or skipping LaTeX syntax NEVER cost clarity points. Only give 1/2 or 0/2 for an actual contradiction, conflating two core concepts, or unreadable ambiguity.
+5. EVIDENCE REQUIREMENT (NO HALLUCINATIONS): Never accuse the learner of missing or believing the opposite of something they explicitly got right. Ground every deduction in their actual text or a genuinely unanswered sub-question.
+6. RIGOR BALANCE: Do not be lenient on real conceptual errors, hand-waving, or skipped core sub-questions — score < {pass_threshold} and burn it. Conversely, when the core mechanism is solid with just one minor slip, do NOT shave 3+3+1=7 to burn it; pass at 8-9/10 with a crisp one-sentence correction.
+7. Score each axis as an integer:
+   - intuition: 0..4 (Intuition & Mechanism)
+   - math: 0..4 ({rigor_label})
+   - clarity: 0..2 (Clarity & Consistency)
+8. LANGUAGE RULE: Write `feedback_md` and `gap_summary` in the same language as the gate question and the learner's answer (Turkish if Turkish, English if English).
+9. If total >= {pass_threshold}: in 2 short sentences confirm what they nailed; if there was a minor slip, fix it in one crisp sentence, otherwise leave one subtle deepening note. Set `gap_summary` to empty string.
+10. If total < {pass_threshold}: since this question is now burned, clearly explain in 2-4 intuitive sentences EXACTLY where the answer broke and the intuition behind the right reasoning. Summarize the real gap in 1 short sentence in `gap_summary`.
+11. Use clean LaTeX ($...$ or $$...$$) where math is needed. Do not use em dashes (—).
 
-Yalnızca geçerli JSON döndür:
+Return ONLY valid JSON:
 {{"breakdown": {{"intuition": 0, "math": 0, "clarity": 0}}, "feedback_md": "...", "gap_summary": "..."}}"""
 
     raw = call_claude_cli(prompt, timeout=65)
@@ -522,34 +525,34 @@ def discuss_room_mistake(
     """Intuitive multi-turn debrief on a burned room question before rolling a fresh unseen one."""
     history_lines = []
     for msg in burned_rec.get("discussion", []):
-        role_tr = "Öğrenci" if msg.get("role") == "user" else "Rehber"
-        history_lines.append(f"{role_tr}: {msg.get('md', '')}")
+        role_lbl = "Learner" if msg.get("role") == "user" else "Guide"
+        history_lines.append(f"{role_lbl}: {msg.get('md', '')}")
     if user_message:
-        history_lines.append(f"Öğrenci: {user_message}")
+        history_lines.append(f"Learner: {user_message}")
 
-    rigor_label = room.get("rigor_label") or lesson.get("rigor_label") or "Teknik"
+    rigor_label = room.get("rigor_label") or lesson.get("rigor_label") or "Technical"
     bd = burned_rec.get("breakdown") or {}
-    prompt = f"""Sen Grasp içindeki sezgisel düşünme ortağısın. Öğrenci bir roguelike kapı sorusunda {burned_rec.get('score', 0)}/10 aldı (Sezgi {bd.get('intuition', 0)}/4, {rigor_label} {bd.get('math', 0)}/4, Netlik {bd.get('clarity', 0)}/2); soru yakıldı ve şimdi kör noktasını kapatmak için tartışıyor.
+    prompt = f"""You are an intuitive thinking partner in Grasp. The learner scored {burned_rec.get('score', 0)}/10 on a roguelike gate question (Intuition {bd.get('intuition', 0)}/4, {rigor_label} {bd.get('math', 0)}/4, Clarity {bd.get('clarity', 0)}/2); the question was burned and they are debriefing to close the gap.
 
-Ders: {lesson['title']}
-Oda: {room['title']}
-Oda anlatımı:
+Lesson: {lesson['title']}
+Room: {room['title']}
+Room lesson:
 {room.get('lesson_md', '')[:4500]}
 
-Yakılan soru: {burned_rec.get('prompt_md', '')}
-Öğrencinin cevabı: {burned_rec.get('answer', '')}
-İlk hakem geri bildirimi: {burned_rec.get('feedback_md', '')}
+Burned question: {burned_rec.get('prompt_md', '')}
+Learner's answer: {burned_rec.get('answer', '')}
+Judge feedback: {burned_rec.get('feedback_md', '')}
 
-Tartışma geçmişi:
-{chr(10).join(history_lines) or '(İlk tartışma turu: öğrencinin nerede takıldığını sade ve somut örnekle aç.)'}
+Debrief history:
+{chr(10).join(history_lines) or '(First turn: unpack where their mental model broke using a concrete example.)'}
 
-KURALLAR:
-1. Önce sezgiyi, geometrik/fiziksel veya somut bir örnekle mantığı kur; kuru tanım yığma.
-2. Matematiksel ifade gerekiyorsa temiz LaTeX ($...$ veya $$...$$) ile yaz.
-3. Yeni çekilecek soru henüz üretilmedi; yeni soru hakkında tahmin veya ipucu verme. Yalnızca öğrencinin zihinsel modelindeki kırığı kalıcı olarak onar.
-4. Sıcak, doğrudan, yüksek sinyalli Türkçe konuş; emdash (—) KULLANMA. Kısa ve net kal (en fazla 2-3 kısa paragraf).
+RULES:
+1. Build intuition first with a concrete/geometric/physical example; avoid dry definitions.
+2. Use clean LaTeX ($...$ or $$...$$) where math notation helps.
+3. The next fresh question has not been generated yet; never hint at or guess future questions. Focus purely on repairing the mental model.
+4. LANGUAGE RULE: Respond in the same language as the room content and the learner's messages (Turkish if Turkish, English if English). Keep it warm, direct, high-signal, concise (2-3 short paragraphs max), and do not use em dashes (—).
 
-Yalnızca yanıt metnini Markdown + LaTeX olarak döndür (JSON sarmalama yok)."""
+Return ONLY the response as Markdown + LaTeX (no JSON wrapper)."""
 
     return call_claude_cli(prompt, timeout=70)
 
@@ -560,46 +563,47 @@ def generate_fresh_room_question(
     burned_questions: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """Generate a brand-new unseen gatekeeper question for a room after previous ones were burned."""
-    rigor_label = room.get("rigor_label") or lesson.get("rigor_label") or "Teknik Doğruluk ve Uygulama"
+    rigor_label = room.get("rigor_label") or lesson.get("rigor_label") or "Technical & Rigor"
     burned_summary = []
     for idx, b in enumerate(burned_questions, 1):
         burned_summary.append(
-            f"{idx}. Açı: {b.get('angle', 'belirsiz')} | Puan: {b.get('score', 0)}/10 | Kırık: {b.get('gap_summary', '')}\n"
-            f"   Soru: {b.get('prompt_md', '')}"
+            f"{idx}. Angle: {b.get('angle', 'unknown')} | Score: {b.get('score', 0)}/10 | Gap: {b.get('gap_summary', '')}\n"
+            f"   Question: {b.get('prompt_md', '')}"
         )
-    burned_txt = "\n".join(burned_summary) or "(Henüz yakılan soru yok.)"
+    burned_txt = "\n".join(burned_summary) or "(None yet.)"
 
-    prompt = f"""Sen alanında uzman bir eğitmen ve Roguelike öğrenme tasarımcısısın.
-Öğrenci aşağıdaki odada önceki kapı sorusunu geçemedi ve o soru YAKILDI. Şimdi aynı kavramı ölçen ama YÜZEYDE VE AÇIDA TAMAMEN YENİ bir kapı sorusu üretmelisin.
+    prompt = f"""You are a domain-expert educator and roguelike learning designer.
+The learner did not clear the previous gate question in this room and it was BURNED. Generate a brand-new gate question testing the same core concept from a FRESH SURFACE AND ANGLE.
 
-Ders: {lesson['title']} ({lesson.get('source_ref', '')})
-Oda: {room['title']}
-İkinci rubrik ekseni: {rigor_label}
-Kavram özeti: {room.get('concept_core', '')}
-Oda metni:
+Lesson: {lesson['title']} ({lesson.get('source_ref', '')})
+Room: {room['title']}
+Second rubric axis: {rigor_label}
+Concept core: {room.get('concept_core', '')}
+Room text:
 {room.get('lesson_md', '')[:4500]}
 
-DAHA ÖNCE YAKILAN SORULAR (ASLA TEKRARLAMA VEYA SADECE SAYI DEĞİŞTİRİP KOPYALAMA):
+PREVIOUSLY BURNED QUESTIONS (NEVER REPEAT OR MERELY SWAP NUMBERS):
 {burned_txt}
 
-KRİTİK KURALLAR:
-1. Önceki sorularla aynı kalıbı, aynı sayıları veya aynı senaryoyu KULLANMA. Farklı bir açı seç: ters yönden sorma, sınır durumu testi, hatalı bir iddiayı çürütme, somut senaryo analizi veya iki kavramı çarpıştırma.
-2. Yalnızca bu odanın (ve önceki odaların) bilgisini kullan; ileriki kilitli odalardan kavram sızdırma.
-3. ODAKLI VE KISA TUT: En fazla 2 net alt soru sor (4-5 parçalı sınav kâğıdı yazma). Öğrenci 3-5 cümlede net biçimde cevaplayabilmeli.
-4. YAPAY HESAP İCAT ETME: Bu oda metninde ağır sayısal/formül hesabı yoksa (ağırlıklı kavramsalsa), sırf ikinci ekseni doldurmak için ders metninde geçmeyen yapay aritmetik/karekök hesabı uydurma; bunun yerine ikinci eksende ({rigor_label}) teknik doğruluk, sınır durumu veya karşı-örnek ölç.
-5. Çoktan seçmeli YASAK. Doğal ve net dil (dersin diliyle uyumlu), gerekiyorsa temiz LaTeX ($...$ veya $$...$$). Emdash (—) KULLANMA.
-6. Gizli 3 parçalı rubrik (4 + 4 + 2 = 10 puan) oluştur; her eksen birebir kelime ezberi değil, gerçek anlayışı ölçecek biçimde özlü ve denetlenebilir olsun.
+CRITICAL RULES:
+1. Never reuse the same template, numbers, or scenario. Pick a fresh angle: reverse reasoning, boundary/edge case, refuting a plausible flawed claim, concrete scenario diagnosis, or contrasting two concepts.
+2. Only use knowledge from this room (and prior rooms); never leak locked future rooms.
+3. FOCUSED & CONCISE: Ask at most 2 focused sub-questions (never a 4-5 part exam sheet). Should be cleanly answerable in 3-5 sentences.
+4. NO ARTIFICIAL MATH: If the room is primarily conceptual (little or no calculation), do NOT invent irrelevant arithmetic/square-root problems just to fill the second axis; instead test technical accuracy, boundary cases, or counterexamples under `{rigor_label}`.
+5. NO MULTIPLE CHOICE.
+6. LANGUAGE RULE: Write `angle`, `prompt_md`, `placeholder`, and `rubric` in the SAME language as the room text (`lesson_md`) above (Turkish if the room is in Turkish, English if in English). Use clean LaTeX ($...$ / $$...$$) when relevant and do not use em dashes (—).
+7. Build a concise, mechanism-focused hidden rubric (4 + 4 + 2 = 10 pts), never a literal keyword checklist.
 
-Yalnızca geçerli JSON döndür:
+Return ONLY valid JSON:
 {{
-  "angle": "Bu yeni sorunun test ettiği taze açı (kısa etiket)",
+  "angle": "Short label for the fresh angle",
   "rigor_label": "{rigor_label}",
-  "prompt_md": "Yeni kapı sorusu (Markdown + LaTeX)...",
-  "placeholder": "Cevabını kendi sözlerinle net biçimde yaz...",
+  "prompt_md": "New gate question (Markdown + LaTeX)...",
+  "placeholder": "Explain your reasoning in your own words...",
   "rubric": {{
-    "intuition": "4 puan kriteri (Sezgi ve Mekanizma)...",
-    "math": "4 puan kriteri ({rigor_label})...",
-    "clarity": "2 puan kriteri (Netlik ve Çelişkisizlik)..."
+    "intuition": "4-point criteria (Intuition & Mechanism)...",
+    "math": "4-point criteria ({rigor_label})...",
+    "clarity": "2-point criteria (Clarity & Consistency)..."
   }}
 }}"""
 
@@ -609,10 +613,10 @@ Yalnızca geçerli JSON döndür:
     return {
         "id": f"q-roll-{int(time.time() * 1000)}",
         "attempt_num": len(burned_questions) + 1,
-        "angle": str(data.get("angle") or "Yeni açı"),
+        "angle": str(data.get("angle") or "Fresh angle"),
         "rigor_label": str(data.get("rigor_label") or rigor_label),
         "prompt_md": str(data.get("prompt_md") or ""),
-        "placeholder": str(data.get("placeholder") or "Cevabını kendi sözlerinle net biçimde yaz..."),
+        "placeholder": str(data.get("placeholder") or "Explain your reasoning in your own words..."),
         "rubric": {
             "intuition": str(rub.get("intuition") or ""),
             "math": str(rub.get("math") or ""),
@@ -621,7 +625,7 @@ Yalnızca geçerli JSON döndür:
     }
 
 
-def _slugify(text: str, fallback: str = "ders") -> str:
+def _slugify(text: str, fallback: str = "lesson") -> str:
     norm = unicodedata.normalize("NFKD", text or "")
     ascii_txt = norm.encode("ascii", "ignore").decode("ascii").lower()
     slug = re.sub(r"[^a-z0-9]+", "-", ascii_txt).strip("-")
@@ -650,10 +654,10 @@ def compile_room_lesson(
     if not topic and source_name:
         topic = Path(source_name).stem.replace("-", " ").replace("_", " ").strip()
     if not topic:
-        raise ValueError("Ders konusu boş olamaz.")
+        raise ValueError("Lesson topic cannot be empty.")
 
     n_rooms = max(2, min(6, int(num_rooms or 4)))
-    slug = _slugify(topic, fallback="oda-dersi")
+    slug = _slugify(topic, fallback="room-lesson")
     lesson_id = f"rm-{slug}-{int(time.time()) % 10000:04d}"
     lesson_dir = DATA_DIR / lesson_id
     lesson_dir.mkdir(parents=True, exist_ok=True)
@@ -667,79 +671,79 @@ def compile_room_lesson(
         add_dirs.append(lesson_dir)
         tools = "Read"
         source_block += (
-            f"KAYNAK PDF: Önce Read aracıyla `{pdf_path}` dosyasını oku ve odaları doğrudan bu kaynağın içeriğine sadık kalarak kur.\n"
+            f"SOURCE PDF: First read `{pdf_path}` using the Read tool and build the rooms faithfully from its content.\n"
         )
     if source_text:
         (lesson_dir / "source.txt").write_text(source_text, encoding="utf-8")
-        source_block += f"KAYNAK METİN / NOTLAR:\n{source_text[:45000]}\n"
+        source_block += f"SOURCE TEXT / NOTES:\n{source_text[:45000]}\n"
     if not source_block:
-        source_block = "(Harici kaynak metin verilmedi; konu başlığı ve seviye doğrultusunda kendi alan bilginle tutarlı, derin ve ilerlemeli bir müfredat kur.)"
+        source_block = "(No external source text provided; design a coherent, rigorous, intuition-first curriculum from the topic and target level.)"
 
-    level_txt = level.strip() or "üniversite / ileri sezgisel"
+    level_txt = level.strip() or "university / deep intuitive"
     folder = _safe_folder_name(vault_folder or topic, fallback="General")
 
-    prompt = f"""Sen alanında dünya standartlarında bir eğitmen ve bilişsel öğrenme tasarımcısısın.
-Aşağıdaki konu ve (varsa) kaynak materyal için Grasp uygulamasının **Roguelike Oda Modu** formatında tam bir ders paketi (JSON) derle.
+    prompt = f"""You are a world-class educator and cognitive learning designer across all disciplines.
+Compile a complete **Roguelike Room Mode** lesson package (JSON) for Grasp from the topic and optional source material below.
 
-Konu: {topic}
-Hedef seviye: {level_txt}
-Oda sayısı: TAM {n_rooms} oda
-Kaynak adı: {source_name or '(Konu tabanlı)'}
+Topic: {topic}
+Target level: {level_txt}
+Number of rooms: EXACTLY {n_rooms} rooms
+Source name: {source_name or '(Topic-based)'}
 
 {source_block}
 
-PEDAGOJİ VE TASARIM KURALLARI:
-1. KONU AGNOSTİK & ÖNCE SEZGİ: Hangi alan olursa olsun (matematik, yazılım, tıp, biyoloji, tarih, iktisat, fizik, hukuk, felsefe vb.) her odada ÖNCE temel sezgisel fikri, somut örneği veya zihinsel resmi kur; teknik terimi ve (yalnız alan gerektiriyorsa) formülü onun üstüne oturt. Kuru tanım veya madde yığını YASAK.
-2. İLERLEMELİ ZİNCİR: Her oda tek bir temel kavramsal eşiği derinlemesine açar ve sonunda bir sonraki odanın sorusunu doğal olarak doğurur. Her `lesson_md` akıcı, iyi yapılandırılmış, alt başlıklı (`### ...`), somut örnekli ve okunaklı olsun (oda başına ~350-650 kelime).
-3. İKİNCİ EKSEN ETİKETİ (`rigor_label`): Konuya uygun kısa bir etiket seç (ör. matematik/fizik/ML için `"Matematik"`, yazılım/sistem için `"Teknik & Uygulama"`, biyoloji/tıp için `"Mekanizma"`, tarih/sosyal bilimler için `"Kanıt & Analiz"`). Odanın doğasında hesap yoksa yapay hesap uydurma!
-4. ODA KAPI SORUSU (`seed_question`): Çoktan seçmeli YASAK. En fazla 2 odaklı alt görev sor (3-5 cümlede net cevaplanabilir). Ezber/tanım değil, kavrayış ve uygulama ölçsün. 3 parçalı gizli rubrik (`intuition`: 4p, `math`: 4p, `clarity`: 2p) kelime ezberi değil mekanizma odaklı olsun.
-5. 3 FAZLI BLOOM BOSS (sıfır çoktan seçmeli):
-   - Faz 1 (`Faz 1 · Apply`): Gerçek uygulama, sınır durumu veya hata teşhisi.
-   - Faz 2 (`Faz 2 · Analyze · Transfer`): Öğrencinin önceki notlarına bağlı olmayan, 2 cümlede sıfırdan tanımlanan yepyeni bir alana/senaryoya transfer problemi.
-   - Faz 3 (`Faz 3 · Evaluate`): İlk bakışta ikna edici duran 2 sinsi hatalı iddia ver ve ikisindeki açığı yakalat.
-6. DİL VE BİÇİM: Konunun/kaynağın diline uy (Türkçe ise akıcı, yüksek sinyalli Türkçe; İngilizce ise akıcı İngilizce). Gerekiyorsa temiz LaTeX ($...$ / $$...$$) kullan. Emdash (—) KULLANMA.
+PEDAGOGY & DESIGN RULES:
+1. TOPIC-AGNOSTIC & INTUITION FIRST: Regardless of field (math, CS, physics, medicine, biology, law, economics, history, philosophy, etc.), every room MUST establish the intuitive mental model and concrete example FIRST, then layer terminology and (only when relevant) formalism on top. Never dump dry textbook definitions or bullet walls.
+2. PROGRESSIVE CHAIN: Each room unpacks one foundational threshold deeply (~350-650 words, clear `### ...` subheadings, concrete examples) and ends by naturally motivating the next room's question.
+3. DOMAIN-FIT SECOND AXIS (`rigor_label`): Pick a short label suited to the domain (e.g., `"Math"` for math/physics/ML, `"Technical"` for CS/systems, `"Mechanism"` for biology/medicine, `"Evidence"` for history/law/social science). Never invent fake arithmetic for conceptual rooms!
+4. GATE QUESTION (`seed_question`): NO multiple choice. At most 2 focused sub-questions cleanly answerable in 3-5 sentences. Test genuine comprehension and application, not recall. The 3-part hidden rubric (`intuition`: 4 pts, `math`: 4 pts, `clarity`: 2 pts) must judge mechanism, not verbatim keywords.
+5. 3-PHASE BLOOM BOSS (zero multiple choice):
+   - Phase 1 (`Phase 1 · Apply`): Real application, boundary case, derivation, or bug/failure diagnosis.
+   - Phase 2 (`Phase 2 · Analyze · Transfer`): A transfer problem in a fresh, self-contained domain introduced in 2 sentences (independent of prior personal notes).
+   - Phase 3 (`Phase 3 · Evaluate`): Present 2 subtle, plausible-sounding flawed claims and ask the learner to expose the technical/logical flaw in both.
+6. LANGUAGE RULE: Match the language of the user's topic and source material (if English, write everything in crisp, natural English; if Turkish, write everything in crisp, natural Turkish; etc.). Use clean LaTeX ($...$ / $$...$$) where relevant. Do not use em dashes (—).
 
-Yalnızca şu şemada geçerli JSON döndür:
+Return ONLY valid JSON matching this schema:
 {{
-  "title": "Ders başlığı",
-  "short_name": "Kısa menü adı (max 34 karakter)",
-  "subtitle": "Tek satırlık merak uyandıran özet",
-  "source_ref": "Kaynak etiketi (ör. kitap/makale adı veya konu seviyesi)",
-  "rigor_label": "İkinci eksen etiketi (ör. Teknik & Uygulama / Matematik / Kanıt & Analiz)",
+  "title": "Lesson title",
+  "short_name": "Short menu label (max 34 chars)",
+  "subtitle": "One-line curiosity-driven summary",
+  "source_ref": "Source label (book/paper name or level)",
+  "rigor_label": "Second rubric axis label (e.g. Technical / Math / Mechanism / Evidence)",
   "rooms": [
     {{
       "id": "room-1",
       "index": 1,
-      "short_title": "Kısa sekme adı (2-3 kelime)",
-      "title": "Oda başlığı",
-      "subtitle": "Tek satırlık oda alt başlığı",
-      "rigor_label": "Bu oda için ikinci eksen etiketi",
-      "concept_core": "Bu odanın çekirdek kavram özeti (hakem ve soru üretici için)",
-      "lesson_md": "### ...\\n\\nSezgisel oda anlatımı...",
+      "short_title": "Short pill title (2-3 words)",
+      "title": "Room title",
+      "subtitle": "One-line room subtitle",
+      "rigor_label": "Second axis label for this room",
+      "concept_core": "Core concept summary for the judge and question generator",
+      "lesson_md": "### ...\\n\\nIntuition-first room lesson...",
       "seed_question": {{
         "id": "q-r1-seed",
         "attempt_num": 1,
-        "angle": "Sorunun test ettiği açı",
-        "prompt_md": "En fazla 2 odaklı alt sorulu kapı sorusu...",
-        "placeholder": "Cevabını kendi sözlerinle yaz...",
+        "angle": "Angle tested by this question",
+        "prompt_md": "Focused gate question (max 2 sub-questions)...",
+        "placeholder": "Explain your reasoning in your own words...",
         "rubric": {{
-          "intuition": "4 puan kriteri...",
-          "math": "4 puan kriteri...",
-          "clarity": "2 puan kriteri..."
+          "intuition": "4-point criteria...",
+          "math": "4-point criteria...",
+          "clarity": "2-point criteria..."
         }}
       }}
     }}
   ],
   "boss": {{
-    "title": "Boss başlığı",
+    "title": "Boss title",
     "phases": [
       {{
         "id": "phase-1",
-        "bloom_label": "Faz 1 · Apply",
-        "title": "Kısa başlık",
-        "prompt_md": "Soru...",
-        "placeholder": "Cevabını yaz...",
-        "rubric": "Gizli kabul kriterleri..."
+        "bloom_label": "Phase 1 · Apply",
+        "title": "Short title",
+        "prompt_md": "Prompt...",
+        "placeholder": "Write your answer...",
+        "rubric": "Hidden acceptance criteria..."
       }}
     ]
   }}
@@ -749,9 +753,9 @@ Yalnızca şu şemada geçerli JSON döndür:
     plan = _extract_json_block(raw)
     raw_rooms = plan.get("rooms") or []
     if not raw_rooms:
-        raise RuntimeError("Ders derlenemedi: odalar oluşturulamadı.")
+        raise RuntimeError("Lesson compilation failed: no rooms were generated.")
 
-    lesson_rigor = str(plan.get("rigor_label") or "Teknik & Uygulama").strip()
+    lesson_rigor = str(plan.get("rigor_label") or "Technical").strip()
     rooms_norm = []
     for i, rm in enumerate(raw_rooms, 1):
         rid = f"room-{i}"
@@ -761,8 +765,8 @@ Yalnızca şu şemada geçerli JSON döndür:
         rooms_norm.append({
             "id": rid,
             "index": i,
-            "short_title": str(rm.get("short_title") or rm.get("title") or f"Oda {i}")[:28],
-            "title": str(rm.get("title") or f"Oda {i}"),
+            "short_title": str(rm.get("short_title") or rm.get("title") or f"Room {i}")[:28],
+            "title": str(rm.get("title") or f"Room {i}"),
             "subtitle": str(rm.get("subtitle") or ""),
             "visual": None,
             "rigor_label": rm_rigor,
@@ -771,14 +775,14 @@ Yalnızca şu şemada geçerli JSON döndür:
             "seed_question": {
                 "id": f"q-{lesson_id}-r{i}-seed",
                 "attempt_num": 1,
-                "angle": str(sq.get("angle") or "Temel kavrayış"),
+                "angle": str(sq.get("angle") or "Core understanding"),
                 "rigor_label": rm_rigor,
                 "prompt_md": str(sq.get("prompt_md") or ""),
-                "placeholder": str(sq.get("placeholder") or "Cevabını kendi sözlerinle yaz..."),
+                "placeholder": str(sq.get("placeholder") or "Explain your reasoning in your own words..."),
                 "rubric": {
-                    "intuition": str(rub.get("intuition") or "Temel mekanizmayı doğru kurar."),
-                    "math": str(rub.get("math") or "Teknik ayrıntıyı/örneği doğru uygular."),
-                    "clarity": str(rub.get("clarity") or "Çelişkisiz ve anlaşılır ifade eder."),
+                    "intuition": str(rub.get("intuition") or "Explains the core mechanism accurately."),
+                    "math": str(rub.get("math") or "Applies technical details and edge cases accurately."),
+                    "clarity": str(rub.get("clarity") or "Clear and internally consistent."),
                 },
             },
         })
@@ -789,10 +793,10 @@ Yalnızca şu şemada geçerli JSON döndür:
     for i, ph in enumerate(phases, 1):
         phases_norm.append({
             "id": str(ph.get("id") or f"phase-{i}"),
-            "bloom_label": str(ph.get("bloom_label") or f"Faz {i}"),
-            "title": str(ph.get("title") or f"Faz {i}"),
+            "bloom_label": str(ph.get("bloom_label") or f"Phase {i}"),
+            "title": str(ph.get("title") or f"Phase {i}"),
             "prompt_md": str(ph.get("prompt_md") or ""),
-            "placeholder": str(ph.get("placeholder") or "Cevabını yaz..."),
+            "placeholder": str(ph.get("placeholder") or "Write your answer..."),
             "rubric": str(ph.get("rubric") or ""),
         })
 
@@ -844,52 +848,53 @@ def compile_youtube_lesson(video_url: str, vault_folder: str = "") -> dict[str, 
     lesson_dir.mkdir(parents=True, exist_ok=True)
     (lesson_dir / "transcript.txt").write_text(transcript, encoding="utf-8")
 
-    prompt = f"""Sen alanında dünya standartlarında bir eğitmen ve bilişsel öğrenme tasarımcısısın.
-Aşağıdaki YouTube dersinin zaman damgalı transkriptinden Grasp uygulaması için katı, derin ve sezgisel bir ders planı (JSON) derle.
+    prompt = f"""You are a world-class educator and cognitive learning designer across all disciplines.
+Compile a rigorous, intuition-first Grasp lesson plan (JSON) from the timestamped YouTube lecture transcript below.
 
-Video: {meta['title']} (Süre: {meta['duration_sec']} sn)
-Transkript:
+Video: {meta['title']} (Duration: {meta['duration_sec']} sec)
+Transcript:
 {transcript[:55000]}
 
-KRİTİK KURALLAR:
-1. TAM 4 cerrahi Auto-Pause durağı seç. Asla tanım/ezber (Remember) sorusu koyma! Her durak, hocanın cevabı veya kilit adımı açıklamadan 3-10 saniye ÖNCE durduracak şekilde seçilmeli (pre-reveal expectation failure).
-2. Tüm sorular ve açıklamalar son derece SEZGİSEL (önce fiziksel/geometrik/zihinsel fikir, terim sonra) ve doğal Türkçe olmalı.
-3. Matematiksel ifade gerekiyorsa temiz LaTeX ($...$ satır içi, $$...$$ blok) ile yaz; emdash (—) kullanma.
-4. 3 Fazlı Bloom Boss (sıfır çoktan seçmeli; serbest yazılı/analitik cevap):
-   - Faz 1 (Apply): Basit yüzeysel soru YASAK! Gerçek uygulama, türetme, sınır durumu veya hata teşhisi.
-   - Faz 2 (Analyze / Transfer): Kullanıcının eski notlarına bağlanma; tamamen SIFIRDAN, 2 cümlede tanımını verdiğin bambaşka bir alandan gerçek bir Transfer problemi kur.
-   - Faz 3 (Evaluate): İki sinsi ama ilk bakışta ikna edici hatalı iddia ver ve ikisindeki teknik/mantıksal açığı yakalat.
-5. `content_end_sec`: Dersin asıl anlatımının bittiği saniye (sondaki yoklama/ödev lojistiği hariç).
-6. `folder_name`: Bu dersin notları için kısa, sade bir klasör adı öner (ör. `Operating-Systems`, `Linear-Algebra`, `Cell-Biology`).
+CRITICAL RULES:
+1. Choose EXACTLY 4 surgical Auto-Pause stops. Never write recall/definition questions! Each stop must pause 3-10 seconds BEFORE the lecturer reveals the key step or answer (pre-reveal expectation failure).
+2. All prompts and explanations must be deeply INTUITIVE (mental/physical/geometric picture first, terms second).
+3. LANGUAGE RULE: Write all stops, prompts, explanations, and Boss phases in the SAME language as the lecture transcript (English for English lectures, Turkish for Turkish lectures, etc.).
+4. Use clean LaTeX ($...$ inline, $$...$$ display) where math is needed; do not use em dashes (—).
+5. 3-Phase Bloom Boss (zero multiple choice; free-form analytical answers):
+   - Phase 1 (Apply): Real application, derivation, boundary case, or failure diagnosis.
+   - Phase 2 (Analyze / Transfer): Build a transfer problem in a completely fresh domain defined from scratch in 2 sentences.
+   - Phase 3 (Evaluate): Present two subtle, plausible-sounding flawed claims and have the learner expose the flaw in both.
+6. `content_end_sec`: Timestamp where actual lecture content ends (excluding Q&A/logistics at the tail).
+7. `folder_name`: Short clean folder name for notes (e.g. `Operating-Systems`, `Linear-Algebra`, `Cell-Biology`).
 
-Yalnızca şu şemada geçerli JSON döndür:
+Return ONLY valid JSON matching this schema:
 {{
-  "subtitle": "Kısa alt başlık",
-  "folder_name": "Kisa-Konu-Klasoru",
+  "subtitle": "Short subtitle",
+  "folder_name": "Short-Topic-Folder",
   "content_end_sec": 4900,
   "stops": [
     {{
       "id": "stop-1",
       "time_sec": 1200,
       "time_label": "20:00",
-      "short_title": "Kısa başlık",
+      "short_title": "Short title",
       "kind": "pre-reveal",
-      "prompt_md": "Sezgisel soru ($LaTeX$ destekli)...",
-      "rubric": "Gizli değerlendirme rehberi...",
-      "perde0_title": "Perde 0 kısa başlık",
-      "perde0_md": "Hiç ön bilgi gerektirmeyen sade, somut 2-3 cümle sezgi + küçük somut örnek..."
+      "prompt_md": "Intuitive prediction prompt...",
+      "rubric": "Hidden pedagogy guide...",
+      "perde0_title": "Intuition-first title",
+      "perde0_md": "Zero-prerequisite 2-3 sentence intuition + small concrete example..."
     }}
   ],
   "boss": {{
-    "title": "Ders Boss başlığı",
+    "title": "Lesson Boss title",
     "phases": [
       {{
         "id": "phase-1",
-        "bloom_label": "Faz 1 · Apply",
-        "title": "Kısa başlık",
-        "prompt_md": "Soru ($LaTeX$ destekli)...",
-        "placeholder": "Kısa ipucu olmadan cevap yer tutucusu...",
-        "rubric": "Gizli kabul kriterleri..."
+        "bloom_label": "Phase 1 · Apply",
+        "title": "Short title",
+        "prompt_md": "Prompt...",
+        "placeholder": "Write your answer without hints...",
+        "rubric": "Hidden acceptance criteria..."
       }}
     ]
   }}
@@ -955,7 +960,7 @@ def synthesize_vault_note(lesson: dict[str, Any], selected_frame_files: list[str
 
     pred_lines = []
     for sid, pdata in lesson["state"].get("passed_stops", {}).items():
-        pred_lines.append(f"- {sid} (eminlik %{pdata.get('confidence', 50)}): {pdata.get('prediction', '')}")
+        pred_lines.append(f"- {sid} (confidence {pdata.get('confidence', 50)}%): {pdata.get('prediction', '')}")
     room_lines = []
     if lesson.get("mode") == "rooms":
         rp_map = lesson["state"].get("room_progress", {})
@@ -963,10 +968,10 @@ def synthesize_vault_note(lesson: dict[str, Any], selected_frame_files: list[str
             rp = rp_map.get(rm["id"], {})
             ca = rp.get("cleared_attempt") or {}
             burned = rp.get("burned") or []
-            room_lines.append(f"- Oda {rm.get('index', '')} ({rm['title']}): {ca.get('score', '?')}/10 (yakılan soru: {len(burned)})")
+            room_lines.append(f"- Room {rm.get('index', '')} ({rm['title']}): {ca.get('score', '?')}/10 (burned: {len(burned)})")
             for b in burned:
                 if b.get("gap_summary"):
-                    room_lines.append(f"  Kırılan varsayım: {b['gap_summary']}")
+                    room_lines.append(f"  Broken assumption: {b['gap_summary']}")
     break_lines = [f"- {b}" for b in lesson["state"].get("boss_breaks", [])]
     q_lines = []
     for q in lesson["state"].get("questions", []):
@@ -975,54 +980,54 @@ def synthesize_vault_note(lesson: dict[str, Any], selected_frame_files: list[str
         if msgs:
             last_a = next((m.get("md", "") for m in reversed(msgs) if m.get("role") == "assistant"), "")
             if last_a:
-                line += f"\n  Tartışma özeti: {last_a[:300]}"
+                line += f"\n  Discussion summary: {last_a[:300]}"
         q_lines.append(line)
 
     today = _today_str()
     nb_instruction = (
-        "Önce Read aracıyla şu fiziksel defter fotoğraflarını bizzat açıp el yazısı notları dikkatle oku:\n"
+        "First inspect these handwritten notebook photos using the Read tool:\n"
         + "\n".join(f"- {p}" for p in nb_existing)
         if nb_existing
-        else "Henüz fiziksel defter fotoğrafı yüklenmedi; öğrencinin oda/tahmin izleri, kırılma notları ve seçilen kareler üzerinden taslak oluştur."
+        else "No handwritten notebook photos uploaded yet; draft the note from the learner's room/prediction traces, failure breakthroughs, and selected frames."
     )
 
     progress_section = (
-        f"Roguelike oda ilerlemesi ve kırılan varsayımlar:\n{chr(10).join(room_lines) or '- Yok'}"
+        f"Roguelike room progress and broken assumptions:\n{chr(10).join(room_lines) or '- None'}"
         if lesson.get("mode") == "rooms"
-        else f"Öğrencinin kendi tahminleri:\n{chr(10).join(pred_lines) or '- Yok'}"
+        else f"Learner predictions:\n{chr(10).join(pred_lines) or '- None'}"
     )
 
-    prompt = f"""Sen Grasp uygulamasının ders sonu atomik Markdown bilgi notu derleyen asistanısın (Obsidian uyumlu).
+    prompt = f"""You are Grasp's post-lesson atomic Markdown note synthesizer (Obsidian-compatible).
 
 {nb_instruction}
 
-Ders: {lesson['title']} ({lesson.get('source_ref', '')})
-Mevcut `{folder}/` notları (mükerrer açma, uygunsa wikilink ver): {existing_notes}
-Seçilen video kareleri (embed biçimi ![[dosya]]):
+Lesson: {lesson['title']} ({lesson.get('source_ref', '')})
+Existing `{folder}/` notes (avoid duplicates; add wikilinks where helpful): {existing_notes}
+Selected video frames (embed format ![[filename]]):
 {json.dumps(frames_meta, ensure_ascii=False, indent=2)}
 
 {progress_section}
 
-Boss savaşında yakalanan kırılma izleri:
-{chr(10).join(break_lines) or '- İlk denemede geçildi'}
+Boss fight failure traces:
+{chr(10).join(break_lines) or '- Cleared on first attempt'}
 
-Ders sırasında öğrencinin park ettiği ve tartıştığı sorular:
-{chr(10).join(q_lines) or '- Yok'}
+Parked questions and discussions during study:
+{chr(10).join(q_lines) or '- None'}
 
-NOT BİÇİM KURALLARI (KESİN UY):
-- Notun dili sade, SEZGİSEL ve dersin diliyle uyumlu olsun (Türkçe derste teknik terimler İngilizce kalabilir).
-- Emdash (—) KULLANMA. Virgül, iki nokta veya normal tire kullan.
+NOTE FORMAT RULES:
+- LANGUAGE RULE: Write the note in the SAME language as the lesson content and learner's notes (Turkish if Turkish, English if English).
+- Do not use em dashes (—); use commas, colons, or regular hyphens.
 - YAML frontmatter: title, created ({today}), modified ({today}), type: note, status: active, tags.
-- Matematik formülleri gerekiyorsa temiz LaTeX ($...$ satır içi, $$...$$ blok).
-- Önce sezgiyi anlat, sonra formülü veya teknik mekanizmayı kur; seçilen video kareleri varsa `![[dosya_adi.jpg]]` biçiminde en anlamlı paragrafın hemen altına yerleştir.
-- Öğrencinin el yazısındaki kendi vurgularını, oda kırılmalarını ve Boss kırılma izlerini koru.
-- Altına varsa `İlgili: [[...]]` wikilink satırı ekle.
+- Use clean LaTeX ($...$ inline, $$...$$ display) for math where needed.
+- Lead with intuition first, then formalism/mechanism; place selected frames as `![[filename.jpg]]` directly under the most relevant paragraph.
+- Preserve the learner's own highlights, room breakthroughs, and Boss failure lessons.
+- Add a `Related: [[...]]` (or localized equivalent) wikilink line at the bottom when relevant.
 
-Yalnızca şu JSON formatında döndür:
+Return ONLY valid JSON:
 {{
-  "filename": "Kisa-Baslik.md",
-  "title": "Kısa Başlık",
-  "moc_entry": "- [[Kisa-Baslik]] : tek satırlık sezgisel özet",
+  "filename": "Short-Title.md",
+  "title": "Short Title",
+  "moc_entry": "- [[Short-Title]] : one-line intuitive summary",
   "markdown": "---\\ntitle: ...\\n---\\n..."
 }}"""
 
@@ -1051,7 +1056,7 @@ def commit_vault_note(lesson: dict[str, Any], draft: dict[str, Any]) -> dict[str
             dst.write_bytes(src.read_bytes())
             copied.append(str(dst))
 
-    safe_name = re.sub(r"[^A-Za-z0-9ÇçĞğİıÖöŞşÜü ._-]", "", draft.get("filename", "Ders-Notu.md")).strip()
+    safe_name = re.sub(r"[^A-Za-z0-9ÇçĞğİıÖöŞşÜü ._-]", "", draft.get("filename", "Lesson-Note.md")).strip()
     if not safe_name.endswith(".md"):
         safe_name += ".md"
     note_path = target_dir / safe_name
@@ -1065,7 +1070,7 @@ def commit_vault_note(lesson: dict[str, Any], draft: dict[str, Any]) -> dict[str
         moc_content = (
             f"---\ntitle: MOC - {folder}\ncreated: {today}\nmodified: {today}\n"
             f"type: moc\nstatus: active\ntags: [{folder.lower()}]\n---\n"
-            f"{folder} not haritası.\n\n## Temeller\n\n{moc_entry}\n"
+            f"{folder} map of content.\n\n## Foundations\n\n{moc_entry}\n"
         )
         moc_path.write_text(moc_content, encoding="utf-8")
     else:

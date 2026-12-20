@@ -220,7 +220,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                 lesson = compiler.load_lesson(m_les.group(1))
                 return self._send_json(sanitize_lesson_for_client(lesson))
             except FileNotFoundError:
-                return self._send_json({"error": "Ders bulunamadı"}, 404)
+                return self._send_json({"error": "Lesson not found."}, 404)
 
         self.send_error(404)
 
@@ -234,7 +234,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                 url = str(body.get("url", "")).strip()
                 folder = str(body.get("vault_folder", "")).strip()
                 if not url:
-                    return self._send_json({"error": "YouTube linki boş olamaz."}, 400)
+                    return self._send_json({"error": "YouTube URL cannot be empty."}, 400)
                 lesson = compiler.compile_youtube_lesson(url, vault_folder=folder)
                 return self._send_json(sanitize_lesson_for_client(lesson))
 
@@ -253,9 +253,9 @@ class GraspHandler(BaseHTTPRequestHandler):
                         pdf_b64 = pdf_b64.split(",", 1)[1]
                     pdf_bytes = base64.b64decode(pdf_b64)
                     if len(pdf_bytes) > 20 * 1024 * 1024:
-                        return self._send_json({"error": "PDF dosyası 20 MB sınırını aşıyor."}, 400)
+                        return self._send_json({"error": "PDF file exceeds the 20 MB limit."}, 400)
                 if not topic and not source_name:
-                    return self._send_json({"error": "Bir ders konusu yaz veya kaynak dosya seç."}, 400)
+                    return self._send_json({"error": "Enter a topic or attach a source file."}, 400)
                 lesson = compiler.compile_room_lesson(
                     topic=topic,
                     source_text=source_text,
@@ -273,7 +273,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                 target = (compiler.DATA_DIR / lid).resolve()
                 data_root = compiler.DATA_DIR.resolve()
                 if target.parent != data_root or not target.exists():
-                    return self._send_json({"error": "Ders bulunamadı."}, 404)
+                    return self._send_json({"error": "Lesson not found."}, 404)
                 shutil.rmtree(target)
                 return self._send_json({"deleted": lid, "lessons": compiler.list_lessons()})
 
@@ -301,7 +301,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                 lesson = compiler.load_lesson(m_cap.group(1))
                 body = self._read_json()
                 t = max(0.0, float(body.get("time_sec", 0)))
-                label = str(body.get("label", "")).strip() or f"Kare {compiler.format_ts(t)}"
+                label = str(body.get("label", "")).strip() or f"Frame {compiler.format_ts(t)}"
                 fname = f"{lesson['id']}-{int(t):04d}-{int(time.time() * 1000) % 10000}.jpg"
                 out_path = compiler.DATA_DIR / lesson["id"] / "frames" / fname
                 compiler.capture_frame(lesson["video_id"], t, out_path)
@@ -336,7 +336,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                 lesson = compiler.load_lesson(lid)
                 stop = next((s for s in lesson["stops"] if s["id"] == sid), None)
                 if not stop:
-                    return self._send_json({"error": "Durak bulunamadı"}, 404)
+                    return self._send_json({"error": "Stop not found."}, 404)
                 # Enforce strict stop ordering: earlier stops must be passed first
                 passed = lesson["state"].get("passed_stops", {})
                 for prev_stop in lesson["stops"]:
@@ -344,14 +344,14 @@ class GraspHandler(BaseHTTPRequestHandler):
                         break
                     if prev_stop["id"] not in passed:
                         return self._send_json(
-                            {"error": "Önce önceki durağı geçmelisin."},
+                            {"error": "Pass the previous stop first."},
                             403,
                         )
                 body = self._read_json()
                 pred = str(body.get("prediction", "")).strip()
                 conf = max(10, min(100, int(body.get("confidence", 50))))
                 if len(pred) < 10:
-                    return self._send_json({"error": "Önce kendi tahminini en az birkaç kelimeyle yaz."}, 400)
+                    return self._send_json({"error": "Write at least a few words for your prediction."}, 400)
                 eval_res = compiler.evaluate_stop_prediction(stop, pred, conf)
                 lesson["state"].setdefault("passed_stops", {})[sid] = {
                     "prediction": pred,
@@ -373,13 +373,13 @@ class GraspHandler(BaseHTTPRequestHandler):
                 lid, rid = m_rm_start.groups()
                 lesson = compiler.load_lesson(lid)
                 if lesson.get("mode") != "rooms":
-                    return self._send_json({"error": "Bu ders oda modunda değil."}, 400)
+                    return self._send_json({"error": "This lesson is not in room mode."}, 400)
                 room = next((r for r in lesson.get("rooms", []) if r["id"] == rid), None)
                 if not room:
-                    return self._send_json({"error": "Oda bulunamadı."}, 404)
+                    return self._send_json({"error": "Room not found."}, 404)
                 if not _is_room_unlocked(lesson, rid):
                     thr = int(lesson.get("pass_threshold", 8))
-                    return self._send_json({"error": f"Bu oda kilitli: önce önceki odayı en az {thr}/10 ile geçmelisin."}, 403)
+                    return self._send_json({"error": f"Room locked: clear the previous room with at least {thr}/10 first."}, 403)
                 rp = _ensure_room_progress(lesson, rid)
                 if rp["cleared"]:
                     return self._send_json({
@@ -405,12 +405,12 @@ class GraspHandler(BaseHTTPRequestHandler):
                 lid, rid = m_rm_sub.groups()
                 lesson = compiler.load_lesson(lid)
                 if lesson.get("mode") != "rooms":
-                    return self._send_json({"error": "Bu ders oda modunda değil."}, 400)
+                    return self._send_json({"error": "This lesson is not in room mode."}, 400)
                 room = next((r for r in lesson.get("rooms", []) if r["id"] == rid), None)
                 if not room:
-                    return self._send_json({"error": "Oda bulunamadı."}, 404)
+                    return self._send_json({"error": "Room not found."}, 404)
                 if not _is_room_unlocked(lesson, rid):
-                    return self._send_json({"error": "Bu oda kilitli: önce önceki odayı geçmelisin."}, 403)
+                    return self._send_json({"error": "Room locked: clear the previous room first."}, 403)
                 rp = _ensure_room_progress(lesson, rid)
                 if rp["cleared"]:
                     return self._send_json({
@@ -421,11 +421,11 @@ class GraspHandler(BaseHTTPRequestHandler):
                     })
                 active_q = rp.get("active_question")
                 if not active_q:
-                    return self._send_json({"error": "Bu soru yakıldı veya aktif soru yok. Tartışıp yeni soru çekmelisin."}, 409)
+                    return self._send_json({"error": "This question was burned or is no longer active. Debrief and draw a fresh question."}, 409)
                 body = self._read_json()
                 ans = str(body.get("answer", "")).strip()
                 if len(ans) < 10:
-                    return self._send_json({"error": "Cevabını en az birkaç kelimeyle açıkla."}, 400)
+                    return self._send_json({"error": "Write at least a few words to explain your answer."}, 400)
                 threshold = int(lesson.get("pass_threshold", 8))
                 ev = compiler.evaluate_room_answer(room, active_q, ans, pass_threshold=threshold)
                 if ev["passed"]:
@@ -476,12 +476,12 @@ class GraspHandler(BaseHTTPRequestHandler):
                 lid, rid = m_rm_disc.groups()
                 lesson = compiler.load_lesson(lid)
                 if lesson.get("mode") != "rooms":
-                    return self._send_json({"error": "Bu ders oda modunda değil."}, 400)
+                    return self._send_json({"error": "This lesson is not in room mode."}, 400)
                 room = next((r for r in lesson.get("rooms", []) if r["id"] == rid), None)
                 if not room:
-                    return self._send_json({"error": "Oda bulunamadı."}, 404)
+                    return self._send_json({"error": "Room not found."}, 404)
                 if not _is_room_unlocked(lesson, rid):
-                    return self._send_json({"error": "Bu oda kilitli."}, 403)
+                    return self._send_json({"error": "Room locked."}, 403)
                 rp = _ensure_room_progress(lesson, rid)
                 body = self._read_json()
                 bid = body.get("burned_id")
@@ -491,10 +491,10 @@ class GraspHandler(BaseHTTPRequestHandler):
                 elif rp["burned"]:
                     burned_rec = rp["burned"][-1]
                 if not burned_rec:
-                    return self._send_json({"error": "Tartışılacak yakılmış soru bulunamadı."}, 400)
+                    return self._send_json({"error": "No burned question found to discuss."}, 400)
                 msg = str(body.get("message", "")).strip()
                 if len(msg) < 2 and len(burned_rec.get("discussion") or []) > 0:
-                    return self._send_json({"error": "Mesaj boş olamaz."}, 400)
+                    return self._send_json({"error": "Message cannot be empty."}, 400)
                 reply_md = compiler.discuss_room_mistake(lesson, room, burned_rec, msg)
                 disc = burned_rec.setdefault("discussion", [])
                 if msg:
@@ -512,17 +512,17 @@ class GraspHandler(BaseHTTPRequestHandler):
                 lid, rid = m_rm_reroll.groups()
                 lesson = compiler.load_lesson(lid)
                 if lesson.get("mode") != "rooms":
-                    return self._send_json({"error": "Bu ders oda modunda değil."}, 400)
+                    return self._send_json({"error": "This lesson is not in room mode."}, 400)
                 room = next((r for r in lesson.get("rooms", []) if r["id"] == rid), None)
                 if not room:
-                    return self._send_json({"error": "Oda bulunamadı."}, 404)
+                    return self._send_json({"error": "Room not found."}, 404)
                 if not _is_room_unlocked(lesson, rid):
-                    return self._send_json({"error": "Bu oda kilitli."}, 403)
+                    return self._send_json({"error": "Room locked."}, 403)
                 rp = _ensure_room_progress(lesson, rid)
                 if rp["cleared"]:
-                    return self._send_json({"error": "Bu odayı zaten geçtin."}, 409)
+                    return self._send_json({"error": "You already cleared this room."}, 409)
                 if rp.get("active_question") is not None:
-                    return self._send_json({"error": "Aktif soruyu cevaplamadan yeni soru çekemezsin."}, 409)
+                    return self._send_json({"error": "Answer the active question before drawing a fresh one."}, 409)
                 rp["active_question"] = compiler.generate_fresh_room_question(lesson, room, rp["burned"])
                 compiler.save_lesson(lesson)
                 return self._send_json({
@@ -540,14 +540,14 @@ class GraspHandler(BaseHTTPRequestHandler):
                     if not _all_rooms_cleared(lesson):
                         thr = int(lesson.get("pass_threshold", 8))
                         return self._send_json(
-                            {"error": f"Boss kilitli: önce tüm odaları en az {thr}/10 ile geçmelisin."},
+                            {"error": f"Boss locked: clear all rooms with at least {thr}/10 first."},
                             403,
                         )
                 else:
                     all_stops_done = all(s["id"] in st.get("passed_stops", {}) for s in lesson["stops"])
                     if not (all_stops_done and st.get("video_completed", False)):
                         return self._send_json(
-                            {"error": "Boss kilitli: önce tüm durakları geçip dersi bitirmelisin."},
+                            {"error": "Boss locked: pass all stops and finish the lecture first."},
                             403,
                         )
                 if st.get("boss_defeated"):
@@ -555,7 +555,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                 body = self._read_json()
                 ans = str(body.get("answer", "")).strip()
                 if len(ans) < 5:
-                    return self._send_json({"error": "Hamle yapmak için cevabını yaz."}, 400)
+                    return self._send_json({"error": "Write your answer before striking."}, 400)
                 idx = int(st.get("boss_phase_idx", 0))
                 phases = lesson["boss"]["phases"]
                 phase = phases[min(idx, len(phases) - 1)]
@@ -577,10 +577,10 @@ class GraspHandler(BaseHTTPRequestHandler):
                 lesson = compiler.load_lesson(m_nb.group(1))
                 body = self._read_json()
                 data_url = str(body.get("data_url", ""))
-                orig_name = str(body.get("filename", "sayfa.jpg"))
+                orig_name = str(body.get("filename", "page.jpg"))
                 m_b64 = re.match(r"^data:image/([a-zA-Z0-9+.-]+);base64,(.+)$", data_url, flags=re.DOTALL)
                 if not m_b64:
-                    return self._send_json({"error": "Geçerli bir görsel verisi gönderilmedi."}, 400)
+                    return self._send_json({"error": "Invalid image payload."}, 400)
                 ext = m_b64.group(1).lower().replace("jpeg", "jpg")
                 if ext not in ("jpg", "png", "webp", "heic"):
                     ext = "jpg"
@@ -606,7 +606,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                 body = self._read_json()
                 text = str(body.get("text", "")).strip()
                 if len(text) < 2:
-                    return self._send_json({"error": "Soru metni boş olamaz."}, 400)
+                    return self._send_json({"error": "Question text cannot be empty."}, 400)
                 t_sec = max(0, int(float(body.get("time_sec", 0))))
                 custom_lbl = str(body.get("time_label", "")).strip()
                 room_id = str(body.get("room_id", "")).strip() or None
@@ -640,7 +640,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                 lesson = compiler.load_lesson(lid)
                 q = next((x for x in lesson["state"].get("questions", []) if x.get("id") == qid), None)
                 if not q:
-                    return self._send_json({"error": "Soru bulunamadı."}, 404)
+                    return self._send_json({"error": "Question not found."}, 404)
                 q["resolved"] = not bool(q.get("resolved", False))
                 compiler.save_lesson(lesson)
                 return self._send_json({"question": q, "questions": lesson["state"]["questions"]})
@@ -651,7 +651,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                 lesson = compiler.load_lesson(lid)
                 q = next((x for x in lesson["state"].get("questions", []) if x.get("id") == qid), None)
                 if not q:
-                    return self._send_json({"error": "Soru bulunamadı."}, 404)
+                    return self._send_json({"error": "Question not found."}, 404)
                 body = self._read_json()
                 followup = str(body.get("message", "")).strip()
                 reply_md = compiler.discuss_question(lesson, q, user_followup=(followup or None))
@@ -667,7 +667,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                 lesson = compiler.load_lesson(m_vp.group(1))
                 st = lesson["state"]
                 if not st.get("boss_defeated"):
-                    return self._send_json({"error": "Önce 3 fazlı Boss'u kesmelisin."}, 403)
+                    return self._send_json({"error": "Defeat the 3-phase Boss first."}, 403)
                 body = self._read_json()
                 selected = body.get("selected_frames") or []
                 draft = compiler.synthesize_vault_note(lesson, selected)
@@ -680,11 +680,11 @@ class GraspHandler(BaseHTTPRequestHandler):
                 lesson = compiler.load_lesson(m_vc.group(1))
                 st = lesson["state"]
                 if not st.get("boss_defeated"):
-                    return self._send_json({"error": "Önce Boss'u kesmelisin."}, 403)
+                    return self._send_json({"error": "Defeat the Boss first."}, 403)
                 body = self._read_json()
                 draft = body.get("draft") or st.get("vault_draft")
                 if not draft or not draft.get("markdown"):
-                    return self._send_json({"error": "Önce not önizlemesi üretmelisin."}, 400)
+                    return self._send_json({"error": "Generate a note preview first."}, 400)
                 res = compiler.commit_vault_note(lesson, draft)
                 st["vault_draft"] = draft
                 st["vault_committed"] = True

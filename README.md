@@ -1,34 +1,56 @@
 # Grasp (Grasp of Knowledge)
 
-Herhangi bir konuyu pasif okuma veya video tüketimiyle değil, **önce sezgi, kapalı defter kapı sınavı, aktif tahmin, 3 fazlı Bloom Boss ve ders sonu atomik not derleme** döngüsüyle kavramak için yerel AI4Learning web uygulaması.
+**Don't just consume lectures — beat them.**
 
-Konu agnostiktir: matematik, bilgisayar bilimleri, fizik, biyoloji, tıp, tarih, iktisat veya kendi ders PDF/notlarınla çalışabilirsin.
+Grasp is a local, topic-agnostic **active-recall learning engine** that refuses to let you fake understanding. Instead of passive summaries, podcasts, or multiple-choice quizzes, Grasp turns any topic, PDF, notes, or YouTube lecture into **roguelike closed-book mastery rooms**, **pre-reveal prediction stops**, **3-phase Bloom's Taxonomy Boss fights**, and **atomic Markdown study notes**.
 
-## İki Çalışma Modu
+Works for anything: computer science, math, physics, medicine, biology, law, economics, history, or your own course PDFs. The UI is in English; generated lessons, grading, discussions, and notes automatically match whatever language you write in.
 
-1. **Roguelike Oda Modu (PDF / Not / Konu Tabanlı)**
-   - Herhangi bir konu adı, yapıştırılmış ders notu veya yüklediğin `.pdf` / `.md` / `.txt` dosyası 2–6 kavramsal odaya bölünür.
-   - Her oda önce sezgi ve somut örnekle anlatır; **"Kapıyı Dene"** dediğinde anlatım gizlenir (kapalı defter).
-   - 10 puanlık rubrik (**Sezgi 4 + Teknik/Konu Ekseni 4 + Netlik 2**, geçiş eşiği `≥ 8/10`) ile değerlendirilir.
-   - `< 8/10` kalırsan o soru **hemen yakılır (diskalifiye)**; altında çok turlu tartışma açılır ve **"Yeni Soru Çek (Farklı Açı)"** ile aynı kavramı başka açıdan ölçen taze soru gelir.
-   - Tüm odalar temizlenince **3 Fazlı Bloom Boss** (`Apply` → sıfırdan alan `Transfer` → hatalı iddia `Evaluate`) açılır.
+---
 
-2. **YouTube Video Modu**
-   - Herhangi bir YouTube ders linki 4 adet spoiler-denetimli **Auto-Pause** durağı + 3 Fazlı Bloom Boss olarak derlenir.
-   - Hoca cevabı açıklamadan hemen önce video durur; tahminini + eminlik yüzdelerini kilitlersin.
-   - Kısayollar: `Space` oynat/duraklat · `←`/`→` ±15 sn · `F` tam ekran · `S` kare yakala · `Q` soru park et.
+## Why Grasp?
 
-3. **Soru Parkı (`Q`) ve Defter → Markdown Notları**
-   - Hem oda hem video modunda `Q` ile aklına takılan soruları anında park edip bağlam farkında tartışabilirsin.
-   - Boss düştükten sonra fiziksel defter sayfalarını sürükle-bırak ya da aynı ağdaki telefonundan QR kodla yükleyebilir, ders sonu atomik Markdown notunu önizleyip `./notes/` (veya ayarladığın Obsidian vault) klasörüne yazdırabilirsin.
+| | ChatGPT / NotebookLM / AI Summarizers | Grasp |
+|---|---|---|
+| **Core loop** | Passive reading & summaries ("illusion of competence") | Closed-book gates — you cannot advance until you prove mastery |
+| **On a wrong answer** | Hands you the answer immediately | **Burns (disqualifies)** the question, debriefs your mental gap, and rolls a fresh unseen angle |
+| **Question format** | Multiple-choice crutches or shallow recall | Free-form intuition + technical/edge-case defense (`0–10` calibrated rubric) |
+| **End-of-lesson test** | None | **3-Phase Bloom Boss**: `Apply` → fresh-domain `Transfer` → flawed-claim `Evaluate` |
+| **Notes** | Auto-generated before you think | Synthesized *after* you beat the Boss from your handwritten notebook photos + breakthroughs |
+| **API cost** | Paid API tokens or SaaS subscription | **$0 API cost** — runs locally via your Claude Code CLI subscription |
 
-## Gereksinimler
+---
 
-- **Python 3.10+** (yalnız standart kütüphane, `pip install` gerekmez)
-- **Claude Code CLI** (`claude` komutunun oturum açık olması — ücretli API anahtarı yerine yerel abonelik CLI'ı kullanır)
-- *(Yalnız YouTube video modu için)* `yt-dlp` ve `ffmpeg`
+## How It Works
 
-## Kurulum ve Çalıştırma
+### 1. Roguelike Room Mode (Topic, Notes, or PDF)
+- Enter any topic, paste lecture notes, or drop a `.pdf` / `.md` / `.txt` file to compile **3–6 progressive conceptual rooms**.
+- Each room teaches **intuition first, formalism second**, with clean KaTeX math rendering when relevant.
+- Click **Challenge Gate** to hide the lesson (closed book) and answer a focused free-form prompt.
+- A calibrated 10-point judge (**Intuition 4 + Technical/Domain Axis 4 + Clarity 2**, pass threshold `≥ 8/10`) scores mechanism over keyword parroting with strict single-axis penalties.
+- Score `< 8/10`? The question is **burned immediately**. Debrief your blind spot in an inline multi-turn chat, then click **Draw Fresh Question (New Angle)** to face an unseen angle.
+- Clear every room to unlock the **3-Phase Bloom Boss**.
+
+### 2. YouTube Lecture Mode
+- Paste any YouTube lecture URL to compile **4 spoiler-audited Auto-Pause stops** + a **3-Phase Bloom Boss**.
+- Playback stops right *before* the lecturer reveals a key step — lock in your prediction and confidence level before continuing.
+- Built-in shortcuts: `Space` play/pause · `←`/`→` ±15s · `F` fullscreen · `S` capture frame (`yt-dlp` + `ffmpeg`) · `Q` park a question.
+
+### 3. Question Park (`Q`) & Notebook → Markdown Notes
+- Press `Q` in either mode to park questions mid-flow and discuss them with full lesson context.
+- Once the Boss falls, upload handwritten notebook pages by drag-and-drop or by scanning the local LAN QR code from your phone. Grasp reads your pages, captured frames, and failure traces to draft an Obsidian-compatible atomic Markdown note + MOC index inside `./notes/` (or any custom vault folder).
+
+---
+
+## Requirements
+
+- **Python 3.10+** (standard library only — zero `pip install` needed)
+- **Claude Code CLI** (`claude` signed in locally — zero API keys)
+- *(Optional, for YouTube Video Mode only)* `yt-dlp` and `ffmpeg`
+
+---
+
+## Quickstart
 
 ```bash
 git clone https://github.com/uuu4/grasp.git
@@ -36,25 +58,32 @@ cd grasp
 python3 server.py
 ```
 
-Tarayıcıda aç: `http://127.0.0.1:8765`
+Open **http://127.0.0.1:8765** and click **Create Room Lesson** or **Compile YouTube Lecture**.
 
-İlk açılışta ekrandan **Oda Dersi Oluştur** (konu, metin veya PDF) ya da **YouTube Dersi Derle** diyerek ilk dersini oluşturabilirsin.
+### Optional Configuration (`.env`)
 
-### İsteğe Bağlı Ayarlar (`.env`)
+Copy `.env.example` to `.env` to customize:
 
-`.env.example` dosyasını `.env` olarak kopyalayıp değiştirebilirsin:
-
-| Değişken | Varsayılan | Açıklama |
+| Variable | Default | Purpose |
 |---|---|---|
-| `GRASP_PORT` | `8765` | Yerel sunucu portu |
-| `GRASP_NOTES_DIR` | `./notes` | Ders sonu Markdown notlarının yazılacağı klasör (Obsidian vault yolu verilebilir) |
-| `GRASP_DATA_DIR` | `./data/lessons` | Derlenen derslerin ve ilerlemenin saklandığı klasör |
-| `GRASP_MODEL` | `sonnet` | Claude CLI model adı |
-| `GRASP_CLAUDE_BIN` | `claude` | Claude CLI ikili yolu |
+| `GRASP_PORT` | `8765` | Local web server port (LAN-accessible for phone QR uploads) |
+| `GRASP_NOTES_DIR` | `./notes` | Output directory for synthesized Markdown notes (point to your Obsidian vault if desired) |
+| `GRASP_DATA_DIR` | `./data/lessons` | Storage directory for compiled lessons and progress |
+| `GRASP_MODEL` | `sonnet` | Model passed to `claude -p --model` |
+| `GRASP_CLAUDE_BIN` | `claude` | Path to the Claude CLI binary |
 
-## Testler
+---
 
-Harici bağımlılık veya canlı LLM çağrısı olmadan çalışır:
+## Architecture
+
+Zero third-party Python dependencies. Pure stdlib server + vanilla JS frontend:
+
+- `server.py` — `ThreadingHTTPServer`, strict server-side room/stop/Boss gating, hidden rubric sanitization (never sent to client DevTools), and LAN mobile upload endpoint (`/m/<lesson_id>`).
+- `compiler.py` — Topic-agnostic Room Mode & YouTube compilers, calibrated judge, debrief engine, fresh-angle question generator, and Markdown note synthesizer.
+- `static/` — Minimal dark UI (`Newsreader` + `IBM Plex Sans` + `IBM Plex Mono` + KaTeX + responsive mobile layout).
+- `tests/test_grasp.py` — Self-contained end-to-end backend test suite (no live LLM calls required).
+
+## Tests
 
 ```bash
 python3 -m unittest discover -s tests -v

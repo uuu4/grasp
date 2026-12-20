@@ -1,24 +1,24 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0E0F12">
-<title>Grasp · Defter</title>
+<meta name="theme-color" content="#0D0E11">
+<title>Grasp · Notebook</title>
 <style>
-:root{--bg:#0E0F12;--fg:#EAE7E0;--mute:#7E7B74;--line:rgba(234,231,224,.10);--green:#47B881;--amber:#DCA03C;--red:#D9534F}
+:root{--bg:#0D0E11;--fg:#ECE9E2;--mute:#938F87;--line:rgba(236,233,226,.10);--green:#47B881;--amber:#E0A43E;--red:#DF5A56}
 *{box-sizing:border-box;margin:0;padding:0}
 [hidden]{display:none!important}
 html,body{min-height:100%;background:var(--bg)}
 body{color:var(--fg);font:16px/1.5 -apple-system,"Helvetica Neue",Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;padding:max(22px,env(safe-area-inset-top)) 22px max(22px,env(safe-area-inset-bottom))}
 .brand{font-size:12px;letter-spacing:.08em;color:var(--mute)}
-.brand b{color:var(--fg);font-weight:400;opacity:.85}
+.brand b{color:var(--fg);font-weight:500;opacity:.9}
 .mid{flex:1;min-width:0;width:100%;max-width:480px;margin:0 auto;display:flex;flex-direction:column;justify-content:center;gap:34px;padding:24px 0}
-.shoot{display:grid;place-items:center;max-width:100%;width:100%;min-height:42vh;border:1px solid rgba(234,231,224,.22);border-radius:22px;font-size:26px;letter-spacing:-.01em;text-align:center;padding:24px;cursor:pointer;transition:background .2s;-webkit-tap-highlight-color:transparent}
-.shoot:active{background:rgba(234,231,224,.06)}
+.shoot{display:grid;place-items:center;max-width:100%;width:100%;min-height:42vh;border:1px solid rgba(236,233,226,.22);border-radius:22px;font-size:25px;letter-spacing:-.01em;text-align:center;padding:24px;cursor:pointer;transition:background .2s;-webkit-tap-highlight-color:transparent}
+.shoot:active{background:rgba(236,233,226,.06)}
 .shoot input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
-.shoot small{display:block;margin-top:10px;font-size:13px;color:var(--mute);letter-spacing:.02em}
+.shoot small{display:block;margin-top:10px;font-size:13px;color:var(--mute);letter-spacing:.01em}
 .shoot.busy{opacity:.6}
 ul{list-style:none;display:grid;gap:2px}
 li{display:flex;align-items:center;gap:14px;padding:11px 0;border-top:1px solid var(--line);font-size:14px}
@@ -38,7 +38,7 @@ li.wait .st::before{content:"";display:inline-block;width:7px;height:7px;border-
 <div class="mid">
   <label class="shoot" id="shoot">
     <input type="file" id="file" accept="image/*" capture="environment" multiple>
-    <span>Defter sayfası çek<small id="sub">Fotoğraf bilgisayara anında gider</small></span>
+    <span>Snap a notebook page<small id="sub">Uploads straight to your computer</small></span>
   </label>
   <div>
     <p class="msg" id="msg" aria-live="polite"></p>
@@ -57,7 +57,7 @@ li.wait .st::before{content:"";display:inline-block;width:7px;height:7px;border-
     var li = document.createElement('li');
     li.className = 'wait';
     var img = document.createElement('img');
-    img.alt = name || 'Defter sayfası';
+    img.alt = name || 'Notebook page';
     if(thumb) img.src = thumb; else img.hidden = true;
     var nm = document.createElement('span');
     nm.className = 'nm';
@@ -85,7 +85,7 @@ li.wait .st::before{content:"";display:inline-block;width:7px;height:7px;border-
         URL.revokeObjectURL(url);
         res(c.toDataURL('image/jpeg', 0.85));
       };
-      img.onerror = function(){ URL.revokeObjectURL(url); rej(new Error('Görsel okunamadı')); };
+      img.onerror = function(){ URL.revokeObjectURL(url); rej(new Error('Could not read image')); };
       img.src = url;
     });
   }
@@ -95,43 +95,43 @@ li.wait .st::before{content:"";display:inline-block;width:7px;height:7px;border-
       body: JSON.stringify({data_url: data, filename: name})
     }).then(function(r){
       return r.json().catch(function(){ return null; }).then(function(d){
-        if(!r.ok) throw new Error((d && d.error) || ('Hata ' + r.status));
+        if(!r.ok) throw new Error((d && d.error) || ('Error ' + r.status));
         return d;
       });
     });
   }
 
-  if(!id){ say('Geçersiz bağlantı. Ekrandaki QR kodu yeniden okut.', true); $('shoot').style.display = 'none'; return; }
+  if(!id){ say('Invalid link. Scan the QR code on your computer again.', true); $('shoot').style.display = 'none'; return; }
 
   fetch('/api/lessons/' + id).then(function(r){ return r.ok ? r.json() : Promise.reject(); }).then(function(d){
-    $('ln').textContent = '· ' + (d.short_name || d.title || '');
+    $('ln').textContent = '/ ' + (d.short_name || d.title || '');
     var pages = (d.state && d.state.notebook_pages) || [];
     done = pages.length;
     pages.slice().reverse().forEach(function(p){
       var li = row(p.original_name || p.filename, p.url); mark(li, true);
     });
-    if(done) say(done + ' sayfa yüklendi');
-  }).catch(function(){ say('Ders bulunamadı. Ekrandaki QR kodu yeniden okut.', true); });
+    if(done) say(done + (done === 1 ? ' page uploaded' : ' pages uploaded'));
+  }).catch(function(){ say('Lesson not found. Scan the QR code on your computer again.', true); });
 
   $('file').onchange = function(){
     var files = Array.prototype.slice.call(this.files);
     this.value = '';
     if(!files.length) return;
     $('shoot').classList.add('busy');
-    say('Gönderiliyor...');
+    say('Uploading...');
     files.reduce(function(p, f){
       return p.then(function(){
-        var li = row(f.name || 'sayfa.jpg');
+        var li = row(f.name || 'page.jpg');
         return compress(f, 1800).then(function(data){
           li.querySelector('img').src = data; li.querySelector('img').hidden = false;
-          return post(data, f.name || 'sayfa.jpg');
+          return post(data, f.name || 'page.jpg');
         }).then(function(){ done++; mark(li, true); })
           .catch(function(e){ mark(li, false); say(e.message, true); });
       });
     }, Promise.resolve()).then(function(){
       $('shoot').classList.remove('busy');
-      if(!$('msg').classList.contains('err')) say(done + ' sayfa bilgisayara gitti');
-      $('sub').textContent = 'Bir sayfa daha çekebilirsin';
+      if(!$('msg').classList.contains('err')) say(done + (done === 1 ? ' page sent to computer' : ' pages sent to computer'));
+      $('sub').textContent = 'Snap another page';
     });
   };
 })();
