@@ -4,47 +4,148 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0D0E11">
-<title>Grasp · Notebook</title>
+<meta name="theme-color" content="#090A0C">
+<title>Grasp · Notebook Capture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600&display=swap">
 <style>
-:root{--bg:#0D0E11;--fg:#ECE9E2;--mute:#938F87;--line:rgba(236,233,226,.10);--green:#47B881;--amber:#E0A43E;--red:#DF5A56}
+:root{
+  --bg:#090A0C;
+  --chamber:#0D0F12;
+  --fg:#F4F3EF;
+  --mute:#AEABA3;
+  --dim:#8E8B83;
+  --line:rgba(244,243,239,.11);
+  --line2:rgba(244,243,239,.24);
+  --green:#3EC283;
+  --amber:#E5A83B;
+  --red:#E25550;
+  --sans:"Instrument Sans",-apple-system,"Helvetica Neue",Helvetica,Arial,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
 *{box-sizing:border-box;margin:0;padding:0}
 [hidden]{display:none!important}
-html,body{min-height:100%;background:var(--bg)}
-body{color:var(--fg);font:16px/1.5 -apple-system,"Helvetica Neue",Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;padding:max(22px,env(safe-area-inset-top)) 22px max(22px,env(safe-area-inset-bottom))}
-.brand{font-size:12px;letter-spacing:.08em;color:var(--mute)}
-.brand b{color:var(--fg);font-weight:500;opacity:.9}
-.mid{flex:1;min-width:0;width:100%;max-width:480px;margin:0 auto;display:flex;flex-direction:column;justify-content:center;gap:34px;padding:24px 0}
-.shoot{display:grid;place-items:center;max-width:100%;width:100%;min-height:42vh;border:1px solid rgba(236,233,226,.22);border-radius:22px;font-size:25px;letter-spacing:-.01em;text-align:center;padding:24px;cursor:pointer;transition:background .2s;-webkit-tap-highlight-color:transparent}
-.shoot:active{background:rgba(236,233,226,.06)}
+html,body{min-height:100%;background:var(--bg);color-scheme:dark}
+body{
+  color:var(--fg);
+  font:16px/1.55 var(--sans);
+  -webkit-font-smoothing:antialiased;
+  font-variant-numeric:lining-nums tabular-nums;
+  min-height:100vh;min-height:100dvh;
+  display:flex;flex-direction:column;
+  padding-top:env(safe-area-inset-top);
+  padding-bottom:max(24px,env(safe-area-inset-bottom));
+}
+.rail{
+  display:flex;align-items:stretch;justify-content:space-between;
+  min-height:52px;border-bottom:1px solid var(--line);
+  background:rgba(9,10,12,.94);
+}
+.brand{
+  display:flex;align-items:center;gap:9px;min-width:0;flex:1;
+  padding:0 16px;
+}
+.brand-mark{flex:none;color:var(--fg)}
+.wm{font-weight:600;font-size:15px;letter-spacing:-.04em;color:var(--fg);flex:none}
+.sep{color:var(--dim);font-family:var(--mono);flex:none}
+.ln{font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.count-cell{
+  display:flex;align-items:center;justify-content:center;flex:none;
+  padding:0 16px;border-left:1px solid var(--line);
+  font:500 10.5px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mute);
+}
+.count-cell b{color:var(--fg);margin-right:6px;font-weight:500}
+.mid{
+  flex:1;min-width:0;width:100%;max-width:520px;margin:0 auto;
+  display:flex;flex-direction:column;justify-content:center;gap:24px;
+  padding:24px 18px 20px;
+}
+.kicker{
+  font:500 10.5px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--amber);
+}
+.shoot{
+  position:relative;display:grid;place-items:center;
+  width:100%;min-height:40vh;padding:28px 22px;
+  border:1px solid var(--line2);background:var(--chamber);
+  text-align:center;cursor:pointer;
+  transition:background-color 180ms ease,border-color 180ms ease;
+  -webkit-tap-highlight-color:transparent;
+}
+.shoot:active{background:rgba(244,243,239,.06);border-color:var(--fg)}
+.shoot.busy{opacity:.62;pointer-events:none}
 .shoot input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
-.shoot small{display:block;margin-top:10px;font-size:13px;color:var(--mute);letter-spacing:.01em}
-.shoot.busy{opacity:.6}
-ul{list-style:none;display:grid;gap:2px}
-li{display:flex;align-items:center;gap:14px;padding:11px 0;border-top:1px solid var(--line);font-size:14px}
-li img{width:44px;height:44px;border-radius:5px;object-fit:cover;background:#050506;flex:none}
-li .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mute)}
-li .st{flex:none;font-size:15px;color:var(--mute)}
+.tick{position:absolute;width:10px;height:10px;border-color:rgba(244,243,239,.52);border-style:solid;border-width:0;pointer-events:none}
+.tick.tl{left:-1px;top:-1px;border-top-width:1.5px;border-left-width:1.5px}
+.tick.tr{right:-1px;top:-1px;border-top-width:1.5px;border-right-width:1.5px}
+.tick.bl{left:-1px;bottom:-1px;border-bottom-width:1.5px;border-left-width:1.5px}
+.tick.br{right:-1px;bottom:-1px;border-bottom-width:1.5px;border-right-width:1.5px}
+.shoot-in{display:grid;gap:12px;justify-items:center}
+.cam-ico{color:var(--fg);opacity:.9}
+.shoot-title{font-size:24px;font-weight:500;letter-spacing:-.035em;line-height:1.12;color:var(--fg)}
+.shoot-sub{font:500 10.5px/1.4 var(--mono);letter-spacing:.13em;text-transform:uppercase;color:var(--mute)}
+.shoot-cta{
+  margin-top:6px;padding:11px 18px;background:var(--fg);color:var(--bg);
+  font:500 11px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;
+}
+.log-wrap{display:grid;gap:10px}
+.msg{font:500 11px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--mute);min-height:18px}
+.msg.err{color:var(--red)}
+.msg.ok{color:var(--green)}
+ul{list-style:none;border-top:1px solid var(--line)}
+ul:empty{border-top:0}
+li{
+  display:flex;align-items:center;gap:14px;padding:12px 0;
+  border-bottom:1px solid var(--line);font-size:14px;
+}
+li img{width:46px;height:46px;object-fit:cover;background:#050506;border:1px solid var(--line2);flex:none}
+li .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg)}
+li .st{flex:none;font:500 10.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
 li.ok .st{color:var(--green)}
 li.err .st{color:var(--red)}
-li.wait .st::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--amber);animation:p 1.2s infinite}
+li.wait .st::before{content:"";display:inline-block;width:6px;height:6px;background:var(--amber);margin-right:7px;vertical-align:1px;animation:p 1.2s infinite}
 @keyframes p{50%{opacity:.25}}
-.msg{font-size:13px;color:var(--mute);min-height:20px}
-.msg.err{color:var(--red)}
+@media (prefers-reduced-motion:reduce){li.wait .st::before{animation:none}}
 </style>
 </head>
 <body>
-<p class="brand"><b>grasp</b> <span id="ln"></span></p>
-<div class="mid">
+<header class="rail">
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 18 18" width="15" height="15" aria-hidden="true">
+      <rect x="2" y="2" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35"/>
+      <rect x="7" y="7" width="4" height="4" fill="currentColor"/>
+    </svg>
+    <span class="wm">grasp</span>
+    <span class="sep" id="sep" hidden>/</span>
+    <span class="ln" id="ln">Notebook Capture</span>
+  </div>
+  <div class="count-cell"><b id="cnt">0</b><span>Pages</span></div>
+</header>
+
+<main class="mid">
+  <p class="kicker">/01 · Direct Workspace Sync</p>
   <label class="shoot" id="shoot">
+    <span class="tick tl" aria-hidden="true"></span><span class="tick tr" aria-hidden="true"></span>
+    <span class="tick bl" aria-hidden="true"></span><span class="tick br" aria-hidden="true"></span>
     <input type="file" id="file" accept="image/*" capture="environment" multiple>
-    <span>Snap a notebook page<small id="sub">Uploads straight to your computer</small></span>
+    <span class="shoot-in">
+      <svg class="cam-ico" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
+        <rect x="3" y="7" width="22" height="16" fill="none" stroke="currentColor" stroke-width="1.4"/>
+        <path d="M9.5 7L11.5 4.5h5L18.5 7" fill="none" stroke="currentColor" stroke-width="1.4"/>
+        <circle cx="14" cy="15" r="4" fill="none" stroke="currentColor" stroke-width="1.4"/>
+      </svg>
+      <span class="shoot-title">Snap a notebook page</span>
+      <span class="shoot-sub" id="sub">Uploads straight to your computer</span>
+      <span class="shoot-cta">Open Camera →</span>
+    </span>
   </label>
-  <div>
+
+  <div class="log-wrap">
     <p class="msg" id="msg" aria-live="polite"></p>
     <ul id="list"></ul>
   </div>
-</div>
+</main>
+
 <script>
 (function(){
   var $ = function(i){ return document.getElementById(i); };
@@ -52,7 +153,11 @@ li.wait .st::before{content:"";display:inline-block;width:7px;height:7px;border-
   var id = m && m[1];
   var done = 0;
 
-  function say(t, err){ $('msg').textContent = t || ''; $('msg').className = 'msg' + (err ? ' err' : ''); }
+  function say(t, kind){
+    $('msg').textContent = t || '';
+    $('msg').className = 'msg' + (kind ? ' ' + kind : '');
+  }
+  function updateCount(){ $('cnt').textContent = String(done); }
   function row(name, thumb){
     var li = document.createElement('li');
     li.className = 'wait';
@@ -64,6 +169,7 @@ li.wait .st::before{content:"";display:inline-block;width:7px;height:7px;border-
     nm.textContent = name;
     var st = document.createElement('span');
     st.className = 'st';
+    st.textContent = 'Syncing';
     li.appendChild(img);
     li.appendChild(nm);
     li.appendChild(st);
@@ -72,7 +178,7 @@ li.wait .st::before{content:"";display:inline-block;width:7px;height:7px;border-
   }
   function mark(li, ok, text){
     li.className = ok ? 'ok' : 'err';
-    li.querySelector('.st').textContent = ok ? '✓' : (text || '×');
+    li.querySelector('.st').textContent = ok ? 'Synced ✓' : (text || 'Failed');
   }
   function compress(file, max){
     return new Promise(function(res, rej){
@@ -101,36 +207,38 @@ li.wait .st::before{content:"";display:inline-block;width:7px;height:7px;border-
     });
   }
 
-  if(!id){ say('Invalid link. Scan the QR code on your computer again.', true); $('shoot').style.display = 'none'; return; }
+  if(!id){ say('Invalid link. Scan the QR code on your computer again.', 'err'); $('shoot').style.display = 'none'; return; }
 
   fetch('/api/lessons/' + id).then(function(r){ return r.ok ? r.json() : Promise.reject(); }).then(function(d){
-    $('ln').textContent = '/ ' + (d.short_name || d.title || '');
+    var name = d.short_name || d.title || '';
+    if(name){ $('sep').hidden = false; $('ln').textContent = name; }
     var pages = (d.state && d.state.notebook_pages) || [];
     done = pages.length;
+    updateCount();
     pages.slice().reverse().forEach(function(p){
       var li = row(p.original_name || p.filename, p.url); mark(li, true);
     });
-    if(done) say(done + (done === 1 ? ' page uploaded' : ' pages uploaded'));
-  }).catch(function(){ say('Lesson not found. Scan the QR code on your computer again.', true); });
+    if(done) say(done + (done === 1 ? ' page synced' : ' pages synced'), 'ok');
+  }).catch(function(){ say('Lesson not found. Scan the QR code on your computer again.', 'err'); });
 
   $('file').onchange = function(){
     var files = Array.prototype.slice.call(this.files);
     this.value = '';
     if(!files.length) return;
     $('shoot').classList.add('busy');
-    say('Uploading...');
+    say('Uploading to workspace...');
     files.reduce(function(p, f){
       return p.then(function(){
         var li = row(f.name || 'page.jpg');
         return compress(f, 1800).then(function(data){
           li.querySelector('img').src = data; li.querySelector('img').hidden = false;
           return post(data, f.name || 'page.jpg');
-        }).then(function(){ done++; mark(li, true); })
-          .catch(function(e){ mark(li, false); say(e.message, true); });
+        }).then(function(){ done++; updateCount(); mark(li, true); })
+          .catch(function(e){ mark(li, false); say(e.message, 'err'); });
       });
     }, Promise.resolve()).then(function(){
       $('shoot').classList.remove('busy');
-      if(!$('msg').classList.contains('err')) say(done + (done === 1 ? ' page sent to computer' : ' pages sent to computer'));
+      if(!$('msg').classList.contains('err')) say(done + (done === 1 ? ' page synced to computer' : ' pages synced to computer'), 'ok');
       $('sub').textContent = 'Snap another page';
     });
   };

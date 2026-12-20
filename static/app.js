@@ -139,9 +139,11 @@ var ICONS = {
   check: '<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.6 7.3L5.6 10.3 11.4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   dot: '<svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><circle cx="5" cy="5" r="3.6" fill="currentColor"/></svg>'
 };
-var modalTriggerEl = null;
+var modalTriggerEl = null, qTriggerEl = null;
 var view = 'watch';
-var activeRoomId = null, selectedBurnedId = null, roomBusy = false, roomVisKind = null, roomAnimSrc = null, roomVisMode = 'anim', gateCollapsed = false;
+var activeRoomId = null, selectedBurnedId = null, roomBusy = false, roomVisKind = null, roomAnimSrc = null, roomVisMode = 'anim';
+var gateCollapsed = false;
+try { gateCollapsed = localStorage.getItem('grasp.gateCollapsed') === '1'; } catch (e) { /* yok */ }
 var lastRenderedRoomId = null, lastGateSig = '', justEvalRoom = null, justUnlockedRoomId = null;
 var roomVisTarget = 0, roomVisVal = 0, roomVisRaf = null;
 var reducedMotion = function () { return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; };
@@ -662,7 +664,7 @@ $('backBtn15').onclick = function () { seekBy(-15); };
 $('fwdBtn15').onclick = function () { seekBy(15); };
 $('rateBtn').onclick = function () {
   rateIdx = (rateIdx + 1) % RATES.length;
-  $('rateBtn').textContent = (RATES[rateIdx] + '').replace('.', ',') + '×';
+  $('rateBtn').textContent = RATES[rateIdx] + '×';
   if (playerReady) { try { player.setPlaybackRate(RATES[rateIdx]); } catch (e) { /* yok */ } }
 };
 $('track').addEventListener('click', function (e) {
@@ -880,18 +882,27 @@ $('qQuickInput').onkeydown = function (e) {
   if (e.key === 'Escape') { e.preventDefault(); closeQQuick(true); }
 };
 
-function openQDrawer(qid) {
+function openQDrawer(qid, triggerEl) {
   if (!L) return;
   closeQQuick(false); closePop(); closeMenu();
   if (playerReady && pstate() === 1) { try { player.pauseVideo(); } catch (e) { /* yok */ } }
+  qTriggerEl = triggerEl || document.activeElement;
   activeQid = qid || null;
+  if ($('qdBackdrop')) openSurface($('qdBackdrop'));
   openSurface($('qDrawer'));
   $('qArrow').setAttribute('aria-expanded', 'true');
   renderQDrawer();
 }
 function closeQDrawer() {
+  if ($('qDrawer').hidden) return;
+  if ($('qdBackdrop')) closeSurface($('qdBackdrop'), 220);
   closeSurface($('qDrawer'), 240);
   $('qArrow').setAttribute('aria-expanded', 'false');
+  var back = qTriggerEl;
+  qTriggerEl = null;
+  if (back && typeof back.focus === 'function') {
+    requestAnimationFrame(function () { try { back.focus(); } catch (e) { /* yok */ } });
+  }
 }
 function renderQDrawer() {
   var list = questionsList();
@@ -906,7 +917,7 @@ function renderQDrawer() {
     var box = $('qdList');
     box.textContent = '';
     if (!list.length) {
-      box.innerHTML = '<p class="quiet" style="padding:18px 0">Press <b>Q</b> while studying to park questions without breaking flow. Discuss them here anytime.</p>';
+      box.innerHTML = '<div class="qd-empty"><p>Press <b>Q</b> while studying to park questions without breaking flow. Discuss them here anytime.</p></div>';
       return;
     }
     list.slice().reverse().forEach(function (item) {
@@ -955,15 +966,19 @@ function sendQDiscuss(qid, message) {
   qBusy = true;
   $('qdSend').disabled = true;
   $('qdReplyTxt').disabled = true;
+  if ($('qdHint')) $('qdHint').hidden = true;
+  $('qdStatus').hidden = false;
   $('qdStatus').className = 'note busy';
   $('qdStatus').textContent = 'Thinking through an intuitive explanation...';
   api('/api/lessons/' + L.id + '/questions/' + encodeURIComponent(qid) + '/discuss', { message: message }).then(function (d) {
     S.questions = d.questions || S.questions;
     $('qdReplyTxt').value = '';
-    $('qdStatus').className = 'note'; $('qdStatus').textContent = '';
+    $('qdStatus').className = 'note'; $('qdStatus').textContent = ''; $('qdStatus').hidden = true;
+    if ($('qdHint')) $('qdHint').hidden = false;
     renderQCount();
     renderQDrawer();
   }).catch(function (e) {
+    $('qdStatus').hidden = false;
     $('qdStatus').className = 'note'; $('qdStatus').textContent = e.message;
   }).then(function () {
     qBusy = false;
@@ -971,9 +986,10 @@ function sendQDiscuss(qid, message) {
     $('qdReplyTxt').disabled = false;
   });
 }
-$('qCount').onclick = function (e) { e.stopPropagation(); openQDrawer(); };
-$('qArrow').onclick = function (e) { e.stopPropagation(); openQDrawer(); };
+$('qCount').onclick = function (e) { e.stopPropagation(); openQDrawer(null, this); };
+$('qArrow').onclick = function (e) { e.stopPropagation(); openQDrawer(null, this); };
 $('qdClose').onclick = closeQDrawer;
+if ($('qdBackdrop')) $('qdBackdrop').onclick = closeQDrawer;
 $('qdBack').onclick = function () { activeQid = null; renderQDrawer(); };
 $('qdAddForm').onsubmit = function (e) {
   e.preventDefault();
@@ -1070,6 +1086,11 @@ function renderRooms() {
     stepsBox.appendChild(b);
   });
 
+  var activeStepBtn = stepsBox.querySelector('.rm-step.on');
+  if (activeStepBtn && activeStepBtn.scrollIntoView) {
+    try { activeStepBtn.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', inline: 'center', block: 'nearest' }); } catch (e) { /* yok */ }
+  }
+
   // Boss button in top bar
   var rb = $('rmBossBtn');
   var unlocked = bossUnlocked();
@@ -1124,13 +1145,21 @@ function setGateCollapsed(collapsed) {
   var blinded = $('rmRead') && $('rmRead').classList.contains('blinded');
   if (blinded) collapsed = false;
   gateCollapsed = !!collapsed;
+  try { localStorage.setItem('grasp.gateCollapsed', gateCollapsed ? '1' : '0'); } catch (e) { /* yok */ }
   var gridEl = document.querySelector('.rm-grid');
   if (gridEl) gridEl.classList.toggle('gate-collapsed', gateCollapsed);
   if ($('rmGateShow')) $('rmGateShow').hidden = !gateCollapsed;
-  if (roomVisMode === 'lab' && roomVisKind) requestAnimationFrame(function () { drawRoomVisual(roomVisVal); });
+  if (roomVisMode === 'lab' && roomVisKind) {
+    setTimeout(function () { drawRoomVisual(roomVisVal); }, 360);
+    requestAnimationFrame(function () { drawRoomVisual(roomVisVal); });
+  }
 }
 if ($('rmGateHide')) $('rmGateHide').onclick = function () { setGateCollapsed(true); };
 if ($('rmGateShow')) $('rmGateShow').onclick = function () { setGateCollapsed(false); };
+if ($('rmJumpGate')) $('rmJumpGate').onclick = function () {
+  var g = $('rmGate');
+  if (g && g.scrollIntoView) g.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' });
+};
 
 $('rmBossBtn').onclick = function () {
   if (!bossUnlocked()) {
@@ -1142,7 +1171,7 @@ $('rmBossBtn').onclick = function () {
   if (S.boss_defeated && vaultUnlocked() && PREVIEW !== 'boss') { setView('vault'); return; }
   setView('boss');
 };
-$('rmQBtn').onclick = function (e) { e.stopPropagation(); openQDrawer(); };
+$('rmQBtn').onclick = function (e) { e.stopPropagation(); openQDrawer(null, this); };
 
 function renderAxes(bd, room) {
   bd = bd || {};
@@ -1372,7 +1401,7 @@ function renderRoomGate(room, rp, thr) {
     var dForm = document.createElement('form');
     dForm.className = 'rm-debrief-form';
     dForm.autocomplete = 'off';
-    dForm.innerHTML = '<input type="text" placeholder="Why did that break? Walk me through that step..." aria-label="Discuss mistake"><button class="ghost sm" type="submit">Discuss</button>';
+    dForm.innerHTML = '<input type="text" placeholder="Ask why it broke..." aria-label="Discuss mistake"><button class="ghost sm" type="submit">Discuss</button>';
     var dIn = dForm.querySelector('input');
     var dBtn = dForm.querySelector('button');
     var dNote = document.createElement('p');
@@ -1404,7 +1433,7 @@ function renderRoomGate(room, rp, thr) {
     var rBtn = document.createElement('button');
     rBtn.type = 'button';
     rBtn.className = 'pill';
-    rBtn.textContent = 'Draw Fresh Question (New Angle)';
+    rBtn.innerHTML = 'Draw Fresh Question <span class="arr" aria-hidden="true">→</span>';
     var rNote = document.createElement('p');
     rNote.className = 'note';
     rBtn.onclick = function () {
@@ -1580,7 +1609,18 @@ function setupRoomVisual(kind, anim, blinded) {
       roomAnimSrc = anim.src;
       roomSwitched = true;
       var vid = $('rmVideo');
-      if (vid) { vid.src = anim.src; vid.load(); }
+      if (vid) {
+        vid.poster = anim.poster || '';
+        vid.src = anim.src;
+        if (!anim.poster) {
+          vid.onloadedmetadata = function () {
+            if (vid.paused && vid.duration > 2) { try { vid.currentTime = Math.min(2.5, vid.duration * 0.45); } catch (e) { /* yok */ } }
+          };
+        } else {
+          vid.onloadedmetadata = null;
+        }
+        vid.load();
+      }
     }
     if ($('rmAnimTitle')) $('rmAnimTitle').textContent = anim.title || 'Concept animation';
     if ($('rmAnimCap')) {
@@ -1841,7 +1881,9 @@ function openPause(stop) {
   setPlayIcon(false);
   $('shell').classList.add('paused');
   $('pausePanel').hidden = false;
-  $('ppStamp').textContent = stop.time_label || fmt(stop.time_sec);
+  var stopIdx = stops().findIndex(function (x) { return x.id === stop.id; });
+  var stopNum = stopIdx >= 0 ? ('STOP /0' + (stopIdx + 1) + ' · ') : '';
+  $('ppStamp').textContent = stopNum + (stop.time_label || fmt(stop.time_sec)) + ' — PREDICTION LOCK';
   setRich($('ppQ'), stop.prompt_md);
   $('ppText').value = '';
   $('ppText').disabled = false;
@@ -1948,9 +1990,11 @@ function renderBoss() {
   var bars = $('bBars');
   bars.textContent = '';
   phases.forEach(function (p, i) {
-    var el = document.createElement('i');
-    el.className = defeated || i < idx ? 'done' : i === idx ? 'cur' : '';
-    bars.appendChild(el);
+    var cell = document.createElement('div');
+    cell.className = 'bbar' + (defeated || i < idx ? ' done' : i === idx ? ' cur' : '');
+    var shortLbl = String(p.bloom_label || p.title || '').replace(/^\s*(?:Faz|Phase)\s*\d+\s*[·:\-–—]?\s*/i, '').trim() || ('Phase ' + (i + 1));
+    cell.innerHTML = '<span class="bbar-lbl">0' + (i + 1) + ' · ' + esc(shortLbl) + '</span><i></i>';
+    bars.appendChild(cell);
   });
   var arena = $('bArena');
   arena.textContent = '';
@@ -1979,8 +2023,12 @@ function renderBoss() {
   }
   var ph = phases[idx];
   if (!ph) { arena.innerHTML = '<p class="quiet">No Boss phases in this lesson.</p>'; return; }
-  var lab = /^\s*(Faz|Phase)\s*\d/i.test(ph.bloom_label || '') ? ph.bloom_label : 'Phase ' + (idx + 1) + ' · ' + (ph.bloom_label || ph.title || '');
-  $('bPhase').textContent = lab;
+  var bloomShort = String(ph.bloom_label || '').replace(/^\s*(?:Faz|Phase)\s*\d+\s*[·:\-–—]?\s*/i, '').trim();
+  var titleClean = String(ph.title || '').trim();
+  var phaseHead = titleClean && titleClean.toLowerCase() !== bloomShort.toLowerCase()
+    ? ('PHASE /0' + (idx + 1) + ' · ' + titleClean)
+    : ('PHASE /0' + (idx + 1) + (bloomShort ? (' · ' + bloomShort) : ''));
+  $('bPhase').textContent = phaseHead;
   var q = document.createElement('div');
   q.className = 'rich bq';
   setRich(q, ph.prompt_md);
@@ -2008,7 +2056,7 @@ function renderBoss() {
       if (d.state) { S = L.state = normalizeState(d.state); }
       if (ev.passed) {
         var cur = bars.children[idx];
-        if (cur) cur.className = 'done';
+        if (cur) cur.className = 'bbar done';
         form.hidden = true;
         fb.className = 'bfb pass';
         setRich(fb, ev.feedback_md || 'Direct hit.');
@@ -2097,7 +2145,7 @@ function renderQr() {
     qr.addData(url); qr.make();
     var n = qr.getModuleCount(), d = '';
     for (var y = 0; y < n; y++) for (var x = 0; x < n; x++) if (qr.isDark(y, x)) d += 'M' + x + ' ' + y + 'h1v1h-1z';
-    box.innerHTML = '<svg viewBox="0 0 ' + n + ' ' + n + '" shape-rendering="crispEdges" role="img" aria-label="QR kodu"><path fill="#0E0F12" d="' + d + '"/></svg>';
+    box.innerHTML = '<svg viewBox="0 0 ' + n + ' ' + n + '" shape-rendering="crispEdges" role="img" aria-label="Notebook upload QR code"><path fill="#0E0F12" d="' + d + '"/></svg>';
   } catch (e) {
     box.classList.add('nolib');
     box.textContent = 'QR failed';
@@ -2105,12 +2153,19 @@ function renderQr() {
 }
 function renderDraft() {
   var has = !!(draft && draft.markdown);
+  if ($('vEmptyHead')) $('vEmptyHead').hidden = has;
   $('vTabs').hidden = !has;
   $('vEmptyOut').hidden = has;
   $('vCommit').disabled = !has;
   $('vCommit').textContent = S.vault_committed ? 'Written to notes ✓' : 'Write to notes';
+  if ($('vPrev')) {
+    $('vPrev').className = has ? 'ghost' : 'pill';
+    $('vPrev').innerHTML = has ? 'Regenerate preview' : 'Generate note preview <span class="arr" aria-hidden="true">→</span>';
+  }
   var info = S.vault_commit_info;
-  $('vInfo').textContent = S.vault_committed && info && info.note_path ? info.note_path.split('/').slice(-2).join('/') : '';
+  $('vInfo').textContent = S.vault_committed && info && info.note_path
+    ? info.note_path.split('/').slice(-2).join('/')
+    : has ? 'Draft ready' : 'No draft yet';
   if (!has) { $('vArticle').hidden = true; $('vRaw').hidden = true; return; }
   $('vArticle').hidden = draftTab !== 'prev';
   $('vRaw').hidden = draftTab !== 'raw';

@@ -22,6 +22,7 @@
       "visual": "flow_field",
       "animation": {
         "src": "/static/samples/flow-matching-en/room1_flow.mp4",
+        "poster": "/static/samples/flow-matching-en/room1_flow_poster.png",
         "title": "ODE Flow & Non-Crossing Diffeomorphism",
         "caption": "Manim · Two nearby seeds x_0, y_0 follow u_t(x) from Gaussian noise to separate data islands without ever crossing."
       },
@@ -51,6 +52,7 @@
       "visual": "euler_step",
       "animation": {
         "src": "/static/samples/flow-matching-en/room2_euler.mp4",
+        "poster": "/static/samples/flow-matching-en/room2_euler_poster.png",
         "title": "Euler Stability Regimes · Smooth vs Oscillate vs Blow-Up",
         "caption": "Manim · Each Euler step scales position by (1 - 2h): smooth decay for h < 0.5, sign-flipping overshoot for 0.5 < h < 1, divergence for h > 1."
       },
@@ -80,6 +82,7 @@
       "visual": "brownian_scale",
       "animation": {
         "src": "/static/samples/flow-matching-en/room3_brownian.mp4",
+        "poster": "/static/samples/flow-matching-en/room3_brownian_poster.png",
         "title": "Scaling Law · Why Only √h Survives n → ∞",
         "caption": "Manim · Refining step count n from 16 → 64 → 220 collapses h-scaled noise to zero, explodes unscaled noise, and preserves Var(W_1) = 1 under √h."
       },
