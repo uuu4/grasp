@@ -4,9 +4,9 @@
   --surface:#101216;
   --surface2:#16191F;
   --fg:#F4F3EF;
-  --fg-soft:rgba(244,243,239,.84);
-  --mute:#8E8C86;
-  --dim:#5B5954;
+  --fg-soft:rgba(244,243,239,.91);
+  --mute:#A4A19A;
+  --dim:#6A6862;
   --line:rgba(244,243,239,.10);
   --line2:rgba(244,243,239,.22);
   --line-hi:rgba(244,243,239,.48);
@@ -485,24 +485,39 @@ input[type=range]::-moz-range-thumb{
   .rm-step:not(.locked):hover .st-lbl{transform:translateX(3px)}
 }
 
-/* Full-height architectural two-chamber split */
+/* Full-height architectural two-chamber split (Reading-first proportions + collapsible Gate) */
 .rm-grid{
-  display:grid;grid-template-columns:minmax(0,1.38fr) minmax(390px,468px);
+  position:relative;
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(296px,340px);
   height:100%;min-height:0;min-width:0;gap:0;
 }
+.rm-grid.gate-focus{grid-template-columns:minmax(0,1fr) minmax(360px,420px)}
+.rm-grid.gate-collapsed{grid-template-columns:minmax(0,1fr) 0px}
+.rm-grid.gate-collapsed .rm-gate{display:none}
+.rm-grid.gate-collapsed .rm-rhead,.rm-grid.gate-collapsed .rm-body-wrap{margin-left:auto;margin-right:auto}
+
+.rm-gate-rail{
+  position:fixed;right:0;top:calc(var(--topbar-h) + 84px);z-index:12;
+  padding:11px 16px;background:var(--fg);color:var(--bg);border:1px solid var(--fg);
+  font:500 10.5px/1 var(--font-mono);letter-spacing:.14em;text-transform:uppercase;
+  box-shadow:-12px 12px 32px rgba(0,0,0,.55);
+  transition:opacity var(--t-hover) ease,transform var(--t-press) var(--ease);
+}
+.rm-gate-rail:hover{opacity:.92}
+.rm-gate-rail:active{transform:scale(.98)}
 
 /* Left Reading Monograph Chamber */
 .rm-read{position:relative;height:100%;min-height:0;min-width:0;overflow:hidden;background:var(--bg)}
 .rm-read-scroll{
   height:100%;overflow-y:auto;overflow-x:hidden;
-  padding:42px clamp(28px,4.8vw,72px) 96px;
+  padding:34px clamp(26px,4vw,58px) 96px;
 }
-.rm-rhead{margin-bottom:34px;max-width:740px}
+.rm-rhead{margin-bottom:28px;max-width:780px}
 .rm-read.entering .rm-rhead{animation:stageIn 500ms var(--ease) both}
 .rm-read.entering .rm-vis{animation:focusIn 520ms var(--ease) 75ms both}
 .rm-read.entering .rm-prose{animation:focusIn 520ms var(--ease) 130ms both}
 
-.rm-meta-line{display:flex;align-items:center;gap:14px;margin-bottom:16px;flex-wrap:wrap}
+.rm-meta-line{display:flex;align-items:center;gap:14px;margin-bottom:14px;flex-wrap:wrap}
 .rm-idx{
   font:500 11px/1 var(--font-mono);letter-spacing:.16em;color:var(--amber);
   padding:4px 8px;border:1px solid rgba(229,168,59,.35);background:rgba(229,168,59,.06);
@@ -516,12 +531,12 @@ input[type=range]::-moz-range-thumb{
 }
 .rm-title{
   font-family:var(--font-sans);font-weight:500;
-  font-size:clamp(34px,3.6vw,50px);
-  line-height:1.04;letter-spacing:-.042em;color:var(--fg);text-wrap:balance;
+  font-size:clamp(30px,3.1vw,44px);
+  line-height:1.06;letter-spacing:-.04em;color:var(--fg);text-wrap:balance;
 }
-.rm-sub{font-size:16.5px;line-height:1.52;letter-spacing:-.01em;color:var(--mute);margin-top:14px;max-width:56ch}
+.rm-sub{font-size:16px;line-height:1.54;letter-spacing:-.01em;color:var(--mute);margin-top:12px;max-width:60ch}
 
-.rm-body-wrap{position:relative;max-width:740px;min-width:0}
+.rm-body-wrap{position:relative;max-width:780px;min-width:0}
 .rm-body{
   transition:filter var(--t-veil) var(--ease),opacity 520ms var(--ease),transform var(--t-veil) var(--ease);
   transform-origin:top center;min-width:0;
@@ -615,15 +630,15 @@ input[type=range]::-moz-range-thumb{
 }
 .rm-vis-ctl label{white-space:nowrap;min-width:84px}
 
-.rm-prose{font-size:16px;line-height:1.78;color:var(--fg-soft);max-width:64ch}
-.rm-prose h3{font-family:var(--font-sans);font-size:19px;font-weight:500;letter-spacing:-.025em;margin:2.2em 0 .65em;color:var(--fg)}
+.rm-prose{font-size:16.5px;line-height:1.82;color:var(--fg-soft);max-width:68ch}
+.rm-prose h3{font-family:var(--font-sans);font-size:19.5px;font-weight:500;letter-spacing:-.025em;margin:2.1em 0 .65em;color:var(--fg)}
 .rm-prose h3:first-child{margin-top:0}
 
 /* Right Chamber — Full-Height Gate Examination Bay */
 .rm-gate{
   position:relative;height:100%;min-height:0;overflow-y:auto;
   background:var(--bg-chamber);border-left:1px solid var(--line);
-  padding:30px 32px 48px;display:flex;flex-direction:column;gap:24px;min-width:0;
+  padding:24px 24px 44px;display:flex;flex-direction:column;gap:20px;min-width:0;
 }
 .rm-gate::before{
   content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--amber);
@@ -633,15 +648,22 @@ input[type=range]::-moz-range-thumb{
 .rm-gate.live-trial::before{transform:scaleX(1)}
 .rm-gate.entering{animation:focusIn 460ms var(--ease) 70ms both}
 .rm-ghead{
-  position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;
-  padding-bottom:16px;flex:none;
+  position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding-bottom:14px;flex:none;
 }
+.rm-ghead-r{display:flex;align-items:center;gap:10px}
+.rm-gtoggle{
+  padding:4px 8px;border:1px solid var(--line);
+  font:500 10px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mute);
+  transition:color var(--t-hover) ease,border-color var(--t-hover) ease,background-color var(--t-hover) ease;
+}
+.rm-gtoggle:hover{color:var(--fg);border-color:var(--line2);background:var(--soft2)}
 .rm-ghead::after{
   content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:var(--line);
   transform-origin:left center;animation:hairlineDraw 620ms var(--ease) 80ms both;
 }
-.rm-gtitle{font:500 11px/1 var(--font-mono);letter-spacing:.16em;text-transform:uppercase;color:var(--fg)}
-.rm-gstat{font:500 11px/1 var(--font-mono);letter-spacing:.08em;color:var(--mute)}
+.rm-gtitle{font:500 10.5px/1 var(--font-mono);letter-spacing:.15em;text-transform:uppercase;color:var(--fg);white-space:nowrap}
+.rm-gstat{font:500 10px/1 var(--font-mono);letter-spacing:.06em;color:var(--mute);white-space:nowrap}
 .rm-gbody{display:grid;gap:22px;align-content:start;min-width:0}
 .rm-gbody.swapping{animation:focusIn 360ms var(--ease) both}
 .rm-intro{font-size:16px;font-weight:400;letter-spacing:-.015em;line-height:1.52;color:var(--fg-soft)}
@@ -666,7 +688,7 @@ input[type=range]::-moz-range-thumb{
 
 /* Monumental Swiss Scorecard Plate */
 .rm-scorecard{
-  position:relative;overflow:hidden;display:grid;gap:18px;padding:20px 20px 18px;
+  position:relative;overflow:hidden;display:grid;gap:16px;padding:16px 16px 15px;
   border:1px solid var(--line2);background:var(--bg);min-width:0;
 }
 .rm-scorecard::before{
@@ -680,28 +702,28 @@ input[type=range]::-moz-range-thumb{
 .rm-scorecard.fresh-burn{animation:focusIn 360ms var(--ease) both,recoil 380ms var(--ease) 120ms both}
 .rm-scorecard.fresh-pass{animation:focusIn 400ms var(--ease) both}
 
-.rm-sc-top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
+.rm-sc-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .rm-badge{
-  display:inline-flex;align-items:center;gap:6px;
-  font:500 10.5px/1 var(--font-mono);letter-spacing:.14em;text-transform:uppercase;
-  padding:5px 9px;border:1px solid transparent;
+  display:inline-flex;align-items:center;gap:5px;white-space:nowrap;
+  font:500 9.5px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;
+  padding:5px 8px;border:1px solid transparent;
 }
 .rm-badge.pass{border-color:rgba(62,194,131,.42);background:rgba(62,194,131,.1);color:var(--green)}
 .rm-badge.pass svg path{stroke-dasharray:22;animation:checkDraw 480ms var(--ease) 120ms both}
 .rm-badge.burn{border-color:rgba(226,85,80,.45);background:rgba(226,85,80,.1);color:var(--red)}
-.rm-sc-num{font-family:var(--font-sans);font-size:44px;font-weight:500;letter-spacing:-.05em;line-height:.88;color:var(--fg)}
-.rm-sc-num small{font-family:var(--font-mono);font-size:13px;letter-spacing:.04em;color:var(--mute);font-weight:400;margin-left:2px}
+.rm-sc-num{font-family:var(--font-sans);font-size:34px;font-weight:500;letter-spacing:-.04em;line-height:1;color:var(--fg);white-space:nowrap;flex:none}
+.rm-sc-num small{font-family:var(--font-mono);font-size:12px;letter-spacing:.03em;color:var(--mute);font-weight:400;margin-left:1px}
 
 /* 3-column hairline-divided breakdown matrix (zero rounded inner boxes) */
 .rm-axes{
   display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
   border-top:1px solid var(--line);border-bottom:1px solid var(--line);
-  margin:0 -20px;
+  margin:0 -16px;
 }
 .rm-ax{
   position:relative;overflow:hidden;
-  padding:11px 14px 13px;border-right:1px solid var(--line);
-  display:flex;flex-direction:column;justify-content:space-between;gap:6px;min-width:0;
+  padding:10px 10px 12px;border-right:1px solid var(--line);
+  display:flex;flex-direction:column;justify-content:space-between;gap:5px;min-width:0;
 }
 .rm-ax:last-child{border-right:0}
 .rm-ax::after{
@@ -934,13 +956,15 @@ input[type=range]::-moz-range-thumb{
 /* =========================================================================
    RESPONSIVE TABLET & MOBILE (ZERO OVERFLOW, >= 44px TOUCH TARGETS)
    ========================================================================= */
-@media (max-width:1040px){
+@media (max-width:1120px){
   .stage{padding:24px 20px 72px}
   .stage#vRooms{padding:0;overflow-y:auto}
   .room-shell{height:auto;grid-template-rows:auto auto}
   .rm-steps{grid-auto-columns:minmax(180px,1fr);overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
   .rm-steps::-webkit-scrollbar{display:none}
-  .rm-grid{grid-template-columns:minmax(0,1fr);height:auto}
+  .rm-grid,.rm-grid.gate-focus,.rm-grid.gate-collapsed{grid-template-columns:minmax(0,1fr);height:auto}
+  .rm-grid.gate-collapsed .rm-gate{display:flex}
+  .rm-gtoggle,.rm-gate-rail{display:none!important}
   .rm-read{height:auto;overflow:visible}
   .rm-read-scroll{height:auto;overflow:visible;padding:28px 22px 36px}
   .rm-gate{height:auto;overflow:visible;border-left:0;border-top:1px solid var(--line);padding:28px 22px 56px}

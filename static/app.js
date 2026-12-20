@@ -141,7 +141,7 @@ var ICONS = {
 };
 var modalTriggerEl = null;
 var view = 'watch';
-var activeRoomId = null, selectedBurnedId = null, roomBusy = false, roomVisKind = null, roomAnimSrc = null, roomVisMode = 'anim';
+var activeRoomId = null, selectedBurnedId = null, roomBusy = false, roomVisKind = null, roomAnimSrc = null, roomVisMode = 'anim', gateCollapsed = false;
 var lastRenderedRoomId = null, lastGateSig = '', justEvalRoom = null, justUnlockedRoomId = null;
 var roomVisTarget = 0, roomVisVal = 0, roomVisRaf = null;
 var reducedMotion = function () { return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; };
@@ -1093,9 +1093,17 @@ function renderRooms() {
   setRich($('rmProse'), room.lesson_md || '');
 
   var blinded = !!(rp.active_question && !isCleared);
+  if (blinded) gateCollapsed = false;
   $('rmRead').classList.toggle('blinded', blinded);
   $('rmBlind').hidden = !blinded;
   if ($('rmGate')) $('rmGate').classList.toggle('live-trial', blinded);
+  var gridEl = document.querySelector('.rm-grid');
+  if (gridEl) {
+    gridEl.classList.toggle('gate-focus', blinded);
+    gridEl.classList.toggle('gate-collapsed', gateCollapsed && !blinded);
+  }
+  if ($('rmGateShow')) $('rmGateShow').hidden = !(gateCollapsed && !blinded);
+  if ($('rmGateHide')) $('rmGateHide').hidden = blinded;
 
   var roomChanged = lastRenderedRoomId !== room.id;
   lastRenderedRoomId = room.id;
@@ -1111,6 +1119,18 @@ function renderRooms() {
   justUnlockedRoomId = null;
   syncRoomMenuCount();
 }
+
+function setGateCollapsed(collapsed) {
+  var blinded = $('rmRead') && $('rmRead').classList.contains('blinded');
+  if (blinded) collapsed = false;
+  gateCollapsed = !!collapsed;
+  var gridEl = document.querySelector('.rm-grid');
+  if (gridEl) gridEl.classList.toggle('gate-collapsed', gateCollapsed);
+  if ($('rmGateShow')) $('rmGateShow').hidden = !gateCollapsed;
+  if (roomVisMode === 'lab' && roomVisKind) requestAnimationFrame(function () { drawRoomVisual(roomVisVal); });
+}
+if ($('rmGateHide')) $('rmGateHide').onclick = function () { setGateCollapsed(true); };
+if ($('rmGateShow')) $('rmGateShow').onclick = function () { setGateCollapsed(false); };
 
 $('rmBossBtn').onclick = function () {
   if (!bossUnlocked()) {
@@ -2198,6 +2218,7 @@ document.addEventListener('keydown', function (e) {
   if (tag === 'textarea' || (tag === 'input' && t.type !== 'range' && t.type !== 'file')) return;
   if (view === 'rooms' && L) {
     if (e.key === 'q' || e.key === 'Q') { e.preventDefault(); if (!e.repeat) openQDrawer(); }
+    else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); if (!e.repeat) setGateCollapsed(!gateCollapsed); }
     return;
   }
   if (view !== 'watch' || !L) return;

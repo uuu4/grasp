@@ -254,10 +254,16 @@
         <aside class="rm-gate" id="rmGate" aria-label="Gate exam">
           <div class="rm-ghead">
             <h2 class="rm-gtitle">Gate Exam</h2>
-            <span class="rm-gstat" id="rmGStat">≥ 8/10</span>
+            <div class="rm-ghead-r">
+              <span class="rm-gstat" id="rmGStat">≥ 8/10</span>
+              <button type="button" class="rm-gtoggle" id="rmGateHide" title="Hide Gate panel while reading (G)" aria-label="Hide Gate panel">Hide →</button>
+            </div>
           </div>
           <div class="rm-gbody" id="rmGBody"></div>
         </aside>
+        <button type="button" class="rm-gate-rail" id="rmGateShow" hidden title="Open Gate Exam (G)" aria-label="Open Gate Exam">
+          <span>← Gate Exam</span>
+        </button>
       </div>
     </div>
   </section>
