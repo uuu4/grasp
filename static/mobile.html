@@ -56,9 +56,17 @@ li.wait .st::before{content:"";display:inline-block;width:7px;height:7px;border-
   function row(name, thumb){
     var li = document.createElement('li');
     li.className = 'wait';
-    li.innerHTML = '<img alt=""><span class="nm"></span><span class="st"></span>';
-    if(thumb) li.querySelector('img').src = thumb; else li.querySelector('img').hidden = true;
-    li.querySelector('.nm').textContent = name;
+    var img = document.createElement('img');
+    img.alt = name || 'Defter sayfası';
+    if(thumb) img.src = thumb; else img.hidden = true;
+    var nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.textContent = name;
+    var st = document.createElement('span');
+    st.className = 'st';
+    li.appendChild(img);
+    li.appendChild(nm);
+    li.appendChild(st);
     $('list').insertBefore(li, $('list').firstChild);
     return li;
   }

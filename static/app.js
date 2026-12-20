@@ -4,7 +4,7 @@
 /* ---------- yardımcılar ---------- */
 var $ = function (id) { return document.getElementById(id); };
 var qs = new URLSearchParams(location.search);
-var PREVIEW = ['watch', 'rooms', 'pause', 'boss', 'vault'].indexOf(qs.get('preview_stage')) >= 0 ? qs.get('preview_stage') : null;
+var PREVIEW = ['watch', 'rooms', 'pause', 'boss', 'vault', 'empty', 'modal'].indexOf(qs.get('preview_stage')) >= 0 ? qs.get('preview_stage') : null;
 var RATES = [1, 1.25, 1.5, 1.75, 2];
 
 function esc(s) {
@@ -133,6 +133,13 @@ window.addEventListener('load', function () { setTimeout(flushMath, 50); });
 
 /* ---------- durum ---------- */
 var L = null, S = null, lessons = [];
+var ICONS = {
+  lock: '<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><rect x="3" y="6.2" width="8" height="5.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M4.8 6.2V4.5a2.2 2.2 0 0 1 4.4 0v1.7" fill="none" stroke="currentColor" stroke-width="1.35"/></svg>',
+  unlock: '<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><rect x="3" y="6.2" width="8" height="5.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M4.8 6.2V4.4a2.2 2.2 0 0 1 4.2-.8" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>',
+  check: '<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.6 7.3L5.6 10.3 11.4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  dot: '<svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><circle cx="5" cy="5" r="3.6" fill="currentColor"/></svg>'
+};
+var modalTriggerEl = null;
 var view = 'watch';
 var activeRoomId = null, selectedBurnedId = null, roomBusy = false, roomVisKind = null;
 var player = null, playerReady = false, ytLoading = false, ytCbs = [];
@@ -207,7 +214,8 @@ function init() {
     var id = qs.get('lesson');
     try { id = id || localStorage.getItem('grasp.lesson'); } catch (e) { /* yok */ }
     if (!lessons.some(function (l) { return l.id === id; })) id = lessons[0] && lessons[0].id;
-    if (id) return openLesson(id);
+    if (PREVIEW === 'empty') { showEmpty(); return; }
+    if (id) return openLesson(id).then(function () { if (PREVIEW === 'modal') openCreateModal('room', $('topNewBtn')); });
     if (PREVIEW) return setLesson(demoLesson());
     showEmpty();
   });
@@ -216,6 +224,9 @@ function showEmpty() {
   ['vWatch', 'vRooms', 'vBoss', 'vVault'].forEach(function (v) { $(v).hidden = true; });
   $('vEmpty').hidden = false;
   $('returnBtn').hidden = true;
+  if ($('rmBossBtn')) $('rmBossBtn').hidden = true;
+  if ($('rmQBtn')) $('rmQBtn').hidden = true;
+  if ($('readProg')) $('readProg').hidden = true;
 }
 function openLesson(id) {
   return api('/api/lessons/' + encodeURIComponent(id)).then(setLesson).catch(function (e) {
@@ -298,28 +309,14 @@ var roomPendingFile = { name: '', text: '', pdf_b64: '' };
 function resetRoomFile() {
   roomPendingFile = { name: '', text: '', pdf_b64: '' };
   if ($('roomFile')) $('roomFile').value = '';
-  if ($('roomFileLbl')) $('roomFileLbl').textContent = 'PDF / Not ekle';
+  if ($('roomFileLbl')) $('roomFileLbl').textContent = 'PDF, Markdown veya metin ekle';
+  if ($('roomFileClear')) $('roomFileClear').hidden = true;
 }
-function openMenuWith(which) {
-  $('menu').hidden = false;
-  $('brandBtn').setAttribute('aria-expanded', 'true');
-  $('roomCompileForm').hidden = which !== 'room';
-  $('compileForm').hidden = which !== 'yt';
-  if (which === 'room') setTimeout(function () { $('roomTopic').focus(); }, 20);
-  if (which === 'yt') setTimeout(function () { $('compileUrl').focus(); }, 20);
-}
-if ($('emptyRoomBtn')) $('emptyRoomBtn').onclick = function (e) { e.stopPropagation(); openMenuWith('room'); };
-if ($('emptyYtBtn')) $('emptyYtBtn').onclick = function (e) { e.stopPropagation(); openMenuWith('yt'); };
-if ($('newRoomBtn')) $('newRoomBtn').onclick = function () {
-  $('compileForm').hidden = true;
-  $('roomCompileForm').hidden = !$('roomCompileForm').hidden;
-  if (!$('roomCompileForm').hidden) $('roomTopic').focus();
-};
-if ($('roomFile')) $('roomFile').onchange = function () {
-  var f = this.files && this.files[0];
+function handleRoomFile(f) {
   if (!f) { resetRoomFile(); return; }
   var isPdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
-  $('roomFileLbl').textContent = f.name.length > 18 ? (f.name.slice(0, 15) + '...') : f.name;
+  $('roomFileLbl').textContent = f.name;
+  if ($('roomFileClear')) $('roomFileClear').hidden = false;
   if (!$('roomTopic').value.trim()) {
     $('roomTopic').value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
   }
@@ -331,17 +328,75 @@ if ($('roomFile')) $('roomFile').onchange = function () {
     fr.onload = function () { roomPendingFile = { name: f.name, text: String(fr.result || ''), pdf_b64: '' }; };
     fr.readAsText(f);
   }
-};
+}
+function setCreateTab(which) {
+  var isRoom = which !== 'yt';
+  $('tabRoom').classList.toggle('on', isRoom);
+  $('tabRoom').setAttribute('aria-selected', String(isRoom));
+  $('tabYt').classList.toggle('on', !isRoom);
+  $('tabYt').setAttribute('aria-selected', String(!isRoom));
+  $('roomCompileForm').hidden = !isRoom;
+  $('compileForm').hidden = isRoom;
+  setTimeout(function () { (isRoom ? $('roomTopic') : $('compileUrl')).focus(); }, 20);
+}
+function openCreateModal(which, triggerEl) {
+  closeMenu();
+  modalTriggerEl = triggerEl || document.activeElement;
+  $('createModal').hidden = false;
+  setCreateTab(which || 'room');
+}
+function closeCreateModal() {
+  if ($('createModal').hidden) return;
+  $('createModal').hidden = true;
+  var back = modalTriggerEl;
+  modalTriggerEl = null;
+  if (back && typeof back.focus === 'function') {
+    requestAnimationFrame(function () { try { back.focus(); } catch (e) { /* yok */ } });
+  }
+}
+if ($('openCreateBtn')) $('openCreateBtn').onclick = function () { openCreateModal('room', $('brandBtn')); };
+if ($('topNewBtn')) $('topNewBtn').onclick = function (e) { e.stopPropagation(); openCreateModal('room', this); };
+if ($('emptyRoomBtn')) $('emptyRoomBtn').onclick = function (e) { e.stopPropagation(); openCreateModal('room', this); };
+if ($('emptyYtBtn')) $('emptyYtBtn').onclick = function (e) { e.stopPropagation(); openCreateModal('yt', this); };
+if ($('createClose')) $('createClose').onclick = closeCreateModal;
+if ($('createBackdrop')) $('createBackdrop').onclick = closeCreateModal;
+if ($('tabRoom')) $('tabRoom').onclick = function () { setCreateTab('room'); };
+if ($('tabYt')) $('tabYt').onclick = function () { setCreateTab('yt'); };
+if ($('roomCountSeg')) {
+  [].forEach.call($('roomCountSeg').children, function (b) {
+    b.onclick = function () {
+      [].forEach.call($('roomCountSeg').children, function (x) { x.classList.toggle('on', x === b); });
+      $('roomCount').value = b.dataset.n || '4';
+    };
+  });
+}
+if ($('roomFile')) $('roomFile').onchange = function () { handleRoomFile(this.files && this.files[0]); };
+if ($('roomFileClear')) $('roomFileClear').onclick = resetRoomFile;
+if ($('roomFileDrop')) {
+  ['dragover', 'dragleave', 'drop'].forEach(function (ev) {
+    $('roomFileDrop').addEventListener(ev, function (e) {
+      e.preventDefault();
+      this.classList.toggle('over', ev === 'dragover');
+      if (ev === 'drop' && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+        handleRoomFile(e.dataTransfer.files[0]);
+      }
+    });
+  });
+}
 if ($('roomCompileForm')) $('roomCompileForm').onsubmit = function (e) {
   e.preventDefault();
   var topic = $('roomTopic').value.trim();
   var pasted = $('roomSource').value.trim();
   var srcText = [pasted, roomPendingFile.text].filter(Boolean).join('\n\n');
-  if (!topic && !roomPendingFile.name) return;
+  if (!topic && !roomPendingFile.name) {
+    $('roomCompileNote').textContent = 'Bir konu başlığı yaz veya kaynak dosya ekle.';
+    $('roomTopic').focus();
+    return;
+  }
   var note = $('roomCompileNote');
   $('roomCompileGo').disabled = true;
-  note.className = 'menu-note busy';
-  note.textContent = 'Odalar ve Bloom Boss derleniyor, bu 1-2 dakika sürebilir';
+  note.className = 'note busy';
+  note.textContent = 'Odalar ve 3 fazlı Bloom Boss derleniyor, bu 1-2 dakika sürebilir...';
   api('/api/compile-rooms', {
     topic: topic,
     source_text: srcText,
@@ -349,39 +404,43 @@ if ($('roomCompileForm')) $('roomCompileForm').onsubmit = function (e) {
     source_pdf_b64: roomPendingFile.pdf_b64,
     num_rooms: parseInt($('roomCount').value, 10) || 4
   }).then(function (d) {
-    note.className = 'menu-note'; note.textContent = '';
+    note.className = 'note'; note.textContent = '';
     $('roomTopic').value = ''; $('roomSource').value = ''; resetRoomFile();
-    $('roomCompileForm').hidden = true;
-    closeMenu();
+    closeCreateModal();
     return api('/api/lessons').then(function (r) { lessons = r.lessons || []; }, function () { }).then(function () { setLesson(d); });
   }).catch(function (err) {
-    note.className = 'menu-note'; note.textContent = err.message;
+    note.className = 'note'; note.textContent = err.message;
   }).then(function () { $('roomCompileGo').disabled = false; });
-};
-$('newBtn').onclick = function () {
-  if ($('roomCompileForm')) $('roomCompileForm').hidden = true;
-  $('compileForm').hidden = !$('compileForm').hidden;
-  if (!$('compileForm').hidden) $('compileUrl').focus();
 };
 $('compileForm').onsubmit = function (e) {
   e.preventDefault();
   var url = $('compileUrl').value.trim();
-  if (!url) return;
+  if (!url) { $('compileNote').textContent = 'Bir YouTube bağlantısı yapıştır.'; $('compileUrl').focus(); return; }
   var note = $('compileNote');
   $('compileGo').disabled = true;
-  note.className = 'menu-note busy';
-  note.textContent = 'Ders derleniyor, bu birkaç dakika sürebilir';
+  note.className = 'note busy';
+  note.textContent = 'Altyazı çekiliyor, duraklar ve Boss derleniyor...';
   api('/api/compile', { url: url }).then(function (d) {
-    note.className = 'menu-note'; note.textContent = '';
-    $('compileUrl').value = ''; $('compileForm').hidden = true;
-    closeMenu();
+    note.className = 'note'; note.textContent = '';
+    $('compileUrl').value = '';
+    closeCreateModal();
     return api('/api/lessons').then(function (r) { lessons = r.lessons || []; }, function () { }).then(function () { setLesson(d); });
   }).catch(function (err) {
-    note.className = 'menu-note'; note.textContent = err.message;
+    note.className = 'note'; note.textContent = err.message;
   }).then(function () { $('compileGo').disabled = false; });
 };
 
 /* ---------- görünüm ---------- */
+function updateReadProgress() {
+  var bar = $('readProgBar');
+  var st = $('vRooms');
+  if (!bar || !st || view !== 'rooms') return;
+  var max = st.scrollHeight - st.clientHeight;
+  var ratio = max > 20 ? Math.min(1, Math.max(0, st.scrollTop / max)) : 0;
+  bar.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
+}
+if ($('vRooms')) $('vRooms').addEventListener('scroll', updateReadProgress, { passive: true });
+
 function setView(v) {
   if (v === 'boss' && !bossUnlocked()) v = homeView();
   if (v === 'vault' && !vaultUnlocked()) v = homeView();
@@ -393,14 +452,17 @@ function setView(v) {
   $('vBoss').hidden = v !== 'boss';
   $('vVault').hidden = v !== 'vault';
   $('returnBtn').hidden = (v === 'watch' || v === 'rooms');
-  $('returnBtn').textContent = isRoomMode() ? '← Odalara dön' : '← Videoya dön';
+  if ($('returnLbl')) $('returnLbl').textContent = isRoomMode() ? 'Odalara dön' : 'Videoya dön';
+  if ($('rmBossBtn')) $('rmBossBtn').hidden = v !== 'rooms';
+  if ($('rmQBtn')) $('rmQBtn').hidden = v !== 'rooms';
+  if ($('readProg')) $('readProg').hidden = v !== 'rooms';
   closePop();
   if (v !== 'watch') {
     if (fsEl()) exitFS();
     if (player && playerReady && player.pauseVideo) { try { player.pauseVideo(); } catch (e) { /* yok */ } }
   }
   stopVaultPoll();
-  if (v === 'rooms') renderRooms();
+  if (v === 'rooms') { renderRooms(); setTimeout(updateReadProgress, 60); }
   if (v === 'boss') renderBoss();
   if (v === 'vault') { renderVault(); startVaultPoll(); }
   if (v === 'watch') { updateTimeline(cur); if (PREVIEW === 'pause' && !pauseOpen && playerReady) openPreviewPause(); }
@@ -603,9 +665,9 @@ function updateBoss() {
   var unlocked = bossUnlocked();
   b.classList.toggle('open', unlocked && !S.boss_defeated);
   b.classList.toggle('done', !!S.boss_defeated);
-  $('bossIcon').textContent = unlocked ? '🔓' : '🔒';
+  $('bossIcon').innerHTML = S.boss_defeated ? ICONS.check : unlocked ? ICONS.unlock : ICONS.lock;
   $('bossLbl').hidden = !unlocked;
-  $('bossLbl').textContent = S.boss_defeated ? 'Boss düştü · Defter' : 'Sis Kapısı · Boss\'a gir';
+  $('bossLbl').textContent = S.boss_defeated ? 'Boss düştü · Notlar' : 'Sis Kapısı · Boss\'a gir';
   b.setAttribute('aria-label', unlocked ? 'Boss\'a gir' : 'Boss kilitli');
 }
 $('bossBtn').onclick = function () {
@@ -939,7 +1001,8 @@ function renderRooms() {
     b.type = 'button';
     b.className = 'rm-step' + (r.id === room.id ? ' on' : '') + (isCleared ? ' cleared' : '') + (isFrontier ? ' frontier' : '') + (r.locked ? ' locked' : '');
     var shortT = r.short_title || (r.title || '').split(',')[0].slice(0, 22);
-    b.innerHTML = '<i class="dot"></i><span>' + (r.locked ? '🔒 ' : '') + r.index + ' · ' + esc(shortT) + '</span>';
+    var stIco = isCleared ? ICONS.check : r.locked ? ICONS.lock : ICONS.dot;
+    b.innerHTML = '<span class="st-ico">' + stIco + '</span><span class="st-num">' + r.index + '</span><span>' + esc(shortT) + '</span>';
     b.onclick = function () {
       if (r.locked) {
         toast('Önce önceki odayı en az ' + (L.pass_threshold || 8) + '/10 ile geçmelisin');
@@ -951,26 +1014,29 @@ function renderRooms() {
         renderRooms();
         var st = $('vRooms');
         if (st) st.scrollTop = 0;
+        updateReadProgress();
       }
     };
     stepsBox.appendChild(b);
   });
 
-  // Boss button in Room bar
+  // Boss button in top bar
   var rb = $('rmBossBtn');
   var unlocked = bossUnlocked();
   rb.classList.toggle('open', unlocked && !S.boss_defeated);
   rb.classList.toggle('done', !!S.boss_defeated);
-  $('rmBossIcon').textContent = unlocked ? '🔓' : '🔒';
-  $('rmBossLbl').textContent = S.boss_defeated ? 'Boss düştü · Defter' : unlocked ? 'Sis Kapısı · Boss' : 'Boss';
+  $('rmBossIcon').innerHTML = S.boss_defeated ? ICONS.check : unlocked ? ICONS.unlock : ICONS.lock;
+  $('rmBossLbl').textContent = S.boss_defeated ? 'Boss düştü · Notlar' : unlocked ? 'Boss\'a gir' : 'Boss';
   rb.setAttribute('aria-label', unlocked ? 'Boss\'a gir' : 'Boss kilitli');
 
   // Reader pane
   var rp = roomProgress(room.id);
   var isCleared = !!room.cleared || !!rp.cleared;
   var thr = L.pass_threshold || 8;
-  $('rmStamp').textContent = 'ODA ' + room.index + ' / ' + list.length + (isCleared ? ' · GEÇİLDİ' : '');
-  $('rmRef').textContent = L.source_ref || '';
+  var refTxt = L.source_ref || '';
+  $('rmRef').textContent = refTxt;
+  if ($('rmClearedTag')) $('rmClearedTag').hidden = !isCleared;
+  if ($('rmMetaLine')) $('rmMetaLine').hidden = !refTxt && !isCleared;
   $('rmTitle').textContent = room.title || '';
   $('rmSub').textContent = room.subtitle || '';
   setRich($('rmProse'), room.lesson_md || '');
@@ -1001,7 +1067,7 @@ function renderAxes(bd, room) {
   var secondLbl = (room && room.rigor_label) || (L && L.rigor_label) || 'Teknik';
   return '<div class="rm-axes">' +
     '<div class="rm-ax"><span>Sezgi</span><b>' + esc(bd.intuition == null ? 0 : bd.intuition) + ' / 4</b></div>' +
-    '<div class="rm-ax"><span>' + esc(secondLbl) + '</span><b>' + esc(bd.math == null ? 0 : bd.math) + ' / 4</b></div>' +
+    '<div class="rm-ax"><span title="' + esc(secondLbl) + '">' + esc(secondLbl) + '</span><b>' + esc(bd.math == null ? 0 : bd.math) + ' / 4</b></div>' +
     '<div class="rm-ax"><span>Netlik</span><b>' + esc(bd.clarity == null ? 0 : bd.clarity) + ' / 2</b></div>' +
     '</div>';
 }
@@ -1011,7 +1077,7 @@ function renderRoomGate(room, rp, thr) {
   body.textContent = '';
   var burned = rp.burned || [];
   var isCleared = !!room.cleared || !!rp.cleared;
-  $('rmGStat').textContent = 'Eşik ≥ ' + thr + '/10' + (burned.length ? (' · Yakılan: ' + burned.length) : '');
+  $('rmGStat').textContent = '≥ ' + thr + '/10' + (burned.length ? (' · ' + burned.length + ' yakıldı') : '');
 
   // Case 1: Cleared room
   if (isCleared) {
@@ -1019,7 +1085,7 @@ function renderRoomGate(room, rp, thr) {
     var card = document.createElement('div');
     card.className = 'rm-scorecard pass';
     card.innerHTML =
-      '<div class="rm-sc-top"><span class="rm-badge pass">✓ Geçildi</span><span class="rm-sc-num">' + esc(ca.score != null ? ca.score : thr) + '<small> / 10</small></span></div>' +
+      '<div class="rm-sc-top"><span class="rm-badge pass">' + ICONS.check + ' Geçildi</span><span class="rm-sc-num">' + esc(ca.score != null ? ca.score : thr) + '<small> / 10</small></span></div>' +
       renderAxes(ca.breakdown, room);
     var fb = document.createElement('div');
     fb.className = 'rich';
@@ -1254,8 +1320,16 @@ function renderRoomGate(room, rp, thr) {
   // Case 4: Fresh untouched room -> Ready to challenge the Gate
   var intro = document.createElement('p');
   intro.className = 'rm-intro';
-  intro.innerHTML = 'Sol taraftaki anlatımı bitirdiysen kapıyı açmayı dene. Deneme açıldığında <b>anlatım gizlenir</b>; geçmek için 10 üzerinden en az <b>' + esc(thr) + '</b> gerekir. Altında kalırsan soru <b>yakılır</b>, hatayı tartışır ve farklı açıdan taze soru çekersin.';
+  intro.textContent = 'Sol taraftaki anlatımı kavradıysan kapıyı açmayı dene.';
   body.appendChild(intro);
+
+  var rules = document.createElement('ul');
+  rules.className = 'rm-rules';
+  rules.innerHTML =
+    '<li><i></i><span>Sınav açılınca anlatım <b>gizlenir</b> (kapalı defter).</span></li>' +
+    '<li><i></i><span>Geçiş eşiği <b>' + esc(thr) + '/10</b> · ezber değil, mekanizma ölçülür.</span></li>' +
+    '<li><i></i><span>Altında kalırsan soru <b>yakılır</b>, hatayı tartışıp yeni açı çekersin.</span></li>';
+  body.appendChild(rules);
 
   var startBtn = document.createElement('button');
   startBtn.type = 'button';
@@ -1643,6 +1717,7 @@ function renderBoss() {
   var phases = (L.boss && L.boss.phases) || [];
   var idx = Math.min(parseInt(S.boss_phase_idx || 0, 10), phases.length);
   var defeated = !!S.boss_defeated || (phases.length && idx >= phases.length);
+  if ($('bTitle')) $('bTitle').textContent = (L.boss && L.boss.title) || 'Bloom Boss';
   var bars = $('bBars');
   bars.textContent = '';
   phases.forEach(function (p, i) {
@@ -1653,21 +1728,24 @@ function renderBoss() {
   var arena = $('bArena');
   arena.textContent = '';
   if (defeated) {
-    $('bPhase').textContent = 'Bloom Boss';
+    $('bPhase').textContent = '3 / 3 Faz Tamamlandı';
     var w = document.createElement('div');
     w.className = 'fell';
     w.innerHTML = '<h2>Boss düştü · Ders Kavrandı</h2>';
+    var acts = document.createElement('div');
+    acts.className = 'fell-actions';
     var go = document.createElement('button');
     go.className = 'pill'; go.type = 'button'; go.textContent = 'Defter → Notlar';
     go.onclick = function () { setView('vault'); };
-    w.appendChild(go);
+    acts.appendChild(go);
     if (questionsList().length) {
       var qb = document.createElement('button');
-      qb.className = 'ghost'; qb.type = 'button'; qb.style.marginLeft = '12px';
+      qb.className = 'ghost'; qb.type = 'button';
       qb.textContent = 'Sorularını tartış (' + questionsList().length + ')';
       qb.onclick = function () { openQDrawer(); };
-      w.appendChild(qb);
+      acts.appendChild(qb);
     }
+    w.appendChild(acts);
     arena.appendChild(w);
     return;
   }
@@ -1681,7 +1759,7 @@ function renderBoss() {
   arena.appendChild(q);
   var form = document.createElement('form');
   form.style.width = '100%';
-  form.innerHTML = '<textarea rows="4" aria-label="Cevabın"></textarea><div class="actions"><button class="pill" type="submit" disabled>Vur</button><span class="hintkey">⌘/Ctrl + Enter</span></div>';
+  form.innerHTML = '<textarea rows="4" aria-label="Cevabın"></textarea><div class="actions"><span class="hintkey">⌘/Ctrl + Enter</span><button class="pill" type="submit" disabled>Vur</button></div>';
   var ta = form.querySelector('textarea'), btn = form.querySelector('button');
   ta.placeholder = ph.placeholder || 'Cevabın...';
   var fb = document.createElement('div');
@@ -1768,6 +1846,14 @@ var qrFor = '';
 function renderQr() {
   var url = L.lan_url || '';
   $('vUrl').textContent = url;
+  if ($('vCopyUrl')) {
+    $('vCopyUrl').onclick = function () {
+      if (!url) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(function () { toast('Bağlantı kopyalandı'); }, function () { toast(url); });
+      } else { toast(url); }
+    };
+  }
   if (qrFor === url && $('vQr').firstChild) return;
   qrFor = url;
   var box = $('vQr');
@@ -1895,7 +1981,11 @@ function stopVaultPoll() { if (vaultT) { clearInterval(vaultT); vaultT = null; }
 /* ---------- klavye ---------- */
 document.addEventListener('keydown', function (e) {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === 'Escape') { closeMenu(); closePop(); closeQQuick(true); closeQDrawer(); return; }
+  if (e.key === 'Escape') {
+    if ($('createModal') && !$('createModal').hidden) { closeCreateModal(); return; }
+    closeMenu(); closePop(); closeQQuick(true); closeQDrawer(); return;
+  }
+  if ($('createModal') && !$('createModal').hidden) return;
   var t = e.target, tag = (t.tagName || '').toLowerCase();
   if (tag === 'textarea' || (tag === 'input' && t.type !== 'range' && t.type !== 'file')) return;
   if (view === 'rooms' && L) {
