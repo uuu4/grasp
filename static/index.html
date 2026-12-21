@@ -35,6 +35,11 @@
       <div class="menu" id="menu" hidden role="menu">
         <div class="menu-head">Lessons</div>
         <ul id="lessonList"></ul>
+        <button class="menu-new" id="openReview" type="button" aria-haspopup="dialog">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 2v4h4M2 6a6 6 0 1 1 .6 5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+          Review mistakes
+          <span id="reviewCount"></span>
+        </button>
         <button class="menu-new" id="openCreateBtn" type="button">
           <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
           <span>Create new lesson</span>
@@ -372,6 +377,43 @@
   </section>
 
 </main>
+
+<dialog id="review" aria-labelledby="reviewTitle">
+  <div class="modal-head">
+    <h2 class="modal-title" id="reviewTitle">Mistake review</h2>
+    <button class="qd-close" id="reviewClose" type="button" aria-label="Close review">×</button>
+  </div>
+  <p class="quiet" id="reviewStatus" role="status"></p>
+  <div id="reviewCard" hidden>
+    <div class="rm-qmeta"><span id="reviewLesson"></span><span id="reviewDue"></span></div>
+    <div>
+      <p class="quiet" id="reviewRoom"></p>
+      <div class="rich" id="reviewPrompt" tabindex="-1"></div>
+    </div>
+    <div class="field" id="reviewDraft">
+      <label for="reviewAnswer">Recall from memory</label>
+      <textarea id="reviewAnswer" rows="3" autocomplete="off" placeholder="Write a new answer or say it out loud. Nothing you type here is saved."></textarea>
+    </div>
+    <button class="pill" id="reviewReveal" type="button">Reveal feedback</button>
+    <div id="reviewBack" hidden>
+      <details class="rm-qfold" id="reviewPrevious">
+        <summary>Original answer</summary>
+        <div class="rm-quote" id="reviewOriginal"></div>
+      </details>
+      <div class="rm-scorecard" id="reviewFeedback" tabindex="-1">
+        <div class="lab">What you missed</div>
+        <div id="reviewGap"></div>
+        <div class="rich" id="reviewExplanation"></div>
+      </div>
+      <div class="review-actions">
+        <button class="ghost" id="reviewAgain" type="button"></button>
+        <button class="pill" id="reviewRemembered" type="button"></button>
+      </div>
+    </div>
+    <p class="note">Self-check only. Your gate scores stay the same.</p>
+  </div>
+  <button class="ghost" id="reviewDone" type="button" hidden>Back to lesson</button>
+</dialog>
 
 <!-- Create New Lesson Modal -->
 <div class="modal" id="createModal" hidden role="dialog" aria-modal="true" aria-labelledby="createTitle">

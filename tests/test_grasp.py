@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -564,6 +565,7 @@ class TestRoomModeAndCompilerHttpFlow(unittest.TestCase):
         self.assertFalse(body["evaluation"]["passed"])
         self.assertIsNone(body["room_state"]["active_question"])
         self.assertEqual(len(body["room_state"]["burned"]), 1)
+        self.assertIsNone(self.req("GET", "/api/reviews")[1]["card"])
 
         st, _ = self.post("rooms/room-1/submit", {"answer": "ikinci kez ayni soruya cevap veriyorum"})
         self.assertEqual(st, 409)
@@ -597,6 +599,13 @@ class TestRoomModeAndCompilerHttpFlow(unittest.TestCase):
         self.assertTrue(body["room_state"]["cleared"])
         self.assertFalse(body["lesson"]["rooms"][1]["locked"])
         self.assertTrue(body["lesson"]["rooms"][2]["locked"])
+        st, queue = self.req("GET", "/api/reviews")
+        self.assertEqual(st, 200)
+        self.assertEqual(queue["due_count"], 1)
+        self.assertEqual(queue["card"]["burned_id"], "q-r1-seed")
+        self.assertEqual(queue["card"]["gap_summary"], fail_ev["gap_summary"])
+        self.assertNotIn("rubric", set(_deep_keys(queue)))
+        self.assertEqual(self.req("GET", "/api/reviews?summary=1"), (200, {"due_count": 1}))
 
     def test_04_clear_remaining_rooms_and_boss(self):
         pass_ev = {
@@ -698,6 +707,93 @@ class TestRoomModeAndCompilerHttpFlow(unittest.TestCase):
         self.assertIn("provider", cfg)
         self.assertIn("configured", cfg)
         self.assertNotIn("api_key", json.dumps(cfg).lower())
+
+    def test_review_ratings_are_local_to_a_cleared_attempt(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(compiler, "DATA_DIR", Path(tmp)):
+            lesson = _sample_rooms_lesson()
+            lesson["state"]["room_progress"]["room-1"] = {
+                "cleared": True, "cleared_attempt": {"ts": 123, "score": 9},
+                "burned": [{"id": "q1", "prompt_md": "Why?", "answer": "Original", "score": 4}],
+            }
+            compiler.save_lesson(lesson)
+            data = {"room_id": "room-1", "burned_id": "q1", "due_at": 123, "rating": "again"}
+            self.assertEqual(self.post("reviews", {**data, "rating": "pass"})[0], 400)
+            self.assertEqual(self.post("reviews", {**data, "room_id": "room-2"})[0], 409)
+            self.assertEqual(self.post("reviews", {**data, "due_at": 122})[0], 409)
+            self.assertEqual(compiler.load_lesson(lesson["id"]), lesson)
+
+            st, queue = self.post("reviews", data)
+            self.assertEqual(st, 200)
+            self.assertEqual(queue["due_count"], 0)
+            self.assertIsNone(queue["card"])
+            self.assertEqual(self.post("reviews", data)[0], 409)
+            saved = compiler.load_lesson(lesson["id"])
+            schedule = saved["state"]["room_progress"]["room-1"]["burned"][0].pop("review")
+            self.assertEqual(schedule["due_at"], queue["next_at"])
+            self.assertEqual(saved, lesson)
+            st, exported = self.req("GET", f"/api/lessons/{lesson['id']}/export")
+            self.assertEqual(st, 200)
+            self.assertNotIn("review", set(_deep_keys(exported)))
+            self.assertEqual(self.post("reset")[0], 200)
+            self.assertEqual(self.req("GET", "/api/reviews")[1], {"card": None, "due_count": 0, "next_at": None})
+
+
+class TestMistakeReviews(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        patch = mock.patch.object(compiler, "DATA_DIR", Path(tmp.name))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.lesson = _sample_rooms_lesson()
+        self.lesson["state"]["room_progress"]["room-1"] = {
+            "cleared": True, "cleared_attempt": {"ts": 100},
+            "burned": [{"id": "seed", "prompt_md": "Explain the mechanism.", "ts": 10}],
+        }
+        compiler.save_lesson(self.lesson)
+
+    def test_oldest_first_across_lessons_and_no_locked_content(self):
+        earlier = copy.deepcopy(self.lesson)
+        earlier["id"] = "z-older"
+        earlier["state"]["room_progress"]["room-1"]["cleared_attempt"]["ts"] = 50
+        earlier["state"]["room_progress"]["room-3"] = {
+            "cleared": True, "burned": [{"id": "locked", "prompt_md": "Hidden"}],
+        }
+        compiler.save_lesson(earlier)
+        compiler.save_lesson(_sample_video_lesson())
+        queue = compiler.review_queue()
+        self.assertEqual(queue["due_count"], 2)
+        self.assertEqual(queue["card"]["lesson_id"], earlier["id"])
+        self.assertEqual(queue["card"]["due_at"], 50)
+        self.assertEqual(compiler.load_lesson(earlier["id"]), earlier)
+
+    def test_intervals_cap_and_again_restarts_from_one_day(self):
+        now = 100
+        with mock.patch.object(compiler.time, "time") as clock:
+            for days in (1, 3, 7, 14, 30, 30, None, 1):
+                clock.return_value = now
+                card = compiler.review_queue()["card"]
+                if days:
+                    self.assertEqual(card["remembered_days"], days)
+                card["rating"] = "remembered" if days else "again"
+                self.assertTrue(compiler.rate_review(self.lesson["id"], card))
+                now += days * 86400 if days else 600
+                clock.return_value = now - 1
+                self.assertEqual(compiler.review_queue(), {"card": None, "due_count": 0, "next_at": now})
+                self.assertFalse(compiler.rate_review(self.lesson["id"], card))
+
+    def test_two_tabs_can_only_rate_the_same_card_once(self):
+        card = compiler.review_queue()["card"]
+        start = threading.Barrier(2, timeout=5)
+
+        def rate(rating):
+            start.wait()
+            return compiler.rate_review(self.lesson["id"], {**card, "rating": rating})
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(rate, ("again", "remembered")))
+        self.assertCountEqual(results, [True, False])
+        self.assertEqual(compiler.review_queue()["due_count"], 0)
 
 
 class TestProvidersAndBundledSamples(unittest.TestCase):

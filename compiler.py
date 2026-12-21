@@ -254,14 +254,14 @@ class CompileCancelledError(RuntimeError):
 
 
 _LOCKS_GUARD = threading.Lock()
-_LESSON_LOCKS: dict[str, threading.Lock] = {}
+_LESSON_LOCKS: dict[str, threading.RLock] = {}
 
 
-def _lesson_lock(lesson_id: str) -> threading.Lock:
+def _lesson_lock(lesson_id: str) -> threading.RLock:
     with _LOCKS_GUARD:
         lock = _LESSON_LOCKS.get(lesson_id)
         if lock is None:
-            lock = threading.Lock()
+            lock = threading.RLock()
             _LESSON_LOCKS[lesson_id] = lock
         return lock
 
@@ -2856,6 +2856,87 @@ def save_lesson(lesson: dict[str, Any]) -> None:
             except OSError:
                 pass
             raise
+
+
+_REVIEW_DAYS = (1, 3, 7, 14, 30)
+_RETRY_MINUTES = 10
+
+
+def _review_items(lesson: dict[str, Any]):
+    """Only past mistakes from cleared rooms can be used for ungraded practice."""
+    if lesson.get("mode") != "rooms":
+        return
+    progress = lesson["state"].get("room_progress") or {}
+    for room in lesson.get("rooms") or []:
+        rp = progress.get(room["id"]) or {}
+        if not rp.get("cleared"):
+            break
+        cleared_at = (rp.get("cleared_attempt") or {}).get("ts")
+        for burn in rp.get("burned") or []:
+            if not burn.get("id") or not burn.get("prompt_md"):
+                continue
+            # Existing lessons need no migration. First practice opens on clear.
+            review = burn.get("review") or {}
+            due_at = review.get("due_at", cleared_at or burn.get("ts") or 0)
+            yield room, burn, due_at, review.get("step", 0)
+
+
+def review_queue(*, summary: bool = False) -> dict[str, Any]:
+    """Count due reviews across lessons and return only the oldest card."""
+    now = int(time.time())
+    count, card, next_at = 0, None, None
+    for path in sorted(DATA_DIR.glob("*/lesson.json")):
+        try:
+            lesson = load_lesson(path.parent.name)
+        except FileNotFoundError:
+            continue  # Lesson was removed while opening the queue.
+        for room, burn, due_at, step in _review_items(lesson):
+            if due_at > now:
+                if next_at is None or due_at < next_at:
+                    next_at = due_at
+                continue
+            count += 1
+            if summary or (card and card["due_at"] <= due_at):
+                continue
+            card = {
+                "lesson_id": lesson["id"], "lesson_title": lesson["title"],
+                "room_id": room["id"], "room_title": room["title"],
+                "burned_id": burn["id"], "due_at": due_at,
+                "prompt_md": burn["prompt_md"], "answer": burn.get("answer", ""),
+                "gap_summary": burn.get("gap_summary", ""),
+                "feedback_md": burn.get("feedback_md", ""),
+                "again_minutes": _RETRY_MINUTES, "remembered_days": _REVIEW_DAYS[step],
+            }
+    if summary:
+        return {"due_count": count}
+    return {"due_count": count, "next_at": next_at, "card": card}
+
+
+def rate_review(lesson_id: str, body: dict[str, Any]) -> bool:
+    """Return False for a stale card. Never change a gate result or save practice text."""
+    if not isinstance(body, dict) or body.get("rating") not in ("again", "remembered"):
+        raise ValueError("Choose again or remembered.")
+    if not body.get("room_id") or not body.get("burned_id") or type(body.get("due_at")) is not int:
+        raise ValueError("A room, burned question and due time are required.")
+    # Two tabs rating the same card must not advance the interval twice.
+    with _lesson_lock(lesson_id):
+        lesson = load_lesson(lesson_id)
+        now = int(time.time())
+        for room, burn, due_at, step in _review_items(lesson):
+            if room["id"] != body["room_id"] or burn["id"] != body["burned_id"]:
+                continue
+            if due_at > now or due_at != body["due_at"]:
+                return False
+            if body["rating"] == "again":
+                burn["review"] = {"step": 0, "due_at": now + _RETRY_MINUTES * 60}
+            else:
+                burn["review"] = {
+                    "step": min(step + 1, len(_REVIEW_DAYS) - 1),
+                    "due_at": now + _REVIEW_DAYS[step] * 86400,
+                }
+            save_lesson(lesson)
+            return True
+    return False
 
 
 def reset_lesson_state(lesson: dict[str, Any]) -> dict[str, Any]:

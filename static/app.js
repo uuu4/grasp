@@ -468,10 +468,94 @@ function closeMenu() { closeSurface($('menu'), 180); $('brandBtn').setAttribute(
 $('brandBtn').onclick = function (e) {
   e.stopPropagation();
   var open = $('menu').hidden || !$('menu').classList.contains('open');
-  if (open) openSurface($('menu')); else closeSurface($('menu'), 180);
+  if (open) {
+    openSurface($('menu'));
+    $('reviewCount').textContent = '';
+    api('/api/reviews?summary=1').then(function (q) {
+      if (q.due_count) $('reviewCount').textContent = q.due_count + ' due';
+    }).catch(function () { /* Request errors are shown when review opens. */ });
+  } else closeSurface($('menu'), 180);
   this.setAttribute('aria-expanded', String(open));
 };
 $('menu').onclick = function (e) { e.stopPropagation(); };
+
+/* Practice is independent of the lesson underneath, including any unsent answers. */
+var reviewDialog = $('review'), reviewCard = null, reviewRequest = 0;
+function showReview(q) {
+  reviewCard = q.card;
+  $('reviewCard').hidden = !reviewCard;
+  $('reviewDone').hidden = !!reviewCard;
+  $('reviewAnswer').value = '';
+  $('reviewStatus').textContent = '';
+  reviewDialog.scrollTop = 0;
+  if (!reviewCard) {
+    $('reviewStatus').textContent = q.next_at
+      ? 'All caught up. Next review ' + new Date(q.next_at * 1000).toLocaleString() + '.'
+      : 'Missed gate questions appear here once you clear the room.';
+    $('reviewDone').focus();
+    return;
+  }
+  $('reviewLesson').textContent = reviewCard.lesson_title;
+  $('reviewRoom').textContent = reviewCard.room_title;
+  $('reviewDue').textContent = q.due_count + ' due';
+  setRich($('reviewPrompt'), reviewCard.prompt_md);
+  $('reviewDraft').hidden = $('reviewReveal').hidden = false;
+  $('reviewAnswer').readOnly = false;
+  $('reviewBack').hidden = true;
+  $('reviewPrompt').focus({ preventScroll: true });
+}
+function requestReview(path, body) {
+  var request = ++reviewRequest;
+  $('reviewAgain').disabled = $('reviewRemembered').disabled = true;
+  $('reviewStatus').textContent = body ? 'Saving…' : 'Loading…';
+  api(path, body).then(function (q) {
+    if (request !== reviewRequest) return;
+    showReview(q);
+  }).catch(function (err) {
+    if (request !== reviewRequest) return;
+    $('reviewAgain').disabled = $('reviewRemembered').disabled = false;
+    $('reviewStatus').textContent = err.message;
+    reviewDialog.scrollTop = 0;
+  });
+}
+$('openReview').onclick = function () {
+  closeMenu();
+  if (view === 'watch' && pstate() === 1) player.pauseVideo();
+  $('reviewCard').hidden = $('reviewDone').hidden = true;
+  reviewDialog.showModal();
+  requestReview('/api/reviews');
+};
+reviewDialog.onclose = function () {
+  reviewRequest++;
+  reviewCard = null;
+  $('reviewAnswer').value = '';
+  $('brandBtn').focus();
+};
+$('reviewClose').onclick = $('reviewDone').onclick = function () { reviewDialog.close(); };
+$('reviewReveal').onclick = function () {
+  $('reviewDraft').hidden = !$('reviewAnswer').value.trim();
+  $('reviewAnswer').readOnly = true;
+  $('reviewReveal').hidden = true;
+  $('reviewBack').hidden = false;
+  $('reviewPrevious').open = false;
+  $('reviewPrevious').hidden = !reviewCard.answer;
+  $('reviewOriginal').textContent = reviewCard.answer;
+  $('reviewGap').textContent = reviewCard.gap_summary;
+  $('reviewGap').hidden = !reviewCard.gap_summary;
+  setRich($('reviewExplanation'), reviewCard.feedback_md);
+  $('reviewAgain').textContent = 'Again · ' + reviewCard.again_minutes + ' min';
+  $('reviewRemembered').textContent = 'Remembered · ' + reviewCard.remembered_days + 'd';
+  $('reviewAgain').disabled = $('reviewRemembered').disabled = false;
+  $('reviewFeedback').focus();
+};
+function rateReview(rating) {
+  requestReview('/api/lessons/' + encodeURIComponent(reviewCard.lesson_id) + '/reviews', {
+    room_id: reviewCard.room_id, burned_id: reviewCard.burned_id, due_at: reviewCard.due_at, rating: rating
+  });
+}
+$('reviewAgain').onclick = function () { rateReview('again'); };
+$('reviewRemembered').onclick = function () { rateReview('remembered'); };
+
 var roomPendingFile = { name: '', text: '', pdf_b64: '' };
 function resetRoomFile() {
   roomPendingFile = { name: '', text: '', pdf_b64: '' };
@@ -4015,6 +4099,7 @@ if ($('selPark')) $('selPark').onclick = function (e) {
 
 /* ---------- klavye ---------- */
 document.addEventListener('keydown', function (e) {
+  if (reviewDialog.open) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'Escape') {
     hideSelPark();
@@ -4041,6 +4126,7 @@ document.addEventListener('keydown', function (e) {
   else if (k === 'ArrowRight') { e.preventDefault(); seekBy(15); }
 });
 document.addEventListener('keyup', function (e) {
+  if (reviewDialog.open) return;
   if (e.key === ' ' && view === 'watch' && !/textarea|input/i.test((e.target.tagName || ''))) e.preventDefault();
 });
 window.addEventListener('beforeunload', function () {

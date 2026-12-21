@@ -62,6 +62,9 @@ Override the model anytime with `GRASP_MODEL=...`. See [`.env.example`](.env.exa
 - A calibrated 10-point judge (**Intuition 4 + Domain Rigor Axis 4 + Clarity 2**, pass threshold `≥ 8/10`) scores mechanism over keyword parroting with strict single-axis penalties.
 - Score `< 8/10`? The question is **burned immediately**. Debrief your blind spot inline, then click **Draw Fresh Question →** to face an unseen angle.
 - Clear every room to unlock the **3-Phase Bloom Boss**.
+- Open **Review mistakes** in the lesson menu to revisit burned questions from cleared rooms across all your lessons. Try the prompt from memory, then reveal the original feedback and compare it with your old answer. Practice never changes gate scores or Boss progress.
+  - **Again** brings the card back in 10 minutes and restarts its schedule. **Remembered** spaces reviews by 1, 3, 7, 14 and then 30 days.
+  - Reviews use no LLM calls. Your practice text stays in the browser. Grasp saves the schedule with your local progress, clears it on reset and leaves it out of curriculum exports.
 - Share any curriculum as a portable, clean **`.grasp.json`** (`format_version: 1`) from the lesson menu (**Export / Import / Reset / Delete**).
 
 ### 2. YouTube Lecture Mode

@@ -136,7 +136,7 @@ b,strong{font-weight:500;color:var(--fg)}
 }
 .menu.open{opacity:1;transform:none;filter:blur(0)}
 .menu-head{padding:12px 20px 10px;border-bottom:1px solid var(--line);font:500 10.5px/1 var(--font-mono);letter-spacing:.15em;color:var(--dim);text-transform:uppercase}
-.menu ul{list-style:none;max-height:300px;overflow-y:auto}
+.menu ul{list-style:none;max-height:clamp(52px,calc(100dvh - var(--topbar-h) - 168px),300px);overflow-y:auto}
 .menu li{border-bottom:1px solid var(--line);display:flex;align-items:stretch}
 .menu li .menu-item{
   flex:1 1 auto;min-width:0;text-align:left;padding:12px 12px 12px 20px;font-size:13.5px;
@@ -166,6 +166,8 @@ b,strong{font-weight:500;color:var(--fg)}
   transition:background-color var(--t-hover) ease,color var(--t-hover) ease;
 }
 .menu-new:hover{background:var(--fg);color:var(--bg)}
+#reviewCount{margin-left:auto;color:var(--amber)}
+#openReview:hover #reviewCount{color:inherit}
 .menu-cfg{
   display:flex;align-items:center;gap:9px;width:100%;text-align:left;
   padding:11px 20px;font:500 10.5px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mute);
@@ -1161,6 +1163,24 @@ input[type=range]::-moz-range-thumb{
 .modal.open .modal-card{opacity:1;transform:none;filter:blur(0)}
 .modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .modal-title{font-family:var(--font-sans);font-weight:500;font-size:26px;letter-spacing:-.035em;color:var(--fg)}
+#review{
+  margin:auto;width:min(580px,calc(100vw - 28px));max-height:90dvh;overflow:auto;
+  background:var(--bg-chamber);color:var(--fg);border:1px solid var(--line2);
+  padding:clamp(16px,4vw,28px);box-shadow:0 36px 96px rgba(0,0,0,.8);
+}
+#review::backdrop{background:rgba(7,8,10,.86);backdrop-filter:blur(14px)}
+#review[open],#reviewCard,#reviewBack{display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
+#reviewStatus:empty{display:none}
+#reviewLesson,#reviewRoom,#reviewOriginal,#reviewGap{overflow-wrap:anywhere}
+#reviewDue{flex:none}
+#reviewPrompt{font-size:17px;margin-top:6px}
+#reviewPrompt:focus,#reviewFeedback:focus{outline:none}
+#reviewAnswer{resize:vertical}
+#reviewOriginal{white-space:pre-wrap}
+#reviewFeedback{border-top:2px solid var(--amber);gap:10px;scroll-margin-block:18px}
+#reviewFeedback .lab{color:var(--amber)}
+.review-actions{display:flex;gap:10px;flex-wrap:wrap}
+.review-actions button{padding:0 12px;flex:1 1 auto;letter-spacing:.07em}
 .modal-tabs{
   position:relative;display:grid;grid-template-columns:1fr 1fr;
   border:1px solid var(--line2);background:var(--bg);
