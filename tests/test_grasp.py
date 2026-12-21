@@ -934,18 +934,38 @@ class TestProvidersAndBundledSamples(unittest.TestCase):
             self.assertIn("visual_spec", vm_san["rooms"][0])
             self.assertNotIn("visual_spec", vm_san["rooms"][1])
 
-            # Verify third bundled Molecular Biology sample (CRISPR-Cas9 Gene Editing)
+            # Verify third bundled Molecular Biology sample (CRISPR-Cas9 Gene Editing — 3D Manim helices + off-target curve)
             self.assertIn("crispr-cas9-en", seeded)
             with mock.patch.object(compiler, "DATA_DIR", tmp / "lessons"):
                 bio = compiler.load_lesson("crispr-cas9-en")
             self.assertEqual(len(bio["rooms"]), 3)
-            self.assertEqual(bio["rooms"][0]["visual_spec"]["kind"], "schematic")
-            self.assertEqual(bio["rooms"][1]["visual_spec"]["kind"], "parametric_curve")
-            self.assertEqual(bio["rooms"][2]["visual_spec"]["kind"], "schematic")
             for idx in (0, 2):
-                norm, errs = compiler.validate_schematic_spec_detailed(bio["rooms"][idx]["visual_spec"])
-                self.assertEqual(errs, [])
-                self.assertIsNotNone(norm)
+                anim = bio["rooms"][idx].get("animation") or {}
+                src = anim.get("src", "")
+                poster = anim.get("poster", "")
+                self.assertTrue(src.startswith("/static/samples/crispr-cas9-en/"), f"Bad CRISPR anim src: {src}")
+                mp4 = ROOT / src.lstrip("/")
+                png = ROOT / poster.lstrip("/")
+                self.assertTrue(mp4.exists() and mp4.stat().st_size > 20_000, f"Missing CRISPR MP4: {mp4}")
+                self.assertTrue(png.exists() and png.stat().st_size > 5_000, f"Missing CRISPR poster: {png}")
+            self.assertEqual(bio["rooms"][1]["visual_spec"]["kind"], "parametric_curve")
+
+            # Verify fourth bundled Physics sample (Quantum Tunneling & Potential Barriers — Manim wave + STM curve + schematic)
+            self.assertIn("quantum-tunneling-en", seeded)
+            with mock.patch.object(compiler, "DATA_DIR", tmp / "lessons"):
+                phys = compiler.load_lesson("quantum-tunneling-en")
+            self.assertEqual(len(phys["rooms"]), 3)
+            p_anim = phys["rooms"][0].get("animation") or {}
+            self.assertTrue(p_anim.get("src", "").startswith("/static/samples/quantum-tunneling-en/"))
+            p_mp4 = ROOT / p_anim["src"].lstrip("/")
+            p_png = ROOT / p_anim["poster"].lstrip("/")
+            self.assertTrue(p_mp4.exists() and p_mp4.stat().st_size > 20_000, f"Missing Physics MP4: {p_mp4}")
+            self.assertTrue(p_png.exists() and p_png.stat().st_size > 5_000, f"Missing Physics poster: {p_png}")
+            self.assertEqual(phys["rooms"][1]["visual_spec"]["kind"], "parametric_curve")
+            self.assertEqual(phys["rooms"][2]["visual_spec"]["kind"], "schematic")
+            norm, errs = compiler.validate_schematic_spec_detailed(phys["rooms"][2]["visual_spec"])
+            self.assertEqual(errs, [])
+            self.assertIsNotNone(norm)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

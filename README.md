@@ -4,9 +4,34 @@
 
 Grasp is a local, zero-dependency, topic-agnostic **active-recall learning engine** that refuses to let you fake understanding. Instead of passive summaries, podcasts, or multiple-choice quizzes, Grasp turns any topic, PDF, notes, or YouTube lecture into **roguelike closed-book mastery rooms**, **Manim & interactive concept labs**, **3-phase Bloom's Taxonomy Boss fights**, and **atomic Markdown study notes**.
 
-![Grasp Demo — Closed-book gates, Manim animations, burned questions, fresh angles, interactive visuals, and 3-phase Bloom Boss](assets/demo.gif)
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/demo-math.gif" alt="Math & ML — MIT 6.S184 Flow Matching & Diffusion Manim animations and closed-book gate" width="100%" /><br/>
+      <strong>Math &amp; ML · Flow Matching &amp; Diffusion</strong><br/>
+      <sub>Manim ODE &amp; Euler stability animations · closed-book frosted shutter</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/demo-physics.gif" alt="Physics — Quantum Tunneling continuous Schrodinger wave and exponential STM lab" width="100%" /><br/>
+      <strong>Physics · Quantum Tunneling &amp; STM</strong><br/>
+      <sub>Continuous Schrödinger wave across V₀ &gt; E · exponential barrier lab</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/demo-biology.gif" alt="Molecular Biology — CRISPR-Cas9 3D DNA double helix R-loop unzip and NHEJ vs HDR repair" width="100%" /><br/>
+      <strong>Molecular Biology · CRISPR-Cas9</strong><br/>
+      <sub>3D DNA double-helix R-loop cleavage · NHEJ knockout vs. HDR donor repair</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/demo-systems.gif" alt="Computer Systems — OS Virtual Memory 2D MMU translation schematic and thrashing sparkline" width="100%" /><br/>
+      <strong>Computer Systems · OS Virtual Memory</strong><br/>
+      <sub>Interactive 2D MMU address schematic · thrashing collapse sparkline</sub>
+    </td>
+  </tr>
+</table>
 
-Ships with **three built-in English sample lessons** across Math/ML, Systems, and Biology — *MIT 6.S184 · Flow Matching & Diffusion* (with 3 reproducible Manim animations + interactive labs), *Operating Systems · Virtual Memory & Paging* (`schematic` 2D vector OS animations + `parametric_curve`), and *Molecular Biology · CRISPR-Cas9 Gene Editing* (`schematic` PAM licensing, R-loop cleavage & NHEJ vs. HDR repair + off-target curve) — so you can run Grasp in **30 seconds** with zero setup. Works with **OpenAI, OpenRouter, Groq, DeepSeek, local Ollama, Claude Code CLI, Anthropic API, or Gemini API**, with in-app diagnostics and `Test Connection`.
+Ships with **four built-in English sample lessons** spanning Math/ML, Physics, Molecular Biology, and Computer Systems — *MIT 6.S184 · Flow Matching & Diffusion* (3 reproducible Manim animations + interactive labs), *Quantum Mechanics · Quantum Tunneling & Potential Barriers* (continuous Manim Schrödinger wave + exponential STM curve + STM feedback `schematic`), *Molecular Biology · CRISPR-Cas9 Gene Editing* (3D DNA double-helix Manim animations for PAM/R-loop cleavage & NHEJ vs. HDR + off-target cliff curve), and *Operating Systems · Virtual Memory & Paging* (2D vector `schematic` MMU translation & thrashing simulations + EAT `parametric_curve`) — so you can run Grasp in **30 seconds** with zero setup. Works with **OpenAI, OpenRouter, Groq, DeepSeek, local Ollama, Claude Code CLI, Anthropic API, or Gemini API**, with in-app diagnostics and `Test Connection`.
 
 ---
 
@@ -34,7 +59,7 @@ cd grasp
 python3 server.py --open
 ```
 
-Open **http://127.0.0.1:8765** *(optional CLI flags: `--port 8765`, `--provider ollama`, `--model ...`, `--open`)*. On first launch, Grasp automatically seeds all three built-in English sample lessons (**Flow Matching & Diffusion**, **Virtual Memory & Paging**, and **CRISPR-Cas9 Gene Editing**). You can also inspect or configure your LLM backend directly inside the lesson menu (**Configure** → **Test Connection**, saved locally to `.env` with `0600` permissions, strictly restricted to localhost).
+Open **http://127.0.0.1:8765** *(optional CLI flags: `--port 8765`, `--provider ollama`, `--model ...`, `--open`)*. On first launch, Grasp automatically seeds all four built-in English sample lessons (**Flow Matching & Diffusion**, **Quantum Tunneling & Potential Barriers**, **CRISPR-Cas9 Gene Editing**, and **Virtual Memory & Paging**). You can also inspect or configure your LLM backend directly inside the lesson menu (**Configure** → **Test Connection**, saved locally to `.env` with `0600` permissions, strictly restricted to localhost).
 
 ### Connect Any LLM Backend (`.env` or environment)
 
@@ -84,7 +109,7 @@ Zero third-party Python dependencies. Pure stdlib server + vanilla JS frontend:
 
 - `server.py` — `ThreadingHTTPServer`, strict server-side room/stop/Boss gating, hidden rubric sanitization, per-route body caps, localhost + Host + CSRF-guarded `/api/config` & `/api/config/test`, background compile jobs with real cancel (`/api/jobs/*`), portable `.grasp.json` export/import, and LAN mobile upload (`/m/<lesson_id>`).
 - `compiler.py` — Multi-provider stdlib LLM router (`claude-cli`, `openai`, `ollama`, `anthropic`, `gemini`), LaTeX-safe JSON extraction + fallback repair ladder, atomic locked `lesson.json` writes, declarative `visual_spec` validator + safe ASCII math parser, Room Mode & YouTube compilers, calibrated judge, sample seeder, and multimodal Markdown note synthesizer.
-- `samples/` — Three bundled English samples (`flow-matching-en` with reproducible Manim scripts in `manim_scenes.py`, `virtual-memory-en`, and `crispr-cas9-en` showcasing declarative `schematic` 2D vector simulations + `parametric_curve` explorers across CS and Molecular Biology).
+- `samples/` — Four bundled English samples across disciplines (`flow-matching-en`, `quantum-tunneling-en`, `crispr-cas9-en`, and `virtual-memory-en`), combining reproducible Manim animations in `manim_scenes.py` (continuous ODE flows, Schrödinger wave tunneling, 3D rotating DNA double helices) with declarative 2D `schematic` hardware/protocol simulations and `parametric_curve` explorers.
 - `static/` — Minimal Swiss dark architectural workspace (`Instrument Sans` + `IBM Plex Mono` + `Newsreader` + KaTeX + responsive desktop/tablet/mobile layout + unified Swiss `mobile.html`).
 - `tests/test_grasp.py` — Self-contained end-to-end backend, security, provider, visual-validator, job-cancel, and import/export test suite (no live LLM calls required).
 

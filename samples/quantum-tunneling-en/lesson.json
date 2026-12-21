@@ -1,0 +1,271 @@
+{
+  "id": "quantum-tunneling-en",
+  "mode": "rooms",
+  "video_id": null,
+  "title": "Physics · Quantum Tunneling & Potential Barriers",
+  "short_name": "Quantum Tunneling",
+  "subtitle": "Why a particle with less energy than a wall never slows down inside it — and how exponential wave decay lets microscopes image single atoms",
+  "source_ref": "Quantum Mechanics · Griffiths Ch. 2",
+  "vault_folder": "Physics",
+  "rigor_label": "Physics",
+  "pass_threshold": 8,
+  "duration_sec": 0,
+  "content_end_sec": 0,
+  "stops": [],
+  "rooms": [
+    {
+      "id": "room-1",
+      "index": 1,
+      "short_title": "Barrier & Evanescence",
+      "title": "Classically Forbidden Walls and Evanescent Wave Decay",
+      "subtitle": "A classical ball bounces 100% of the time when E < V0, but a matter wave decays exponentially across the wall without losing energy",
+      "visual": null,
+      "animation": {
+        "src": "/static/samples/quantum-tunneling-en/room1_tunneling.mp4",
+        "poster": "/static/samples/quantum-tunneling-en/room1_tunneling.png",
+        "title": "Exact 1D Schrodinger Wave · Evanescent Barrier Tunneling",
+        "caption": "A continuous matter wave (E = 4 eV) decays exponentially as exp(-kx) inside a 10 eV wall and emerges on the far side with lower intensity |T|^2 but the exact same wavelength and energy."
+      },
+      "visual_spec": null,
+      "rigor_label": "Physics",
+      "concept_core": "In classical mechanics, a particle with energy E < V0 cannot enter a potential barrier because kinetic energy K = E - V0 would be negative. In quantum mechanics, the time-independent Schrodinger equation turns oscillatory solutions (e^{ikx}) into real decaying exponentials (e^{-kappa x}) inside the barrier, where kappa = sqrt(2m(V0 - E))/hbar. Because the wavefunction and its derivative must remain continuous at both boundaries, a non-zero amplitude reaches the far side and resumes oscillating at the EXACT same energy E and wavelength (only probability amplitude drops, never particle energy).",
+      "lesson_md": "### Why the classical wall isn't absolute\n\nRoll a marble with kinetic energy `E = 4 eV` toward a hill `V_0 = 10 eV` high. Classical physics forbids the marble from entering the hill because its kinetic energy $K = E - V_0 = -6\\text{ eV}$ would be negative — it rebounds with `100%` certainty.\n\nAn electron is not a tiny marble; it obeys the **Schrodinger wave equation**. Outside the barrier ($V = 0$), its wavefunction curves *toward* the axis, producing steady waves ($\\psi \\propto e^{ikx}$). Inside the barrier ($E < V_0$), the sign flips so the wavefunction curves *away* from the axis — turning oscillation into a smooth **evanescent exponential decay**:\n\n$$\\psi(x) \\propto e^{-\\kappa x}, \\qquad \\kappa = \\frac{\\sqrt{2m(V_0 - E)}}{\\hbar}$$\n\n### Continuity forces leakage — with ZERO energy loss\n\nQuantum wavefunctions cannot abruptly snap to zero at a finite wall without infinite kinetic energy. So if the barrier has finite width $L$, the decaying tail is still non-zero when it reaches the far wall ($x = L$) — where it stitches smoothly back onto a free-space wave.\n\nHere is the #1 intuition trap: **does the tunneled electron come out slower or with less energy?** **NO!** Energy is conserved (`E = 4 eV` before and after), so its wavelength and speed on the far side are identical. What drops exponentially is the **probability amplitude** $|\\psi|^2$ — meaning fewer electrons make it through, not weaker ones.",
+      "seed_question": {
+        "id": "q-qt-r1-seed",
+        "attempt_num": 1,
+        "angle": "Amplitude decay vs energy conservation across a finite barrier",
+        "rigor_label": "Physics",
+        "prompt_md": "An electron with energy $E = 4\\text{ eV}$ tunnels through a finite potential barrier of height $V_0 = 10\\text{ eV}$.\n\n1. Compare the **energy** and **wavelength** of the electron *after* emerging on the far side vs. *before* hitting the barrier — what actually decreased during tunneling?\n2. Why does the Schrodinger equation forbid $\\psi(x)$ from dropping instantaneously to `0` at the front face of a finite barrier?",
+        "placeholder": "Distinguish probability amplitude from particle energy, and explain boundary continuity...",
+        "rubric": {
+          "intuition": "4p: Clearly states energy E and wavelength remain unchanged on the far side (the electron does not lose energy); only the probability amplitude |psi|^2 (transmission probability) drops exponentially across the barrier.",
+          "math": "4p: Explains that psi(x) and its first derivative must be continuous across a finite step V0 (a jump discontinuity would imply infinite second derivative / kinetic energy), forcing an evanescent e^{-kappa x} tail inside the wall.",
+          "clarity": "2p: Clear and internally consistent."
+        }
+      }
+    },
+    {
+      "id": "room-2",
+      "index": 2,
+      "short_title": "Exponential Cliff & STM",
+      "title": "Exponential Width Sensitivity and Atomic-Scale Microscopy",
+      "subtitle": "Widening a vacuum gap by a single atom slashes tunneling current by 10x — turning a quantum quirk into a microscope that feels individual atoms",
+      "visual": null,
+      "visual_spec": {
+        "kind": "parametric_curve",
+        "title": "Tunneling Transmission T(L) vs. Barrier Width L",
+        "predict": "Drag decay rate p (proportional to sqrt(m(V0-E))): predict what happens to tunneling probability when barrier width L merely doubles from 1 to 2.",
+        "x_label": "Barrier width L (Angstroms)",
+        "y_label": "Transmission T (%)",
+        "x_range": [0, 4],
+        "y_range": [0, 105],
+        "param": {
+          "name": "p",
+          "label": "Decay rate k",
+          "min": 0.4,
+          "max": 2.0,
+          "step": 0.1,
+          "default": 0.9,
+          "unit": ""
+        },
+        "curves": [
+          {
+            "label": "Transmission 100*exp(-2*k*L)",
+            "expr": "100 * exp(-2 * p * x)",
+            "color": "amber",
+            "dashed": false
+          },
+          {
+            "label": "Heavier mass / higher wall (k=1.6)",
+            "expr": "100 * exp(-3.2 * x)",
+            "color": "green",
+            "dashed": true
+          }
+        ],
+        "threshold": {
+          "y": 10,
+          "label": "10% STM sensitivity floor"
+        }
+      },
+      "rigor_label": "Physics",
+      "concept_core": "For a thick barrier, transmission probability scales exponentially as T ~ exp(-2 * kappa * L), where kappa = sqrt(2m(V0 - E))/hbar. Because L sits inside the exponent, doubling L squares the attenuation (T -> T^2) rather than halving it. Likewise, heavier particles (like protons vs electrons, 1836x heavier) have ~43x larger kappa, suppressing tunneling astronomically. A Scanning Tunneling Microscope (STM) exploits this extreme exponential sensitivity: a 1 Angstrom change in tip-surface vacuum gap changes current by roughly an order of magnitude, resolving individual atoms.",
+      "lesson_md": "### Why doubling the wall doesn't halve the rate — it *squares* the drop\n\nBecause the probability density scales as $|\\psi(L)|^2$, the transmission probability across a barrier of width $L$ obeys:\n\n$$T(L) \\approx e^{-2\\kappa L}, \\qquad \\kappa = \\frac{\\sqrt{2m(V_0 - E)}}{\\hbar}$$\n\nLook at what lives inside that exponent:\n\n1. **Width $L$:** If a `1 Å` barrier lets `10%` of electrons through ($T = 0.1$), doubling the width to `2 Å` does **not** give `5%` — it gives $0.1^2 = 1\\%$! Triple it to `3 Å` and transmission plunges to `0.1%`.\n2. **Mass $m$:** A proton is `1,836×` heavier than an electron, making $\\kappa$ roughly $\\sqrt{1836} \\approx 43\\times$ larger. That is why electrons tunnel routinely inside flash memory and transistors while protons (and baseballs!) almost never tunnel across macroscopic gaps.\n\n### Turning exponential decay into an atomic microscope (STM)\n\nIn a **Scanning Tunneling Microscope (STM)**, a razor-sharp metal needle hovers a few Ångströms above a conducting sample — separated only by vacuum (a potential barrier of height $\\approx 4\\text{ eV}$). Because moving the tip by **just `1 Å` (less than one atom's width)** changes tunneling current by roughly **`10×`**, a feedback loop scanning the tip across the surface maps out individual atoms in crisp 3D relief.",
+      "seed_question": {
+        "id": "q-qt-r2-seed",
+        "attempt_num": 1,
+        "angle": "Exponential width squaring + electron vs proton mass scaling",
+        "rigor_label": "Physics",
+        "prompt_md": "1. Suppose a `1 Å` vacuum barrier gives a tunneling probability of $T = 0.10$ (`10%`). Approximately what happens to $T$ if you double the barrier width to `2 Å`, and why does this give an STM sub-atomic vertical resolution?\n2. Why do electrons tunnel readily across nanometer-scale chip insulators whereas protons at the exact same energy deficit $(V_0 - E)$ have vastly lower transmission?",
+        "placeholder": "Compute T(2L) from exponential decay and explain how mass m enters kappa...",
+        "rubric": {
+          "intuition": "4p: Correctly explains that doubling width squares the transmission (0.10 -> ~0.01, a 10x drop per Angstrom), making STM current hypersensitive to sub-atomic height changes; explains heavier mass yields steeper exponential decay.",
+          "math": "4p: Ties T ~ exp(-2*kappa*L) to T(2L) = T(L)^2 = 0.01 and cites kappa = sqrt(2m(V0-E))/hbar (~43x larger kappa for a 1836x heavier proton).",
+          "clarity": "2p: Clear and internally consistent."
+        }
+      }
+    },
+    {
+      "id": "room-3",
+      "index": 3,
+      "short_title": "STM Atomic Scan",
+      "title": "Scanning Tunneling Feedback and Flash Memory Leaks",
+      "subtitle": "How the exact same exponential gap law powers Nobel-winning atomic microscopes and sets the ultimate shrink limit of modern microchips",
+      "visual": null,
+      "visual_spec": {
+        "kind": "schematic",
+        "version": 1,
+        "title": "STM Tip Scanning Over a Single Surface Atom",
+        "predict": "Before playing: as the STM needle moves horizontally over a raised surface atom (gap shrinks from 6 A to 4 A), predict what happens to tunneling current before feedback lifts the tip.",
+        "teaches": "A tiny decrease in vacuum gap causes tunneling current to spike exponentially; STM feedback lifts the tip to hold current constant, tracing the atom's exact height.",
+        "elements": {
+          "tip": {
+            "type": "strip",
+            "title": "STM Tip & Feedback",
+            "segs": [
+              {"id": "pos", "label": "TIP X", "value": "FLAT", "w": 1, "tone": "p1"},
+              {"id": "gap", "label": "GAP L", "value": "6.0 A", "w": 1, "tone": "neutral"},
+              {"id": "fb", "label": "PIEZO Z", "value": "HOLD", "w": 2, "tone": "muted"}
+            ]
+          },
+          "surface": {
+            "type": "slots",
+            "title": "Sample Surface (Vacuum Gap)",
+            "count": 4,
+            "cols": 4,
+            "index": true,
+            "prefix": "A",
+            "initial": [
+              {"slot": 0, "value": "FLAT", "tone": "neutral"},
+              {"slot": 1, "value": "ATOM", "tone": "p2"},
+              {"slot": 2, "value": "FLAT", "tone": "neutral"},
+              {"slot": 3, "value": "FLAT", "tone": "neutral"}
+            ]
+          },
+          "curr": {
+            "type": "meter",
+            "title": "Tunnel Current (nA)",
+            "value": 10,
+            "max": 100,
+            "unit": " nA",
+            "tone": "p1",
+            "history": true
+          },
+          "height": {
+            "type": "meter",
+            "title": "Tip Height Z (pm)",
+            "value": 40,
+            "max": 100,
+            "unit": " pm",
+            "tone": "ok",
+            "history": true
+          }
+        },
+        "layout": [["tip"], ["surface"], ["curr", "height"]],
+        "links": [],
+        "steps": [
+          {
+            "caption": "Tip hovers 6.0 A above flat surface A0: steady 10 nA electron tunneling current flows across the vacuum barrier.",
+            "ops": [
+              {"op": "focus", "targets": ["tip", "surface", "curr"], "p": 1},
+              {"op": "send", "from": "tip.pos", "to": "surface.s0", "text": "10 nA", "tone": "p1", "p": 1},
+              {"op": "set", "target": "surface.s0", "tone": "p1", "state": "active", "p": 2}
+            ]
+          },
+          {
+            "caption": "Spatial check: tip scans right across the surface. Click the raised atom cell where vacuum gap L shrinks and current spikes.",
+            "ask": {
+              "pick": "surface",
+              "answer": "surface.s1",
+              "hint": "Click cell A1 (ATOM) — the raised atom reduces the vacuum barrier width L."
+            },
+            "ops": [
+              {"op": "focus", "targets": ["surface"], "p": 1}
+            ]
+          },
+          {
+            "caption": "Over raised atom A1, gap shrinks 6.0 A -> 4.0 A! Tunneling current explodes 9x (10 nA -> 92 nA) from exp(-2kL).",
+            "ops": [
+              {"op": "focus", "targets": ["tip", "surface", "curr"], "p": 1},
+              {"op": "set", "target": "tip.pos", "value": "ATOM A1", "tone": "warn", "state": "active", "p": 1},
+              {"op": "set", "target": "tip.gap", "value": "4.0 A", "tone": "bad", "state": "fault", "p": 1},
+              {"op": "send", "from": "tip.gap", "to": "surface.s1", "text": "SPIKE!", "tone": "bad", "p": 1},
+              {"op": "set", "target": "surface.s1", "tone": "bad", "state": "fault", "p": 2},
+              {"op": "meter", "target": "curr", "value": 92, "tone": "bad", "p": 2}
+            ]
+          },
+          {
+            "caption": "Constant-current feedback lifts the piezo tip (+50 pm) to restore gap = 6.0 A: current drops to 10 nA and Z records the atom!",
+            "ops": [
+              {"op": "focus", "targets": [], "p": 1},
+              {"op": "set", "target": "tip.fb", "value": "LIFT +Z", "tone": "ok", "state": "active", "p": 1},
+              {"op": "set", "target": "tip.gap", "value": "6.0 A", "tone": "ok", "state": "active", "p": 1},
+              {"op": "set", "target": "surface.s1", "tone": "ok", "state": "active", "p": 2},
+              {"op": "meter", "target": "curr", "value": 10, "tone": "ok", "p": 2},
+              {"op": "meter", "target": "height", "value": 90, "tone": "ok", "p": 2}
+            ]
+          }
+        ]
+      },
+      "rigor_label": "Physics",
+      "concept_core": "In constant-current STM mode, a piezoelectric actuator raises or lowers the tip to hold tunneling current constant; the piezo voltage directly traces surface topography at picometer resolution. The exact same quantum tunneling imposes a fundamental limit on silicon transistor scaling: once gate-oxide insulators shrink below ~1.5 nm, electrons tunnel directly through the gate wall, causing massive leakage current and forcing the shift to high-k dielectrics.",
+      "lesson_md": "### Constant-current mode: feeling atoms without touching them\n\nIf you simply dragged an STM needle at fixed height over a bumpy crystal, a single raised atom could crash into the tip. Instead, real STMs run in **constant-current feedback mode**:\n\n1. As the tip glides over a raised atom, the vacuum gap $L$ narrows by a fraction of an Ångström.\n2. Tunneling current $I \\propto e^{-2\\kappa L}$ spikes immediately.\n3. A piezoelectric actuator pulls the tip upward until current returns to its setpoint (`10 nA`).\n\nRecording how far the piezo had to lift at every $(x, y)$ coordinate produces an **atomic-resolution height map** — without the tip ever physically touching the surface.\n\n### The dark side of tunneling: why microchips hit a wall\n\nThe exact same exponential law haunts modern chip designers. Inside a transistor, a thin **gate oxide** wall stops electrons from leaking out of the gate wire. As engineers shrank gate oxides down to `~1.2 nm` (only ~5 atoms thick!), electrons began **quantum-tunneling straight through the insulator**, turning chips into hot leaky sieves. The industry solved it not by changing quantum mechanics, but by swapping silicon dioxide for **high-k dielectrics** (like hafnium oxide) that allow a *physically thicker* wall $L$ with the same electrical capacitance.",
+      "seed_question": {
+        "id": "q-qt-r3-seed",
+        "attempt_num": 1,
+        "angle": "STM constant-current feedback + transistor gate-oxide tunneling limit",
+        "rigor_label": "Physics",
+        "prompt_md": "1. In **constant-current** STM mode, the current stays nearly flat at `10 nA` as the tip scans over an atom — so what signal actually produces the 3D image of the atom?\n2. Why did shrinking transistor silicon-dioxide gate walls below `~1.5 nm` cause severe power leakage, and how do **high-k dielectrics** mitigate tunneling?",
+        "placeholder": "Explain what signal STM records in constant-current mode and how high-k materials fight tunneling...",
+        "rubric": {
+          "intuition": "4p: Identifies the piezoelectric vertical feedback voltage/displacement (Z height needed to hold current constant) as the imaging signal; recognizes thin gate oxides allow direct electron quantum tunneling causing leakage.",
+          "math": "4p: Explains high-k dielectrics achieve the same capacitance at a larger physical barrier thickness L, exponentially suppressing leakage via T ~ exp(-2*kappa*L).",
+          "clarity": "2p: Clear and internally consistent."
+        }
+      }
+    }
+  ],
+  "boss": {
+    "title": "Quantum Tunneling · 3-Phase Bloom Boss",
+    "phases": [
+      {
+        "id": "phase-1",
+        "bloom_label": "Phase 1 · Apply",
+        "title": "The Alpha-Decay Isotope Paradox",
+        "prompt_md": "An alpha particle (helium nucleus) sits trapped inside a heavy radioactive nucleus behind a Coulomb potential barrier. Two isotopes have nearly the same barrier width, yet **Isotope A** has a slightly higher alpha escape energy $E$ (smaller $V_0 - E$) than **Isotope B** — and decays **10 billion times faster**.\n\nExplain quantitatively why a modest shift in $(V_0 - E)$ can change nuclear half-life by 10+ orders of magnitude, and why alpha particles emerge with full kinetic energy $E$ rather than losing energy inside the nuclear barrier.",
+        "placeholder": "Tie (V0 - E) inside the exponent to the 10^10 half-life swing and explain energy conservation...",
+        "rubric": "Because transmission scales as T ~ exp(-2*kappa*L) with kappa = sqrt(2m(V0-E))/hbar, even a small drop in (V0-E) reduces the exponent enough to multiply escape probability by many orders of magnitude (Geiger-Nuttall law). Energy is conserved during tunneling, so the escaped alpha particle carries full energy E (only the escape probability per wall collision changes)."
+      },
+      {
+        "id": "phase-2",
+        "bloom_label": "Phase 2 · Transfer",
+        "title": "Frustrated Total Internal Reflection (Glass Prisms)",
+        "prompt_md": "A laser beam strikes the inner face of a glass prism at a steep angle and undergoes **Total Internal Reflection** — classically `100%` reflects and `0%` enters the air gap. Yet when a second glass prism is brought within half a wavelength of the first (without touching), a bright beam suddenly continues straight through the second prism, with the **exact same color (frequency)** as the incoming laser.\n\nMap the **air gap**, **evanescent light field inside the air gap**, and **unchanged laser color** to their exact quantum tunneling counterparts, and predict what happens to transmitted brightness if the air gap doubles.",
+        "placeholder": "Map the optical setup to quantum tunneling and predict doubling the gap...",
+        "rubric": "Air gap = classically forbidden potential barrier (width L); evanescent optical wave decaying across air = evanescent e^{-kappa x} matter wave; unchanged laser color/frequency = conserved particle energy E (same wavelength/frequency, reduced intensity). Doubling the air gap squares the attenuation (exponential drop in transmitted brightness)."
+      },
+      {
+        "id": "phase-3",
+        "bloom_label": "Phase 3 · Evaluate",
+        "title": "Peer Review · Two Flawed Quantum Claims",
+        "prompt_md": "A student physics blog makes two claims. Expose the exact physical flaw in both:\n\n1. *\"During quantum tunneling, an electron pays an energy toll to cross the barrier, which is why its de Broglie wavelength is longer on the far side.\"*\n2. *\"Because an electron's probability density is non-zero inside the barrier, if you build an infinitely thin probe to measure the electron inside the wall, you will detect a particle with negative kinetic energy.\"*\n",
+        "placeholder": "Expose the exact flaw in both physics claims...",
+        "rubric": "1. Tunneling conserves energy E (for a symmetric free-space barrier V=0 on both sides), so the transmitted electron has the exact same energy, momentum, and de Broglie wavelength — only probability amplitude |psi|^2 drops. 2. Localizing the electron inside the narrow barrier width Delta x <= L introduces momentum/energy uncertainty (Delta p >= hbar/(2 Delta x)) that supplies enough energy to lift E above V0 — you never measure negative kinetic energy."
+      }
+    ]
+  },
+  "state": {
+    "max_watched_sec": 0,
+    "video_completed": false,
+    "rooms_completed": false,
+    "passed_stops": {},
+    "room_progress": {},
+    "boss_phase_idx": 0,
+    "boss_defeated": false,
+    "boss_breaks": [],
+    "questions": [],
+    "frames": [],
+    "notebook_pages": [],
+    "vault_draft": null,
+    "vault_committed": false
+  }
+}

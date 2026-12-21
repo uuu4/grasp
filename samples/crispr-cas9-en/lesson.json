@@ -20,121 +20,13 @@
       "title": "PAM Licensing, R-Loop Zipping, and Self-Defense",
       "subtitle": "Cas9 refuses to cut matching DNA without an adjacent 3-letter PAM tag — the exact hardware lock that stops bacteria from shredding their own genome",
       "visual": null,
-      "visual_spec": {
-        "kind": "schematic",
-        "version": 1,
-        "title": "Cas9 PAM Licensing & Double-Strand Cleavage",
-        "predict": "Before playing: both S0 (bacterial self-memory) and S3 (viral DNA) match the guide RNA sequence. Which site will Cas9 actually cleave, and why?",
-        "teaches": "Cas9 must bind a 3-bp NGG PAM before unzipping DNA; bacterial self-spacers lack a PAM and are never cut.",
-        "elements": {
-          "cas9": {
-            "type": "strip",
-            "title": "Cas9-gRNA Complex",
-            "segs": [
-              {"id": "grna", "label": "GUIDE RNA", "value": "ACGT-9", "w": 2, "tone": "p1"},
-              {"id": "hnh", "label": "HNH", "value": "IDLE", "w": 1, "tone": "muted"},
-              {"id": "ruvc", "label": "RuvC", "value": "IDLE", "w": 1, "tone": "muted"}
-            ]
-          },
-          "locus": {
-            "type": "slots",
-            "title": "DNA Sites (Self vs. Viral)",
-            "count": 6,
-            "cols": 6,
-            "index": true,
-            "prefix": "S",
-            "initial": [
-              {"slot": 0, "value": "SELF", "tone": "p3"},
-              {"slot": 1, "value": "ATT", "tone": "muted"},
-              {"slot": 3, "value": "VIRUS", "tone": "p2"},
-              {"slot": 4, "value": "AGG", "tone": "ok"}
-            ]
-          },
-          "pam": {
-            "type": "table",
-            "title": "PAM Gate Check",
-            "cols": ["SITE", "PAM", "RULE"],
-            "rows": [
-              ["S0 Self", "ATT", "SKIP"],
-              ["S3 Virus", "AGG", "CUT"]
-            ]
-          },
-          "lock": {
-            "type": "meter",
-            "title": "R-Loop Lock",
-            "value": 0,
-            "max": 100,
-            "unit": "%",
-            "tone": "neutral",
-            "history": true
-          }
-        },
-        "layout": [["cas9"], ["locus"], ["pam", "lock"]],
-        "links": [],
-        "steps": [
-          {
-            "caption": "Cas9 carries guide RNA ACGT-9. Both Self (S0) and Virus (S3) match ACGT-9, but only S3 sits next to an AGG PAM.",
-            "ops": [
-              {"op": "focus", "targets": ["cas9", "locus"], "p": 1},
-              {"op": "set", "target": "cas9.grna", "state": "active", "p": 1}
-            ]
-          },
-          {
-            "caption": "Spatial check: both S0 and S3 match the guide RNA. Click the ONLY DNA site Cas9 will actually cut.",
-            "ask": {
-              "pick": "locus",
-              "answer": "locus.s3",
-              "hint": "Check the PAM Gate table: Cas9 requires an adjacent NGG PAM (AGG at S4). Self site S0 has ATT."
-            },
-            "ops": [
-              {"op": "focus", "targets": ["locus", "pam"], "p": 1}
-            ]
-          },
-          {
-            "caption": "Self-defense: Cas9 probes S1 (ATT) next to bacterial memory S0. No NGG PAM -> instant skip without unzipping.",
-            "ops": [
-              {"op": "focus", "targets": ["cas9", "locus", "pam"], "p": 1},
-              {"op": "send", "from": "cas9.grna", "to": "locus.s1", "text": "PAM?", "tone": "warn", "p": 1},
-              {"op": "set", "target": "locus.s1", "tone": "warn", "state": "fault", "p": 2},
-              {"op": "set", "target": "pam.r0", "tone": "warn", "state": "active", "p": 2},
-              {"op": "meter", "target": "lock", "value": 0, "tone": "muted", "p": 2}
-            ]
-          },
-          {
-            "caption": "PAM lock: Cas9 clamps onto AGG (NGG) at S4, melting the helix to start zipping an RNA-DNA R-loop into S3 (60%).",
-            "ops": [
-              {"op": "focus", "targets": ["cas9", "locus", "pam", "lock"], "p": 1},
-              {"op": "send", "from": "cas9.grna", "to": "locus.s4", "text": "NGG!", "tone": "ok", "p": 1},
-              {"op": "set", "target": "locus.s4", "tone": "ok", "state": "active", "p": 2},
-              {"op": "set", "target": "pam.r1", "tone": "ok", "state": "active", "p": 2},
-              {"op": "send", "from": "locus.s4", "to": "locus.s3", "text": "UNZIP", "tone": "p1", "p": 3},
-              {"op": "meter", "target": "lock", "value": 60, "tone": "accent", "p": 3}
-            ]
-          },
-          {
-            "caption": "Full 20/20 R-loop lock (100%): conformational snap arms both scissor domains (HNH + RuvC) simultaneously.",
-            "ops": [
-              {"op": "send", "from": "cas9.grna", "to": "locus.s3", "text": "20/20", "tone": "p1", "p": 1},
-              {"op": "set", "target": "locus.s3", "tone": "p1", "state": "active", "p": 2},
-              {"op": "set", "target": "cas9.hnh", "value": "ARMED", "tone": "bad", "state": "active", "p": 2},
-              {"op": "set", "target": "cas9.ruvc", "value": "ARMED", "tone": "bad", "state": "active", "p": 2},
-              {"op": "meter", "target": "lock", "value": 100, "tone": "ok", "p": 2}
-            ]
-          },
-          {
-            "caption": "Blunt Double-Strand Break: HNH and RuvC cleave both strands at viral S3 (DSB) while Self S0 stays completely intact.",
-            "ops": [
-              {"op": "focus", "targets": ["cas9", "locus"], "p": 1},
-              {"op": "send", "from": "cas9.hnh", "to": "locus.s3", "text": "CUT +", "tone": "bad", "p": 1},
-              {"op": "send", "from": "cas9.ruvc", "to": "locus.s3", "text": "CUT -", "tone": "bad", "p": 1},
-              {"op": "set", "target": "cas9.hnh", "value": "CUT", "tone": "bad", "state": "fault", "p": 2},
-              {"op": "set", "target": "cas9.ruvc", "value": "CUT", "tone": "bad", "state": "fault", "p": 2},
-              {"op": "set", "target": "locus.s3", "value": "DSB", "tone": "bad", "state": "fault", "p": 2},
-              {"op": "set", "target": "locus.s0", "tone": "p3", "state": "active", "p": 2}
-            ]
-          }
-        ]
+      "animation": {
+        "src": "/static/samples/crispr-cas9-en/room1_crispr_pam.mp4",
+        "poster": "/static/samples/crispr-cas9-en/room1_crispr_pam.png",
+        "title": "3D DNA Double Helix · PAM Licensing, R-Loop & Cleavage",
+        "caption": "Cas9 bounces off bacterial self-DNA (no NGG PAM), clamps viral AGG PAM, unzips a 3D R-loop bubble, and snaps both HNH + RuvC blades cleanly across the helix."
       },
+      "visual_spec": null,
       "rigor_label": "Mechanism",
       "concept_core": "SpCas9 is a two-factor molecular lock: it first scans double-stranded DNA for a short 3-bp PAM motif (5'-NGG-3'). Only after PAM binding does Cas9 locally melt the DNA helix and test 20-nt guide RNA complementarity via R-loop zipping. Full pairing triggers a conformational change that activates both nuclease domains (HNH and RuvC) to make a blunt double-strand break. Bacterial CRISPR arrays store identical spacers without an adjacent PAM, preventing autoimmune self-cleavage.",
       "lesson_md": "### A molecular search engine with a two-factor lock\n\nA human cell packs roughly `3 billion` base pairs of tightly wound DNA. If the **Cas9** protein had to unwind every single base pair to test whether it matches its 20-letter **guide RNA (gRNA)**, finding one target gene would take hours.\n\nInstead, Cas9 solves search speed and self-defense with one elegant trick: **PAM licensing**. Before checking a single letter of your guide RNA, Cas9 scans closed double-stranded DNA exclusively for a tiny 3-letter landmark called a **PAM** (*Protospacer Adjacent Motif* — `5'-NGG-3'` for *Streptococcus pyogenes* Cas9).\n\n### Why bacteria don't shred their own CRISPR memory\n\nIn nature, CRISPR is a bacterial immune archive: bacteria save snippets of past viral DNA inside their own genome's **CRISPR array**, then transcribe those snippets into guide RNAs. That creates an obvious paradox: **the bacterium's own archive contains a 100% exact match to the guide RNA!**\n\nWhy doesn't Cas9 cut its own archive? Because the conserved repeat flanking every stored spacer in the bacterial CRISPR array **does not form an `NGG` PAM**. Without PAM contact, Cas9 never pries the two DNA strands apart — it bounces off harmlessly.\n\n### From PAM clamp to blunt scissor snap\n\nOnly when Cas9 bumps into a valid `NGG` PAM does it bend and locally melt the helix, zipping the 20-nt guide RNA against the target strand into a three-stranded **R-loop**. Once the full R-loop locks in, Cas9 snaps into its active shape and fires two independent molecular blades simultaneously:\n\n- **HNH domain** cleaves the DNA strand paired with the guide RNA.\n- **RuvC domain** cleaves the opposite displaced strand.\n\nThe result is a clean, blunt **Double-Strand Break (DSB)** located `3` base pairs upstream of the PAM.",
@@ -219,126 +111,13 @@
       "title": "The Cell Does the Editing: NHEJ Knockout vs. HDR Precision",
       "subtitle": "Cas9 only breaks the DNA — whether you destroy a gene or rewrite a disease mutation depends on which cellular repair crew answers the alarm",
       "visual": null,
-      "visual_spec": {
-        "kind": "schematic",
-        "version": 1,
-        "title": "Double-Strand Break Repair: NHEJ vs. HDR",
-        "predict": "Before playing: if Cas9 cuts a gene inside a non-dividing G1 cell (like an adult neuron), which repair pathway dominates — knockout indels or exact donor template copying?",
-        "teaches": "Cas9 only creates the break; G1 cells default to error-prone NHEJ (frameshift knockout), while exact HDR copying requires S/G2 phase plus a donor template.",
-        "elements": {
-          "cycle": {
-            "type": "strip",
-            "title": "Cell Cycle & Repair Pathway",
-            "segs": [
-              {"id": "phase", "label": "PHASE", "value": "G1", "w": 1, "tone": "warn"},
-              {"id": "route", "label": "PATHWAY", "value": "NHEJ", "w": 1, "tone": "bad"},
-              {"id": "outcome", "label": "OUTCOME", "value": "OPEN DSB", "w": 2, "tone": "neutral"}
-            ]
-          },
-          "dna": {
-            "type": "slots",
-            "title": "Gene Locus (B1)",
-            "count": 4,
-            "cols": 4,
-            "index": true,
-            "prefix": "B",
-            "initial": [
-              {"slot": 0, "value": "ATG", "tone": "p1"},
-              {"slot": 2, "value": "CCA", "tone": "p1"},
-              {"slot": 3, "value": "TAG", "tone": "p1"}
-            ]
-          },
-          "donor": {
-            "type": "slots",
-            "title": "Repair Pool",
-            "count": 4,
-            "cols": 4,
-            "index": true,
-            "prefix": "D",
-            "initial": [
-              {"slot": 0, "value": "+1b", "tone": "bad"},
-              {"slot": 1, "value": "FIX", "tone": "ok"}
-            ]
-          },
-          "nhej": {
-            "type": "meter",
-            "title": "Knockout (NHEJ)",
-            "value": 85,
-            "max": 100,
-            "unit": "%",
-            "tone": "warn",
-            "history": true
-          },
-          "hdr": {
-            "type": "meter",
-            "title": "Precision (HDR)",
-            "value": 5,
-            "max": 100,
-            "unit": "%",
-            "tone": "muted",
-            "history": true
-          }
-        },
-        "layout": [["cycle"], ["dna", "donor"], ["nhej", "hdr"]],
-        "links": [],
-        "steps": [
-          {
-            "caption": "Cas9 leaves an open Double-Strand Break at B1 ([ATG | — | CCA | TAG]). In G1 phase, only fast NHEJ is active.",
-            "ops": [
-              {"op": "focus", "targets": ["cycle", "dna"], "p": 1},
-              {"op": "set", "target": "dna.s1", "state": "fault", "p": 1}
-            ]
-          },
-          {
-            "caption": "Spatial check: in a G1 cell (no S/G2 HDR machinery), click which Repair Pool piece gets jammed into break B1.",
-            "ask": {
-              "pick": "donor",
-              "answer": "donor.s0",
-              "hint": "G1 cells rely on error-prone NHEJ, inserting/deleting random bases (+1b at D0) instead of copying FIX."
-            },
-            "ops": [
-              {"op": "focus", "targets": ["cycle", "dna", "donor"], "p": 1}
-            ]
-          },
-          {
-            "caption": "NHEJ jams +1bp into B1: downstream codons shift out of frame (SHFT / STOP) -> Gene Knockout (95% NHEJ).",
-            "ops": [
-              {"op": "focus", "targets": ["dna", "donor", "nhej", "hdr"], "p": 1},
-              {"op": "transfer", "from": "donor.s0", "to": "dna.s1", "tone": "bad", "p": 1},
-              {"op": "set", "target": "dna.s2", "value": "SHFT", "tone": "bad", "state": "fault", "p": 2},
-              {"op": "set", "target": "dna.s3", "value": "STOP", "tone": "bad", "state": "fault", "p": 2},
-              {"op": "set", "target": "cycle.outcome", "value": "KNOCKOUT", "tone": "bad", "state": "active", "p": 2},
-              {"op": "meter", "target": "nhej", "value": 95, "tone": "bad", "p": 2},
-              {"op": "meter", "target": "hdr", "value": 2, "tone": "muted", "p": 2}
-            ]
-          },
-          {
-            "caption": "Now switch to a dividing S/G2 cell with a homologous Donor Template (FIX at D1): HDR blueprint machinery wakes up.",
-            "ops": [
-              {"op": "focus", "targets": ["cycle", "dna", "donor"], "p": 1},
-              {"op": "set", "target": "cycle.phase", "value": "S/G2", "tone": "ok", "state": "active", "p": 1},
-              {"op": "set", "target": "cycle.route", "value": "HDR", "tone": "ok", "state": "active", "p": 1},
-              {"op": "set", "target": "cycle.outcome", "value": "COPYING", "tone": "ok", "p": 1},
-              {"op": "set", "target": "dna.s1", "value": "", "tone": "neutral", "state": "fault", "p": 1},
-              {"op": "set", "target": "dna.s2", "value": "CCA", "tone": "p1", "p": 2},
-              {"op": "set", "target": "dna.s3", "value": "TAG", "tone": "p1", "p": 2}
-            ]
-          },
-          {
-            "caption": "HDR copies FIX cleanly from D1 into break B1: reading frame stays intact ([ATG | FIX | CCA | TAG]) — 82% precision.",
-            "ops": [
-              {"op": "focus", "targets": [], "p": 1},
-              {"op": "transfer", "from": "donor.s1", "to": "dna.s1", "tone": "ok", "p": 1},
-              {"op": "set", "target": "dna.s1", "tone": "ok", "state": "active", "p": 2},
-              {"op": "set", "target": "dna.s2", "tone": "ok", "state": "active", "p": 2},
-              {"op": "set", "target": "dna.s3", "tone": "ok", "state": "active", "p": 2},
-              {"op": "set", "target": "cycle.outcome", "value": "REPAIRED", "tone": "ok", "state": "active", "p": 2},
-              {"op": "meter", "target": "nhej", "value": 18, "tone": "muted", "p": 2},
-              {"op": "meter", "target": "hdr", "value": 82, "tone": "ok", "p": 2}
-            ]
-          }
-        ]
+      "animation": {
+        "src": "/static/samples/crispr-cas9-en/room3_nhej_hdr.mp4",
+        "poster": "/static/samples/crispr-cas9-en/room3_nhej_hdr.png",
+        "title": "3D Helix Repair · NHEJ Frameshift vs. HDR Donor Template",
+        "caption": "Top: G1 error-prone NHEJ jams a +1bp indel into the break, scrambling the downstream reading frame (knockout). Bottom: S/G2 HDR copies a donor blueprint seamlessly."
       },
+      "visual_spec": null,
       "rigor_label": "Mechanism",
       "concept_core": "Cas9 does not rewrite DNA; it only triggers a double-strand break (DSB). The host cell repairs the DSB via two competing pathways: NHEJ (Non-Homologous End Joining), which operates throughout the cell cycle by directly ligating ends and frequently introduces small insertions/deletions (indels) causing frameshift knockouts; or HDR (Homology-Directed Repair), which uses a homologous donor DNA template for precise edits but is largely restricted to dividing cells in S/G2 phase.",
       "lesson_md": "### The biggest CRISPR myth: Cas9 doesn't paste new DNA\n\nPopular diagrams make it look like Cas9 cuts out a bad gene and glues a healthy one in its place. In reality, **Cas9 has zero DNA-writing ability**. Its job ends the moment it snaps the chromosome in two.\n\nA broken chromosome is a life-or-death emergency for a cell, so the cell's own **DNA repair crews** rush to the break. Which crew wins determines whether you **destroy** the gene or **precisely rewrite** it.\n\n### Crew 1: NHEJ — Fast emergency duct tape (Gene Knockout)\n\n**Non-Homologous End Joining (NHEJ)** is active in every phase of the cell cycle (`G1`, `S`, `G2`, and non-dividing cells). It grabs the two broken DNA ends and glues them back together as fast as possible.\n\nBecause the repair is sloppy, NHEJ frequently drops or inserts a few random bases (**indels**). Inside a protein-coding exon, inserting even `+1` or `+2` bases shifts every downstream 3-letter codon (**frameshift**), hitting a premature `STOP` codon and shutting the gene off completely (**knockout**).\n\n### Crew 2: HDR — Blueprint-guided surgery (Precision Edit)\n\n**Homology-Directed Repair (HDR)** normally uses the cell's freshly copied sister chromatid as an error-free blueprint. Bioengineers hijack HDR by flooding the cell with a synthetic **Donor DNA Template** carrying the desired sequence flanked by matching homology arms.\n\nThe crucial catch: **HDR machinery is largely shut off outside the `S/G2` phases of dividing cells.** That is why classic CRISPR-HDR works poorly in non-dividing adult neurons or heart muscle cells — motivating newer **Base Editors** and **Prime Editors** that use a Cas9 *nickase* (one blade disabled) to rewrite DNA without creating a full double-strand break.",
