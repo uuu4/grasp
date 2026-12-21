@@ -171,6 +171,10 @@ def sanitize_lesson_for_client(lesson: dict) -> dict:
     return out
 
 
+def library_index() -> dict:
+    return {"lessons": compiler.list_lessons(), "samples": compiler.list_lessons(samples=True)}
+
+
 class GraspHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         pass
@@ -188,16 +192,37 @@ class GraspHandler(BaseHTTPRequestHandler):
         if not path.exists() or not path.is_file():
             self.send_error(HTTPStatus.NOT_FOUND)
             return
-        data = path.read_bytes()
         ctype = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype == "application/javascript":
             ctype += "; charset=utf-8"
-        self.send_response(200)
+        # Browsers seek within Manim clips using single byte-range requests.
+        size = path.stat().st_size
+        start, end = 0, size - 1
+        video = path.suffix.lower() == ".mp4"
+        requested = re.fullmatch(r"bytes=(\d{0,19})-(\d{0,19})", self.headers.get("Range", "")) if video else None
+        if requested and any(requested.groups()):
+            first, last = requested.groups()
+            start = int(first) if first else max(0, size - int(last))
+            if first and last:
+                end = min(end, int(last))
+            if start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        else:
+            self.send_response(200)
+        if video:
+            self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Length", str(end - start + 1))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(data)
+        with path.open("rb") as fh:
+            fh.seek(start)
+            self.wfile.write(fh.read(end - start + 1))
 
     def _is_loopback_request(self) -> bool:
         client_ip = (self.client_address[0] if self.client_address else "").strip()
@@ -315,11 +340,13 @@ class GraspHandler(BaseHTTPRequestHandler):
             return self._send_json(snap)
 
         if path == "/api/lessons":
-            return self._send_json({"lessons": compiler.list_lessons()})
+            return self._send_json(library_index())
 
         if path == "/api/reviews":
-            summary = urllib.parse.parse_qs(parsed.query).get("summary") == ["1"]
-            return self._send_json(compiler.review_queue(summary=summary))
+            params = urllib.parse.parse_qs(parsed.query)
+            return self._send_json(compiler.review_queue(
+                summary=params.get("summary") == ["1"], samples=params.get("library") == ["samples"]
+            ))
 
         m_exp = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/export", path)
         if m_exp:
@@ -379,7 +406,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                     return self._send_json({"error": str(exc)}, 400)
                 return self._send_json({
                     "lesson": sanitize_lesson_for_client(lesson),
-                    "lessons": compiler.list_lessons(),
+                    **library_index(),
                 })
 
             if path == "/api/jobs/compile-rooms":
@@ -580,7 +607,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                     return self._send_json({"error": "Lesson not found."}, 404)
                 if not rated:
                     return self._send_json({"error": "This card is no longer due. Reopen review to refresh."}, 409)
-                return self._send_json(compiler.review_queue())
+                return self._send_json(compiler.review_queue(samples=compiler.is_sample(m_review.group(1))))
 
             m_reset_les = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/reset", path)
             if m_reset_les:
@@ -592,18 +619,20 @@ class GraspHandler(BaseHTTPRequestHandler):
                 lesson = compiler.reset_lesson_state(lesson)
                 return self._send_json({
                     "lesson": sanitize_lesson_for_client(lesson),
-                    "lessons": compiler.list_lessons(),
+                    **library_index(),
                 })
 
             m_del_les = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/delete", path)
             if m_del_les:
                 lid = m_del_les.group(1)
+                if compiler.is_sample(lid):
+                    return self._send_json({"error": "Reset a sample to clear its progress."}, 400)
                 target = (compiler.DATA_DIR / lid).resolve()
                 data_root = compiler.DATA_DIR.resolve()
                 if target.parent != data_root or not target.exists():
                     return self._send_json({"error": "Lesson not found."}, 404)
                 shutil.rmtree(target)
-                return self._send_json({"deleted": lid, "lessons": compiler.list_lessons()})
+                return self._send_json({"deleted": lid, **library_index()})
 
             m_prog = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/progress", path)
             if m_prog:
@@ -1045,15 +1074,12 @@ def main() -> None:
     if args.model:
         os.environ["GRASP_MODEL"] = args.model
 
-    seeded = compiler.seed_sample_lessons()
     info = compiler.get_provider_info()
     server = ThreadingHTTPServer((args.host, PORT), GraspHandler)
     lan_ip = compiler.get_lan_ip()
     local_url = f"http://127.0.0.1:{PORT}"
     print(f"Grasp running → {local_url}  (LAN/iPhone: http://{lan_ip}:{PORT})", flush=True)
     print(f"LLM backend: {info['provider']}" + (f" ({info['model']})" if info["model"] else ""), flush=True)
-    if seeded:
-        print(f"Seeded sample lesson(s): {', '.join(seeded)}", flush=True)
     if args.open:
         threading.Timer(0.6, lambda: webbrowser.open(local_url)).start()
     server.serve_forever()

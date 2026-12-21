@@ -173,7 +173,8 @@ function attachMathPreview(ta) {
 window.addEventListener('load', function () { setTimeout(flushMath, 50); });
 
 /* ---------- durum ---------- */
-var L = null, S = null, lessons = [];
+var L = null, S = null, lessons = [], samples = [];
+var browsingSamples = qs.get('library') === 'samples';
 var ICONS = {
   lock: '<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><rect x="3" y="6.2" width="8" height="5.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M4.8 6.2V4.5a2.2 2.2 0 0 1 4.4 0v1.7" fill="none" stroke="currentColor" stroke-width="1.35"/></svg>',
   unlock: '<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><rect x="3" y="6.2" width="8" height="5.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M4.8 6.2V4.4a2.2 2.2 0 0 1 4.2-.8" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>',
@@ -182,7 +183,7 @@ var ICONS = {
 };
 var modalTriggerEl = null, qTriggerEl = null, cfgTriggerEl = null;
 var cfgState = { provider: 'auto', configured_provider: 'auto', model: '', configured: true, can_edit_config: false, has_key: false, base_url: '', ollama_host: 'http://127.0.0.1:11434' };
-var view = 'watch';
+var view = 'library';
 var activeRoomId = null, selectedBurnedId = null, roomBusy = false, roomVisKind = null, roomVisSpec = null, roomAnimSrc = null, roomVisMode = 'anim';
 var gateCollapsed = false;
 try { gateCollapsed = localStorage.getItem('grasp.gateCollapsed') === '1'; } catch (e) { /* yok */ }
@@ -302,32 +303,107 @@ function renderConfigBadge() {
   }
   if (ban) ban.hidden = !!cfgState.configured;
 }
+function updateIndex(data) {
+  lessons = data.lessons || [];
+  samples = data.samples || [];
+}
+function libraryItems() { return browsingSamples ? samples : lessons; }
+function lastLessonKey() { return browsingSamples ? 'grasp.sample' : 'grasp.lesson'; }
 function init() {
   loadConfig();
-  api('/api/lessons').then(function (d) { return d.lessons || []; }, function () { return []; }).then(function (ls) {
-    lessons = ls;
+  api('/api/lessons').then(function (d) {
+    updateIndex(d);
+    if (PREVIEW === 'empty') {
+      browsingSamples = false;
+      lessons = [];
+    }
     renderMenu();
+    if (PREVIEW === 'empty') return showLibrary();
     var id = qs.get('lesson');
-    try { id = id || localStorage.getItem('grasp.lesson'); } catch (e) { /* yok */ }
-    if (!lessons.some(function (l) { return l.id === id; })) id = lessons[0] && lessons[0].id;
-    if (PREVIEW === 'empty') { showEmpty(); return; }
+    var available = lessons.concat(samples);
+    if (!available.some(function (l) { return l.id === id; })) {
+      id = PREVIEW && available.length ? available[0].id : null;
+    }
     if (id) return openLesson(id).then(function () { if (PREVIEW === 'modal') openCreateModal('room', $('topNewBtn')); });
     if (PREVIEW) return setLesson(demoLesson());
-    showEmpty();
+    showLibrary();
+  }).catch(function (err) {
+    toast(err.message);
+    showLibrary();
   });
 }
-function showEmpty() {
-  ['vWatch', 'vRooms', 'vBoss', 'vVault'].forEach(function (v) { $(v).hidden = true; });
-  $('vEmpty').hidden = false;
-  $('returnBtn').hidden = true;
-  if ($('rmBossBtn')) $('rmBossBtn').hidden = true;
-  if ($('rmQBtn')) $('rmQBtn').hidden = true;
-  if ($('readProg')) $('readProg').hidden = true;
+window.addEventListener('pageshow', function (e) {
+  // A cached library may predate progress made in the lesson we just left.
+  if (e.persisted && view === 'library') init();
+});
+function showLibrary() {
+  if (browsingSamples && !samples.length) browsingSamples = false;
+  $('vLibrary').hidden = false;
+  $('libraryReview').hidden = false;
+  renderLibrary();
 }
+function renderLibrary() {
+  var grid = $('lessonGrid'), query = $('lessonSearch').value.trim().toLowerCase();
+  var items = libraryItems(), empty = !items.length;
+  $('mineLink').setAttribute('aria-current', browsingSamples ? 'false' : 'page');
+  $('samplesLink').setAttribute('aria-current', browsingSamples ? 'page' : 'false');
+  $('samplesLink').hidden = !samples.length;
+  $('mineCount').textContent = lessons.length;
+  $('sampleCount').textContent = samples.length;
+  $('vEmpty').hidden = !empty;
+  $('sampleHint').hidden = !empty || !samples.length;
+  $('librarySearch').hidden = $('libraryMeta').hidden = empty;
+  $('libraryTitle').textContent = browsingSamples ? 'Sample library' : 'My lessons';
+  grid.textContent = '';
+  $('clearSearch').hidden = true;
+  if (empty) return;
+  var last;
+  try { last = localStorage.getItem(lastLessonKey()); } catch (e) { /* Storage is optional. */ }
+  var matches = items.filter(function (l) {
+    return [l.title, l.short_name, l.subtitle, l.subject, l.has_manim ? 'Manim' : ''].join(' ').toLowerCase().includes(query);
+  });
+  var mastered = items.filter(function (l) { return l.boss_defeated; }).length;
+  var count = matches.length;
+  $('librarySummary').textContent = query
+    ? (count ? count + ' of ' + items.length + ' shown' : 'No matching lessons')
+    : browsingSamples ? 'Try a lesson here. Your progress stays in the sample library.' : mastered + ' of ' + count + ' mastered';
+  $('clearSearch').hidden = count > 0;
+  matches.forEach(function (l) {
+    var rooms = l.mode === 'rooms';
+    var done = (rooms ? l.rooms_cleared : l.stops_passed) || 0;
+    var total = (rooms ? l.rooms_total : l.stops_total) || 0;
+    var started = l.started || done || l.open_gaps_count || l.video_completed || last === l.id;
+    var action = l.boss_defeated ? 'Review' : started ? 'Resume' : 'Start';
+    var progress = l.boss_defeated ? 'Mastered' : done + '/' + total + (rooms ? ' rooms' : ' stops');
+    var cover = esc(l.subject || 'general');
+    var subject = l.title.includes(' · ') ? l.title.split(' · ')[0] : cover;
+    var card = document.createElement('a');
+    card.className = 'lesson-card';
+    card.href = '/?lesson=' + encodeURIComponent(l.id);
+    card.innerHTML =
+      '<div class="lesson-art" data-cover="' + cover + '">' +
+        '<svg aria-hidden="true"><use href="/static/covers.svg#' + cover + '"/></svg>' +
+        (last === l.id ? '<span class="last-opened">Last opened</span>' : '') +
+      '</div>' +
+      '<div class="lesson-info"><span class="lab">' + esc(subject) + (l.has_manim ? ' · Manim' : '') + '</span>' +
+        '<h2>' + esc(l.short_name || l.title) + '</h2>' +
+        (total ? '<progress aria-hidden="true" max="' + esc(total) + '" value="' + esc(done) + '"></progress>' : '') +
+        '<div class="lesson-foot"><span>' + esc(progress) + '</span>' +
+        '<span class="lesson-action">' + action + ' <span aria-hidden="true">→</span></span></div>' +
+      '</div>';
+    grid.appendChild(card);
+  });
+}
+$('lessonSearch').oninput = renderLibrary;
+$('clearSearch').onclick = function () {
+  $('lessonSearch').value = '';
+  renderLibrary();
+  $('lessonSearch').focus();
+};
 function openLesson(id) {
   return api('/api/lessons/' + encodeURIComponent(id)).then(setLesson).catch(function (e) {
     toast(e.message);
-    if (!L) showEmpty();
+    if (!L) showLibrary();
   });
 }
 function normalizeState(st) {
@@ -340,12 +416,23 @@ function normalizeState(st) {
   return st;
 }
 function setLesson(d) {
+  if (!PREVIEW && qs.get('lesson') !== d.id) {
+    qs.set('lesson', d.id);
+    qs.delete('library');
+    qs.delete('room');
+    history.replaceState(null, '', '?' + qs);
+  }
   L = d; S = d.state = normalizeState(d.state);
-  try { localStorage.setItem('grasp.lesson', d.id); } catch (e) { /* yok */ }
+  browsingSamples = samples.some(function (l) { return l.id === d.id; });
+  $('libraryLink').href = browsingSamples ? '/?library=samples' : '/';
+  $('vLibrary').hidden = $('libraryReview').hidden = true;
+  $('libraryLink').hidden = false;
+  try { localStorage.setItem(lastLessonKey(), d.id); } catch (e) { /* yok */ }
   $('vEmpty').hidden = true;
   $('lessonName').textContent = d.short_name || d.title || '';
   $('lessonSep').hidden = !$('lessonName').textContent;
   selected = new Set(S.frames.map(function (f) { return f.filename; }));
+  if (roomAnimSrc) manim.load(null);
   draft = S.vault_draft || null;
   pauseOpen = false; pauseStop = null; finishing = false; activeQid = null;
   selectedBurnedId = null; roomBusy = false; roomVisKind = null; roomVisSpec = null; roomAnimSrc = null; roomVisMode = 'anim';
@@ -381,7 +468,8 @@ function setLesson(d) {
 function renderMenu() {
   var ul = $('lessonList');
   ul.textContent = '';
-  lessons.forEach(function (l) {
+  $('menuHeading').textContent = browsingSamples ? 'Sample library' : 'My lessons';
+  libraryItems().forEach(function (l) {
     var li = document.createElement('li');
     var b = document.createElement('button');
     b.type = 'button';
@@ -427,8 +515,9 @@ function renderMenu() {
       }
       clearTimeout(rstT);
       api('/api/lessons/' + encodeURIComponent(l.id) + '/reset', {}).then(function (res) {
-        lessons = res.lessons || lessons;
+        updateIndex(res);
         renderMenu();
+        if (!$('vLibrary').hidden) renderLibrary();
         if (L && L.id === l.id && res.lesson) setLesson(res.lesson);
         toast('Progress reset');
       }).catch(function (err) { toast(err.message); });
@@ -448,17 +537,14 @@ function renderMenu() {
       }
       clearTimeout(delT);
       api('/api/lessons/' + encodeURIComponent(l.id) + '/delete', {}).then(function (res) {
-        lessons = res.lessons || [];
+        updateIndex(res);
         renderMenu();
         toast('Lesson deleted');
-        if (L && L.id === l.id) {
-          L = null;
-          if (lessons.length) openLesson(lessons[0].id);
-          else { closeMenu(); showEmpty(); }
-        }
+        if (L && L.id === l.id) location.replace('/');
+        else if (!L) showLibrary();
       }).catch(function (err) { toast(err.message); });
     };
-    acts.appendChild(delBtn);
+    if (!browsingSamples) acts.appendChild(delBtn);
 
     li.appendChild(acts);
     ul.appendChild(li);
@@ -471,7 +557,7 @@ $('brandBtn').onclick = function (e) {
   if (open) {
     openSurface($('menu'));
     $('reviewCount').textContent = '';
-    api('/api/reviews?summary=1').then(function (q) {
+    api('/api/reviews?summary=1' + (browsingSamples ? '&library=samples' : '')).then(function (q) {
       if (q.due_count) $('reviewCount').textContent = q.due_count + ' due';
     }).catch(function () { /* Request errors are shown when review opens. */ });
   } else closeSurface($('menu'), 180);
@@ -518,13 +604,15 @@ function requestReview(path, body) {
     reviewDialog.scrollTop = 0;
   });
 }
-$('openReview').onclick = function () {
+$('libraryReview').onclick = $('openReview').onclick = function () {
   closeMenu();
+  manim.pause();
   if (view === 'watch' && pstate() === 1) player.pauseVideo();
   stopSchematicPlayback();
   $('reviewCard').hidden = $('reviewDone').hidden = true;
+  $('reviewTitle').textContent = browsingSamples ? 'Sample mistake review' : 'Mistake review';
   reviewDialog.showModal();
-  requestReview('/api/reviews');
+  requestReview('/api/reviews' + (browsingSamples ? '?library=samples' : ''));
 };
 reviewDialog.onclick = function (e) {
   if (e.target === reviewDialog) reviewDialog.close();
@@ -533,7 +621,7 @@ reviewDialog.onclose = function () {
   reviewRequest++;
   reviewCard = null;
   $('reviewAnswer').value = '';
-  $('brandBtn').focus();
+  ($('libraryReview').hidden ? $('brandBtn') : $('libraryReview')).focus();
 };
 $('reviewClose').onclick = $('reviewDone').onclick = function () { reviewDialog.close(); };
 $('reviewReveal').onclick = function () {
@@ -617,7 +705,14 @@ function closeCreateModal() {
 }
 if ($('openCreateBtn')) $('openCreateBtn').onclick = function () { openCreateModal('room', $('brandBtn')); };
 if ($('topNewBtn')) $('topNewBtn').onclick = function (e) { e.stopPropagation(); openCreateModal('room', this); };
-if ($('emptyRoomBtn')) $('emptyRoomBtn').onclick = function (e) { e.stopPropagation(); openCreateModal('room', this); };
+$('firstTopic').onsubmit = function (e) {
+  e.preventDefault();
+  var topic = $('firstTopicInput').value.trim();
+  if (topic) $('roomTopic').value = topic;
+  openCreateModal('room', $('firstTopicInput'));
+};
+$('emptyFileBtn').onclick = function () { openCreateModal('room', this); };
+$('emptyImportBtn').onclick = function () { openCreateModal('import', this); };
 if ($('emptyYtBtn')) $('emptyYtBtn').onclick = function (e) { e.stopPropagation(); openCreateModal('yt', this); };
 if ($('createClose')) $('createClose').onclick = closeCreateModal;
 if ($('createBackdrop')) $('createBackdrop').onclick = closeCreateModal;
@@ -771,7 +866,7 @@ if ($('importForm')) $('importForm').onsubmit = function (e) {
     $('importNote').className = 'note';
     resetImportFile();
     closeCreateModal();
-    if (res.lessons) lessons = res.lessons;
+    updateIndex(res);
     if (res.lesson) setLesson(res.lesson);
     toast('Lesson imported');
   }).catch(function (err) {
@@ -885,7 +980,7 @@ if ($('roomCompileForm')) $('roomCompileForm').onsubmit = function (e) {
   }, function (d) {
     $('roomTopic').value = ''; $('roomSource').value = ''; resetRoomFile();
     closeCreateModal();
-    api('/api/lessons').then(function (r) { lessons = r.lessons || []; }, function () { }).then(function () { setLesson(d); });
+    api('/api/lessons').then(updateIndex, function () { }).then(function () { setLesson(d); });
     toast('Room lesson compiled');
   });
 };
@@ -900,7 +995,7 @@ $('compileForm').onsubmit = function (e) {
   }, function (d) {
     $('compileUrl').value = '';
     closeCreateModal();
-    api('/api/lessons').then(function (r) { lessons = r.lessons || []; }, function () { }).then(function () { setLesson(d); });
+    api('/api/lessons').then(updateIndex, function () { }).then(function () { setLesson(d); });
     toast('YouTube lecture compiled');
   });
 };
@@ -944,7 +1039,7 @@ function setView(v) {
     if (fsEl()) exitFS();
     if (player && playerReady && player.pauseVideo) { try { player.pauseVideo(); } catch (e) { /* yok */ } }
   }
-  if (v !== 'rooms') stopSchematicPlayback();
+  if (v !== 'rooms') { stopSchematicPlayback(); manim.pause(); }
   stopVaultPoll();
   if (v === 'rooms') { renderRooms(); setTimeout(updateReadProgress, 60); }
   if (v === 'boss') renderBoss();
@@ -1468,7 +1563,7 @@ $('qdDel').onclick = function () {
 function syncRoomMenuCount() {
   if (!L || !isRoomMode()) return;
   var clearedCnt = roomsList().filter(function (r) { return r.cleared || roomProgress(r.id).cleared; }).length;
-  lessons.forEach(function (item) {
+  libraryItems().forEach(function (item) {
     if (item.id === L.id) {
       item.rooms_cleared = clearedCnt;
       item.boss_defeated = !!S.boss_defeated;
@@ -1957,21 +2052,28 @@ function seededNormals(seed, count) {
 }
 var BM_Z = seededNormals(20261219, 450);
 var OU_Z = [0, 1, 2, 3, 4].map(function (k) { return seededNormals(7711 + k * 97, 220); });
+// Room1FlowDiffeomorphism in samples/manim_scenes.py uses a 14-unit frame.
+// X coordinates below are offsets from the source and destination centers.
+var FLOW = { left: -4.2, right: 4.1, middle: -0.25, top: 1.05, bottom: -1.55 };
 var SAMP_PTS = (function () {
   var z = seededNormals(90210, 120), out = [];
-  for (var i = 0; i < 48; i++) {
-    var sx = z[i * 2] * 0.55, sy = z[i * 2 + 1] * 0.55;
-    var upper = (i % 2 === 0);
+  for (var i = 2; i < 48; i++) {
+    var sx = z[i * 2] * 0.5, sy = FLOW.middle + z[i * 2 + 1] * 0.5;
+    var island = sy >= FLOW.middle ? FLOW.top : FLOW.bottom;
     var ang = (i / 48) * Math.PI * 2;
-    var tx = (upper ? 0.15 : -0.1) + Math.cos(ang) * 0.36 + z[(i * 2 + 17) % 120] * 0.08;
-    var ty = (upper ? 0.62 : -0.58) + Math.sin(ang) * 0.22 + z[(i * 2 + 31) % 120] * 0.07;
-    out.push({ sx: sx, sy: sy, tx: tx, ty: ty, hi: i === 0 || i === 1 });
+    var tx = Math.cos(ang) * 0.54 + z[(i * 2 + 17) % 120] * 0.12;
+    var ty = island + Math.sin(ang) * 0.33 + z[(i * 2 + 31) % 120] * 0.105;
+    out.push({ sx: sx, sy: sy, tx: tx, ty: ty });
   }
+  // Draw the two highlighted paths last, using the video's exact endpoints.
+  out.push({ sx: 0.15, sy: 0.18, tx: -0.12, ty: 1.24, color: '#E5A83B' });
+  out.push({ sx: 0.12, sy: -0.58, tx: -0.15, ty: -1.32, color: '#3EC283' });
   return out;
 })();
 
 var KNOWN_VISUALS = {
   sampling_space: true,
+  quantum_barrier: true,
   flow_field: true,
   euler_step: true,
   brownian_scale: true,
@@ -3141,17 +3243,24 @@ function renderStageFlow(spec, activeIdx) {
   $('rmVisNum').textContent = 'STEP ' + (idx + 1) + ' / ' + stages.length + (curSt.metric ? (' · ' + curSt.metric) : '');
 }
 
-function drawParametricCurve(spec, pVal) {
+// Derive both axes from the displayed width. The canvas keeps the scene's
+// aspect ratio even when a narrow panel needs extra vertical space.
+function labContext(width, height) {
   var c = $('rmCanvas');
-  var r = c.getBoundingClientRect();
-  if (!r.width) return;
-  var dpr = window.devicePixelRatio || 1;
-  c.width = Math.round(r.width * dpr);
-  c.height = Math.round(r.height * dpr);
-  var W = 540, H = 196;
+  var pixels = Math.round(c.getBoundingClientRect().width * (window.devicePixelRatio || 1));
+  if (!pixels) return null;
+  var scale = pixels / width;
+  c.width = pixels;
+  c.height = Math.round(height * scale);
   var ctx = c.getContext('2d');
-  ctx.setTransform(c.width / W, 0, 0, c.height / H, 0, 0);
-  ctx.clearRect(0, 0, W, H);
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  return ctx;
+}
+
+function drawParametricCurve(spec, pVal) {
+  var W = 540, H = 196;
+  var ctx = labContext(W, H);
+  if (!ctx) return;
 
   var x0 = spec.x_range[0], x1 = spec.x_range[1];
   var y0 = spec.y_range[0], y1 = spec.y_range[1];
@@ -3259,7 +3368,8 @@ function hasLabVisual() {
   return !!(roomVisSpec || (roomVisKind && KNOWN_VISUALS[roomVisKind]));
 }
 
-function setRoomVisMode(mode, blinded) {
+var manim = GraspManim($);
+function setRoomVisMode(mode, autoplay) {
   var hasAnim = !!roomAnimSrc;
   var hasLab = hasLabVisual();
   if (mode === 'anim' && !hasAnim) mode = 'lab';
@@ -3280,45 +3390,33 @@ function setRoomVisMode(mode, blinded) {
   }
   if ($('rmAnimPane')) $('rmAnimPane').hidden = mode !== 'anim';
   if ($('rmLabPane')) $('rmLabPane').hidden = mode !== 'lab';
-  var vid = $('rmVideo');
-  if (vid) {
-    if (mode === 'anim' && hasAnim && !blinded && !reducedMotion()) {
-      var pr = vid.play();
-      if (pr && pr.catch) pr.catch(function () { /* autoplay guard */ });
-      if ($('rmAnimToggle')) $('rmAnimToggle').textContent = 'Pause';
-    } else {
-      try { vid.pause(); } catch (e) { /* yok */ }
-      if ($('rmAnimToggle')) $('rmAnimToggle').textContent = 'Play';
-    }
-  }
+  if (mode !== 'anim' || $('rmVis').inert) manim.pause();
+  else if (autoplay && !reducedMotion()) manim.play();
   if (mode === 'lab' && hasLab) requestAnimationFrame(function () { drawRoomVisual(roomVisVal); });
 }
 
-if ($('rmModeAnim')) $('rmModeAnim').onclick = function () { setRoomVisMode('anim', $('rmRead') && $('rmRead').classList.contains('blinded')); };
-if ($('rmModeLab')) $('rmModeLab').onclick = function () { setRoomVisMode('lab', $('rmRead') && $('rmRead').classList.contains('blinded')); };
-if ($('rmAnimToggle')) $('rmAnimToggle').onclick = function () {
-  var vid = $('rmVideo');
-  if (!vid) return;
-  if (vid.paused) {
-    var pr = vid.play();
-    if (pr && pr.catch) pr.catch(function () { /* yok */ });
-    this.textContent = 'Pause';
-  } else {
-    vid.pause();
-    this.textContent = 'Play';
+$('rmModeAnim').onclick = function () { setRoomVisMode('anim', false); };
+$('rmModeLab').onclick = function () {
+  if (roomVisMode === 'lab') return;
+  manim.pause();
+  var value = manim.labValue();
+  if (value !== null && !roomVisSpec) {
+    $('rmSlider').value = String(value);
+    roomVisTarget = roomVisVal = Number($('rmSlider').value);
   }
-};
-if ($('rmAnimReplay')) $('rmAnimReplay').onclick = function () {
-  var vid = $('rmVideo');
-  if (!vid) return;
-  vid.currentTime = 0;
-  var pr = vid.play();
-  if (pr && pr.catch) pr.catch(function () { /* yok */ });
-  if ($('rmAnimToggle')) $('rmAnimToggle').textContent = 'Pause';
+  setRoomVisMode('lab', false);
 };
 
 function setupRoomVisual(kind, anim, blinded, spec) {
   var box = $('rmVis');
+  box.inert = !!blinded;
+  var src = anim && anim.src || null;
+  var roomSwitched = roomAnimSrc !== src;
+  if (roomSwitched) {
+    roomAnimSrc = src;
+    manim.load(src ? anim : null);
+  }
+  kind = manim.labKind() || kind;
   var hasSpec = !!(spec && (spec.kind === 'schematic' || spec.kind === 'stage_flow' || spec.kind === 'parametric_curve'));
   var hasLab = hasSpec || !!(kind && KNOWN_VISUALS[kind]);
   var hasAnim = !!(anim && anim.src);
@@ -3333,32 +3431,12 @@ function setupRoomVisual(kind, anim, blinded, spec) {
   }
   box.hidden = false;
 
-  var roomSwitched = false;
   if (hasAnim) {
-    if (roomAnimSrc !== anim.src) {
-      roomAnimSrc = anim.src;
-      roomSwitched = true;
-      var vid = $('rmVideo');
-      if (vid) {
-        vid.poster = anim.poster || '';
-        vid.src = anim.src;
-        if (!anim.poster) {
-          vid.onloadedmetadata = function () {
-            if (vid.paused && vid.duration > 2) { try { vid.currentTime = Math.min(2.5, vid.duration * 0.45); } catch (e) { /* yok */ } }
-          };
-        } else {
-          vid.onloadedmetadata = null;
-        }
-        vid.load();
-      }
-    }
     if ($('rmAnimTitle')) $('rmAnimTitle').textContent = anim.title || 'Concept animation';
     if ($('rmAnimCap')) {
       $('rmAnimCap').textContent = anim.caption || '';
       $('rmAnimCap').hidden = !anim.caption;
     }
-  } else {
-    roomAnimSrc = null;
   }
 
   var sl = $('rmSlider');
@@ -3409,7 +3487,8 @@ function setupRoomVisual(kind, anim, blinded, spec) {
   } else if (kind && KNOWN_VISUALS[kind]) {
     stopSchematicPlayback();
     roomVisSpec = null;
-    if (predBox) predBox.hidden = true;
+    predTxt.textContent = manim.prediction();
+    predBox.hidden = !predTxt.textContent;
     if (sfBox) sfBox.hidden = true;
     if (schBox) schBox.hidden = true;
     if (playCtl) playCtl.hidden = true;
@@ -3417,7 +3496,11 @@ function setupRoomVisual(kind, anim, blinded, spec) {
     if (roomVisKind !== kind) {
       roomVisKind = kind;
       roomSwitched = true;
-      if (kind === 'sampling_space') {
+      if (kind === 'quantum_barrier') {
+        $('rmVisTitle').textContent = 'Wave envelope · |ψ(x)|';
+        $('rmSliderLab').textContent = 'Barrier width';
+        sl.min = '0'; sl.max = '5'; sl.step = '0.1'; sl.value = '2.1';
+      } else if (kind === 'sampling_space') {
         $('rmVisTitle').textContent = '2D toy space · Noise (p_init) to data islands (p_data)';
         $('rmSliderLab').textContent = 'Time t';
         sl.min = '0'; sl.max = '100'; sl.step = '1'; sl.value = '45';
@@ -3432,7 +3515,7 @@ function setupRoomVisual(kind, anim, blinded, spec) {
       } else if (kind === 'brownian_scale') {
         $('rmVisTitle').textContent = 'Scaling test: h vs √h vs 1';
         $('rmSliderLab').textContent = 'Steps n';
-        sl.min = '10'; sl.max = '300'; sl.step = '10'; sl.value = '80';
+        sl.min = '10'; sl.max = '300'; sl.step = '1'; sl.value = '80';
       } else if (kind === 'ou_equilibrium') {
         $('rmVisTitle').textContent = 'Ornstein-Uhlenbeck · θ = 0.5';
         $('rmSliderLab').textContent = 'Noise σ';
@@ -3453,7 +3536,7 @@ function setupRoomVisual(kind, anim, blinded, spec) {
   }
 
   var targetMode = roomSwitched ? (hasAnim ? 'anim' : 'lab') : roomVisMode;
-  setRoomVisMode(targetMode, !!blinded);
+  setRoomVisMode(targetMode, roomSwitched && !blinded);
 }
 
 function stepRoomVis() {
@@ -3487,6 +3570,38 @@ window.addEventListener('resize', function () {
   if (view === 'rooms' && hasLabVisual()) drawRoomVisual(roomVisVal);
 });
 
+// Match the dimensionless k and kappa in the Manim QuantumTunnelingWave scene.
+// Propagate the outgoing wave back from the right edge using continuity of
+// psi and its derivative, then normalize to unit incident amplitude.
+function drawBarrierEnvelope(ctx, W, H, width) {
+  var k = 2.65, decay = 0.62, half = width / 2;
+  var c = Math.cosh(decay * width), s = Math.sinh(decay * width);
+  var transmission = 1 / (1 + Math.pow((k / decay + decay / k) * s / 2, 2));
+  var amp = Math.sqrt(transmission), mid = W / 2, baseline = H - 26;
+  var scale = (W - 36) / 12, height = (H - 52) / 2;
+  ctx.fillStyle = 'rgba(226,85,80,.17)';
+  ctx.fillRect(mid - half * scale, 12, width * scale, baseline - 12);
+  ctx.strokeStyle = 'rgba(244,243,239,.28)';
+  ctx.beginPath(); ctx.moveTo(18, baseline); ctx.lineTo(W - 18, baseline); ctx.stroke();
+  ctx.strokeStyle = '#E5A83B'; ctx.lineWidth = 2; ctx.beginPath();
+  for (var i = 0; i <= 600; i++) {
+    var x = (i - 300) / 50, y = amp;
+    if (x < -half) {
+      var phase = -k * (x + half), u = Math.cos(phase), v = Math.sin(phase);
+      y *= Math.hypot(c * u + decay / k * s * v, k / decay * s * u + c * v);
+    } else if (x < half) {
+      var d = decay * (half - x);
+      y *= Math.hypot(Math.cosh(d), k / decay * Math.sinh(d));
+    }
+    ctx.lineTo(mid + x * scale, baseline - height * y);
+  }
+  ctx.stroke();
+  ctx.font = '12px system-ui, sans-serif'; ctx.fillStyle = '#AEABA3';
+  ctx.fillText('Incident + reflected', 18, H - 7);
+  ctx.fillText('Transmitted', W - 92, H - 7);
+  $('rmVisNum').textContent = 'Width ' + width.toFixed(1) + ' · Transmission ' + (100 * transmission).toFixed(2) + '%';
+}
+
 function drawRoomVisual(overrideVal) {
   if (!hasLabVisual() || $('rmVis').hidden) return;
   var val = overrideVal != null ? overrideVal : parseFloat($('rmSlider').value || '0');
@@ -3498,45 +3613,42 @@ function drawRoomVisual(overrideVal) {
     else if (roomVisSpec.kind === 'parametric_curve') drawParametricCurve(roomVisSpec, val);
     return;
   }
-  var c = $('rmCanvas');
-  var r = c.getBoundingClientRect();
-  if (!r.width) return;
-  var dpr = window.devicePixelRatio || 1;
-  c.width = Math.round(r.width * dpr);
-  c.height = Math.round(r.height * dpr);
-  var W = 540, H = 176;
-  var ctx = c.getContext('2d');
-  ctx.setTransform(c.width / W, 0, 0, c.height / H, 0, 0);
-  ctx.clearRect(0, 0, W, H);
+  var W = 540, H = roomVisKind === 'sampling_space' ? W * 560 / 1280 : 176;
+  var ctx = labContext(W, H);
+  if (!ctx) return;
 
-  if (roomVisKind === 'sampling_space') {
+  if (roomVisKind === 'quantum_barrier') {
+    drawBarrierEnvelope(ctx, W, H, val);
+  } else if (roomVisKind === 'sampling_space') {
     var t = val / 100;
     var e = t * t * (3 - 2 * t);
-    var lx = 118, rx = 422, cy = H / 2 + 4;
+    var unit = W / 14, lx = W / 2 + FLOW.left * unit, rx = W / 2 + FLOW.right * unit;
+    var yAt = function (y) { return H / 2 - y * unit; };
     // Left dashed circle: p_init = N(0, I)
     ctx.setLineDash([3, 4]); ctx.strokeStyle = 'rgba(234,231,224,.18)'; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.arc(lx, cy, 46, 0, 7); ctx.stroke();
+    ctx.beginPath(); ctx.arc(lx, yAt(FLOW.middle), 1.25 * unit, 0, Math.PI * 2); ctx.stroke();
     // Right dashed islands: p_data
     ctx.strokeStyle = 'rgba(71,184,129,.35)';
-    ctx.beginPath(); ctx.ellipse(rx + 8, cy - 34, 34, 18, -0.15, 0, 7); ctx.stroke();
-    ctx.beginPath(); ctx.ellipse(rx - 6, cy + 32, 34, 18, 0.15, 0, 7); ctx.stroke();
+    [FLOW.top, FLOW.bottom].forEach(function (y) {
+      ctx.beginPath(); ctx.ellipse(rx, yAt(y), 1.05 * unit, 0.575 * unit, 0, 0, Math.PI * 2); ctx.stroke();
+    });
     ctx.setLineDash([]);
-    // Labels
-    ctx.font = '11px system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(234,231,224,.55)'; ctx.fillText('p_init (noise)', lx - 32, 18);
-    ctx.fillStyle = '#47B881'; ctx.fillText('p_data (data islands)', rx - 52, 18);
-    // Faint guide lines for 2 highlighted samples
+    ctx.font = Math.max(10, 11 * W / ctx.canvas.clientWidth) + 'px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(234,231,224,.65)'; ctx.fillText('p_init (noise)', lx, 24);
+    ctx.fillStyle = '#47B881'; ctx.fillText('p_data (data islands)', rx, 24);
     SAMP_PTS.forEach(function (p) {
-      var x0 = lx + p.sx * 36, y0 = cy - p.sy * 36;
-      var x1 = rx + p.tx * 54, y1 = cy - p.ty * 54;
-      var cx = x0 + (x1 - x0) * e;
-      var cy2 = y0 + (y1 - y0) * e - Math.sin(Math.PI * e) * (p.ty > 0 ? 12 : -12);
-      if (p.hi) {
-        ctx.strokeStyle = 'rgba(220,160,60,.32)'; ctx.lineWidth = 1.1;
-        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo((x0 + x1) / 2, (y0 + y1) / 2 - (p.ty > 0 ? 22 : -22), x1, y1); ctx.stroke();
+      var x0 = lx + p.sx * unit, x1 = rx + p.tx * unit;
+      var bend = p.ty > FLOW.middle ? 0.38 : -0.38;
+      function pathY(u) { return yAt(p.sy + (p.ty - p.sy) * u + bend * Math.sin(Math.PI * u)); }
+      if (p.color) {
+        ctx.strokeStyle = p.color; ctx.lineWidth = 1.1; ctx.globalAlpha = 0.55;
+        ctx.beginPath(); ctx.moveTo(x0, pathY(0));
+        for (var j = 1; j <= 48; j++) ctx.lineTo(x0 + (x1 - x0) * j / 48, pathY(j / 48));
+        ctx.stroke(); ctx.globalAlpha = 1;
       }
-      ctx.fillStyle = p.hi ? '#DCA03C' : (e > 0.85 ? 'rgba(71,184,129,.75)' : 'rgba(234,231,224,.48)');
-      ctx.beginPath(); ctx.arc(cx, cy2, p.hi ? 4.5 : 2.3, 0, 7); ctx.fill();
+      ctx.fillStyle = p.color || (e > 0.85 ? 'rgba(71,184,129,.75)' : 'rgba(234,231,224,.48)');
+      ctx.beginPath(); ctx.arc(x0 + (x1 - x0) * e, pathY(e), (p.color ? 0.105 : 0.055) * unit, 0, Math.PI * 2); ctx.fill();
     });
     var phase = t < 0.08 ? 'pure noise (X₀ ~ p_init)' : t > 0.92 ? 'data islands (X₁ ~ p_data)' : 'transporting noise → data';
     $('rmVisNum').textContent = 't = ' + t.toFixed(2) + '  ·  ' + phase;

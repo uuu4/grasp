@@ -1,0 +1,183 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="fade" color="#85c9ff">
+      <stop stop-color="currentColor" stop-opacity="0"/>
+      <stop offset=".32" stop-color="currentColor"/>
+      <stop offset=".68" stop-color="currentColor"/>
+      <stop offset="1" stop-color="currentColor" stop-opacity="0"/>
+    </linearGradient>
+    <g id="helix">
+      <path d="M0 0C40 -60 80 -60 120 0S200 60 240 0" stroke-width="2.4"/>
+      <path d="M0 0C40 60 80 60 120 0S200 -60 240 0" stroke-width="2.4" opacity=".56"/>
+      <path d="M10 -14v28M20 -25v50M30 -34v68M40 -40v80M50 -44v88M60 -45v90M70 -44v88M80 -40v80M90 -34v68M100 -25v50M110 -14v28" opacity=".65"/>
+      <path d="M130 -14v28M140 -25v50M150 -34v68M160 -40v80M170 -44v88M180 -45v90M190 -44v88M200 -40v80M210 -34v68M220 -25v50M230 -14v28" opacity=".65"/>
+    </g>
+    <path id="flow" d="M0 20C110 10 114 145 248 73S405 20 520 68"/>
+    <g id="bundle">
+      <use href="#flow"/>
+      <use href="#flow" transform="translate(0 6) skewY(-1)"/>
+      <use href="#flow" transform="translate(0 12) skewY(-2)"/>
+      <use href="#flow" transform="translate(0 18) skewY(-3)"/>
+      <use href="#flow" transform="translate(0 24) skewY(-4)"/>
+      <use href="#flow" transform="translate(0 30) skewY(-5)"/>
+    </g>
+    <path id="wave" d="M0 0Q15 -80 30 0T60 0T90 0T120 0T150 0T180 0T210 0T240 0C260 60 269 3 280 0Q295 -26 310 0T340 0T370 0T400 0T430 0T460 0T490 0T520 0"/>
+    <g id="page">
+      <path d="M-86 0L0 -33 86 0 0 33Z" fill="#221f19" stroke-width="1.6"/>
+      <path d="M-64 -8l86 33M-43 -16.5l86 33M-22 -25l86 33M64 -8l-86 33M43 -16.5l-86 33M22 -25l-86 33" opacity=".55"/>
+      <path d="M0 0l22 -8 21 8-21 8Z" fill="currentColor"/>
+    </g>
+    <ellipse id="orbit" cx="87" rx="76" ry="46" transform="rotate(35 87 0)"/>
+    <g id="sector">
+      <use href="#orbit"/><use href="#orbit" transform="rotate(5)"/><use href="#orbit" transform="rotate(10)"/>
+      <use href="#orbit" transform="rotate(15)"/><use href="#orbit" transform="rotate(20)"/><use href="#orbit" transform="rotate(25)"/>
+    </g>
+    <g id="ring">
+      <use href="#sector"/><use href="#sector" transform="rotate(30)"/><use href="#sector" transform="rotate(60)"/>
+    </g>
+    <g id="column">
+      <path d="M-14 -34h28v6h-28zM-11 -28h22l2 64h-26zM-6 -25l-1 57M0 -25v57M6 -25l1 57M-16 36h32v5h-32z"/>
+    </g>
+    <path id="hex" d="M0 -32L28 -16V16L0 32 -28 16V-16Z"/>
+    <g id="wires">
+      <path d="M42 -30H72L88 -46H156M42 -15H88L103 -30H130M42 0H180M42 15H100L127 42H174M42 30H72L94 52H113"/>
+      <circle cx="160" cy="-46" r="4"/><circle cx="134" cy="-30" r="4"/><circle cx="184" r="4"/><circle cx="178" cy="42" r="4"/><circle cx="117" cy="52" r="4"/>
+    </g>
+  </defs>
+  <symbol id="workspace" viewBox="-220 -220 440 440">
+    <g fill="none" stroke="currentColor">
+      <g opacity=".32">
+        <circle r="187" stroke-dasharray="1 6"/><circle r="161" stroke-dasharray="4 7"/>
+        <path d="M-208 0H208M0 -208V208M-170 170L170 -170" stroke-dasharray="3 5"/>
+      </g>
+      <g transform="rotate(-28) scale(1.1 .82)" stroke-width="1.1">
+        <use href="#ring"/><use href="#ring" transform="rotate(90)"/><use href="#ring" transform="rotate(180)"/><use href="#ring" transform="rotate(270)"/>
+      </g>
+      <circle r="6" fill="currentColor"/><circle cx="161" r="4"/><circle cy="-187" r="3" fill="currentColor"/>
+      <path d="M-190 -175v-15h15M175 190h15v-15M-190 175v15h15M175 -190h15v15"/>
+    </g>
+  </symbol>
+  <symbol id="biology" viewBox="0 0 520 150">
+    <g transform="translate(260 75) rotate(-9)" stroke="currentColor" fill="none">
+      <use href="#helix" x="-240"/><use href="#helix"/>
+      <g fill="currentColor"><circle r="4"/><circle cx="-120" r="3"/><circle cx="120" r="3"/></g>
+    </g>
+  </symbol>
+  <symbol id="ai" viewBox="0 0 520 150">
+    <g stroke="url(#fade)" fill="none">
+      <use href="#bundle" transform="translate(0 -34) skewY(5)" opacity=".45"/>
+      <use href="#bundle"/>
+      <use href="#bundle" transform="translate(0 36) skewY(-6)" opacity=".8"/>
+      <use href="#bundle" transform="translate(0 72) skewY(-12)" opacity=".45"/>
+      <use href="#bundle" transform="translate(0 108) skewY(-18)" opacity=".25"/>
+    </g>
+  </symbol>
+  <symbol id="physics" viewBox="0 0 520 150">
+    <path d="M240 132V18h40v114" stroke="currentColor" fill="currentColor" fill-opacity=".12"/>
+    <g transform="translate(0 75)" fill="none" stroke="url(#fade)">
+      <path d="M0 0h520" stroke="currentColor" stroke-dasharray="4 4" opacity=".45"/>
+      <use href="#wave" stroke-width="2.4"/>
+      <use href="#wave" transform="scale(1 .7)" opacity=".6"/>
+      <use href="#wave" transform="scale(1 .4)" opacity=".4"/>
+      <use href="#wave" transform="scale(1 -.4)" opacity=".3"/>
+      <use href="#wave" transform="scale(1 -.7)" opacity=".4"/>
+      <use href="#wave" transform="scale(1 -1)" opacity=".6"/>
+    </g>
+  </symbol>
+  <symbol id="computing" viewBox="0 0 520 150">
+    <g transform="translate(260 75)" fill="none" stroke="currentColor">
+      <path d="M-86 -26h-45l-28 -28h-48M-86 0h-107M-86 26h-59l-21 21h-72M86 -26h59l21 -21h72M86 0h107M86 26h45l28 28h48" opacity=".58"/>
+      <circle cx="-193" r="3"/><circle cx="193" r="3"/>
+      <use href="#page" y="26" opacity=".55"/><use href="#page" opacity=".82"/><use href="#page" y="-26"/>
+    </g>
+  </symbol>
+  <symbol id="engineering" viewBox="-260 -75 520 150">
+    <g stroke="currentColor" fill="none" stroke-width="1.5">
+      <use href="#wires"/><use href="#wires" transform="rotate(180)"/>
+      <rect x="-42" y="-42" width="84" height="84"/><rect x="-31" y="-31" width="62" height="62" fill="currentColor" fill-opacity=".1"/>
+      <path d="M-30 -42v-15m15 15v-15m15 15v-15m15 15v-15m15 15v-15M-30 42v15m15 -15v15m15 -15v15m15 -15v15m15 -15v15"/>
+      <circle cx="-20" cy="-20" r="3" fill="currentColor"/>
+    </g>
+  </symbol>
+  <symbol id="math" viewBox="-260 -75 520 150">
+    <g stroke="currentColor" fill="none">
+      <path d="M-180 0H180M0 -64V64" opacity=".5"/>
+      <path d="M-162 -52Q0 155 162 -52M-162 52Q0 -155 162 52" stroke-width="2"/>
+      <path d="M-115 0V52H115V0M0 -52H115V0M0 -52H-115V0" stroke-dasharray="4 5"/>
+      <circle cx="-115" r="4" fill="currentColor"/><circle cx="115" r="4" fill="currentColor"/>
+    </g>
+  </symbol>
+  <symbol id="chemistry" viewBox="-260 -75 520 150">
+    <g stroke="currentColor" stroke-width="2" fill="none">
+      <use href="#hex" x="-28"/><use href="#hex" x="28"/>
+      <path d="M-56 -16l-34 -20 -34 20 -31 -18M56 16l34 20 34 -20 31 18M-28 32v24M28 -32v-24M-50 13v-26L-28 -26M7 14l21 12 22 -13"/>
+      <circle cx="-28" cy="60" r="4"/><circle cx="28" cy="-60" r="4"/><circle cx="-158" cy="-36" r="4"/><circle cx="158" cy="36" r="4"/>
+    </g>
+  </symbol>
+  <symbol id="health" viewBox="-260 -75 520 150">
+    <path d="M-217 8H-123Q-110 -19 -97 8H-53L-40 20 -21 -59 0 54 17 8H48Q72 -46 96 8H217" stroke="currentColor" stroke-width="2" fill="none"/>
+    <circle cx="96" cy="8" r="4" fill="currentColor"/>
+  </symbol>
+  <symbol id="business" viewBox="-260 -75 520 150">
+    <g stroke="currentColor" fill="none">
+      <path d="M-156 53H156M-144 53V32h24v21m17 0V18h24v35m17 0V-4h24v57m17 0V12h24v41m17 0V-10h24v63m17 0V-22h24v75m17 0V-34h24v87" fill="currentColor" fill-opacity=".1"/>
+      <path d="M-154 20L-50 -24 -9 -6 133 -57m-22 -5 22 5 -10 17" stroke-width="2"/>
+    </g>
+  </symbol>
+  <symbol id="history" viewBox="-260 -75 520 150">
+    <g stroke="currentColor" fill="none" stroke-width="1.6">
+      <use href="#column" x="-81"/><use href="#column" x="-27"/><use href="#column" x="27"/><use href="#column" x="81"/>
+      <path d="M-116 -34L0 -64 116 -34ZM-72 -39L0 -57 72 -39ZM-110 41H110V49H-110ZM-126 49H126V57H-126Z"/>
+    </g>
+  </symbol>
+  <symbol id="law" viewBox="-260 -75 520 150">
+    <g fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M-120 -25L120 -47M0 -56V52M-32 52H32M-45 59H45M-138 26L-98 -27 -58 26Z M58 8L98 -45 138 8Z"/>
+      <path d="M-138 26Q-98 72 -58 26ZM58 8Q98 54 138 8Z" fill="currentColor" fill-opacity=".24"/>
+      <circle cy="-36" r="6" fill="currentColor"/>
+    </g>
+  </symbol>
+  <symbol id="geography" viewBox="-260 -75 520 150">
+    <g stroke="currentColor" fill="none" transform="rotate(-23)">
+      <circle r="62"/><ellipse rx="46" ry="62"/><ellipse rx="20" ry="62"/>
+      <path d="M-62 0H62M-54 -30H54M-54 30H54M-37 -50H37M-37 50H37"/>
+      <ellipse rx="139" ry="17" stroke-dasharray="4 4"/><circle cx="114" cy="-10" r="4" fill="currentColor"/>
+    </g>
+  </symbol>
+  <symbol id="music" viewBox="-260 -75 520 150">
+    <g stroke="currentColor">
+      <path d="M-173 -30H173M-173 -15H173M-173 0H173M-173 15H173M-173 30H173" opacity=".48"/>
+      <path d="M-72 32V-21L0 -43V11M72 19V-37" fill="none" stroke-width="3"/>
+      <g fill="currentColor">
+        <ellipse cx="-81" cy="33" rx="10" ry="7"/><ellipse cx="-9" cy="12" rx="10" ry="7"/><ellipse cx="63" cy="19" rx="10" ry="7"/>
+        <path d="M-72 -21L0 -43V-33L-72 -11Z"/>
+      </g>
+    </g>
+  </symbol>
+  <symbol id="arts" viewBox="-260 -75 520 150">
+    <g stroke="currentColor" fill="currentColor" fill-opacity=".09" stroke-width="1.6">
+      <rect x="-110" y="-36" width="79" height="79" transform="rotate(-10 -70 0)"/>
+      <path d="M-70 50L0 -61 70 50Z"/><circle cx="64" r="51"/>
+    </g>
+  </symbol>
+  <symbol id="languages" viewBox="-260 -75 520 150">
+    <g stroke="currentColor" fill="none" stroke-width="1.6">
+      <path d="M0 -36Q-44 -66 -112 -42V43Q-56 24 0 50Q56 24 112 43V-42Q44 -66 0 -36V50M-123 -34V54Q-60 36 0 56Q60 36 123 54V-34"/>
+      <path d="M-94 -20Q-52 -33 -19 -16M-94 -4Q-52 -17 -19 0M-94 12Q-52 -1 -19 16M94 -20Q52 -33 19 -16M94 -4Q52 -17 19 0M94 12Q52 -1 19 16" opacity=".6"/>
+    </g>
+  </symbol>
+  <symbol id="social" viewBox="-260 -75 520 150">
+    <g stroke="currentColor" fill="currentColor" fill-opacity=".1">
+      <circle cx="-37" r="55"/><circle cx="37" r="55"/>
+      <path d="M-174 0H174M0 -64V64" stroke-dasharray="4 5"/>
+      <circle r="5" fill-opacity="1"/>
+    </g>
+  </symbol>
+  <symbol id="general" viewBox="0 0 520 150">
+    <g transform="translate(260 75)" fill="none" stroke="currentColor">
+      <ellipse rx="112" ry="32" transform="rotate(-18)"/>
+      <ellipse rx="112" ry="32" transform="rotate(18)"/>
+      <circle r="58"/><circle r="40" stroke-dasharray="2 5"/><circle r="6" fill="currentColor"/>
+    </g>
+  </symbol>
+</svg>

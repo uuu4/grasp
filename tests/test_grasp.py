@@ -5,11 +5,14 @@ import base64
 import copy
 import http.client
 import json
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -296,6 +299,55 @@ class TestHttpFlow(unittest.TestCase):
         ids = [l["id"] for l in body["lessons"]]
         self.assertIn(VIDEO_LESSON_ID, ids)
         self.assertNotIn("rubric", json.dumps(body))
+
+    def test_sample_library_is_separate_even_after_saving_progress(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(compiler, "DATA_DIR", Path(tmp)):
+            status, index = self.req("GET", "/api/lessons")
+            self.assertEqual(status, 200)
+            self.assertEqual(index["lessons"], [])
+            samples = {s["id"]: s for s in index["samples"]}
+            self.assertEqual(len(samples), 4)
+            self.assertTrue(samples["flow-matching-en"]["has_manim"])
+            self.assertEqual(samples["virtual-memory-en"]["subject"], "computing")
+            url = "/api/lessons/flow-matching-en"
+            status, sample = self.req("GET", url)
+            self.assertEqual(status, 200)
+            self.assertNotIn("rubric", set(_deep_keys(sample)))
+            self.assertFalse(list(Path(tmp).iterdir()))
+            status, _ = self.req("POST", url + "/rooms/room-1/start", {})
+            self.assertEqual(status, 200)
+            _, index = self.req("GET", "/api/lessons")
+            self.assertEqual(index["lessons"], [])
+            matching = [s for s in index["samples"] if s["id"] == "flow-matching-en"]
+            self.assertEqual(len(matching), 1)
+            self.assertTrue(matching[0]["started"])
+            self.assertEqual(self.req("POST", url + "/delete", {})[0], 400)
+            _, reset = self.req("POST", url + "/reset", {})
+            self.assertFalse(any(s["started"] for s in reset["samples"]))
+            # A deliberate import with a matching title is a personal lesson.
+            _, package = self.req("GET", url + "/export")
+            _, imported = self.req("POST", "/api/lessons/import", package)
+            self.assertEqual(len(imported["lessons"]), 1)
+            personal = imported["lessons"][0]
+            self.assertEqual(personal["subject"], "ai")
+            _, result = self.req("POST", f"/api/lessons/{personal['id']}/delete", {})
+            self.assertEqual(result["lessons"], [])
+            self.assertEqual(len(result["samples"]), 4)
+
+    def test_manim_seeking(self):
+        path = "/static/samples/flow-matching-en/room1_flow.mp4"
+        clip = (ROOT / path[1:]).read_bytes()
+        for requested, expected in (("10-30", clip[10:31]), ("-12", clip[-12:]), (f"{len(clip)-5}-", clip[-5:])):
+            with self.subTest(requested=requested):
+                conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+                try:
+                    conn.request("GET", path, headers={"Range": f"bytes={requested}"})
+                    response = conn.getresponse()
+                    self.assertEqual(response.status, 206)
+                    self.assertEqual(response.getheader("Accept-Ranges"), "bytes")
+                    self.assertEqual(response.read(), expected)
+                finally:
+                    conn.close()
 
     def test_02_get_lesson_no_rubric(self):
         st, body = self.req("GET", f"/api/lessons/{VIDEO_LESSON_ID}")
@@ -767,6 +819,14 @@ class TestMistakeReviews(unittest.TestCase):
         self.assertEqual(queue["card"]["due_at"], 50)
         self.assertEqual(compiler.load_lesson(earlier["id"]), earlier)
 
+    def test_sample_review_does_not_enter_personal_queue(self):
+        sample = compiler.load_lesson("flow-matching-en")
+        sample["state"]["room_progress"] = self.lesson["state"]["room_progress"]
+        compiler.save_lesson(sample)
+        self.assertEqual(compiler.review_queue(summary=True)["due_count"], 1)
+        self.assertEqual(compiler.review_queue()["card"]["lesson_id"], self.lesson["id"])
+        self.assertEqual(compiler.review_queue(samples=True)["card"]["lesson_id"], sample["id"])
+
     def test_intervals_cap_and_again_restarts_from_one_day(self):
         now = 100
         with mock.patch.object(compiler.time, "time") as clock:
@@ -794,6 +854,74 @@ class TestMistakeReviews(unittest.TestCase):
             results = list(pool.map(rate, ("again", "remembered")))
         self.assertCountEqual(results, [True, False])
         self.assertEqual(compiler.review_queue()["due_count"], 0)
+
+
+class TestYouTubeCompiler(unittest.TestCase):
+    def test_youtube_tool_resolution_without_path(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(compiler, "BASE_DIR", Path(td)), \
+                mock.patch.object(compiler.shutil, "which", return_value=None), \
+                mock.patch.object(compiler.importlib.util, "find_spec", return_value=None) as find:
+            with self.assertRaisesRegex(RuntimeError, "pip install"):
+                compiler.fetch_youtube_metadata_and_transcript("kCc8FmEb1nY")
+            find.return_value = object()
+            self.assertEqual(compiler._yt_dlp_command()[:3], [sys.executable, "-m", "yt_dlp"])
+            exe = Path(td) / ".venv" / ("Scripts/yt-dlp.exe" if os.name == "nt" else "bin/yt-dlp")
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            self.assertEqual(compiler._yt_dlp_command()[0], str(exe))
+
+    def test_one_original_caption_track_and_unicode(self):
+        url = "https://www.youtube.com/watch?v=kCc8FmEb1nY"
+        meta = {"title": "Eğitim", "language": "en-US", "duration": 6980,
+                "automatic_captions": {"en-orig": [{}], "en": [{}], "tr": [{}]}}
+
+        def fake_tool(*args):
+            if "--dump-single-json" in args:
+                self.assertEqual(args[-1], url)
+                return subprocess.CompletedProcess(args, 0, json.dumps(meta), "")
+            info = Path(args[args.index("--load-info-json") + 1])
+            self.assertEqual(json.loads(info.read_text(encoding="utf-8")), meta)
+            self.assertNotIn(url, args)
+            self.assertEqual(args[args.index("--sub-langs") + 1], r"en\-orig")
+            (info.parent / "v.en-orig.vtt").write_text(
+                "WEBVTT\n\n00:00:00.000 --> 00:00:01.500\nİlk bölüm\n\n"
+                "01:56:16.000 --> 01:56:18.000\nSon bölüm\n", encoding="utf-8",
+            )
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with mock.patch.object(compiler, "_run_yt_dlp", side_effect=fake_tool) as run:
+            result, text = compiler.fetch_youtube_metadata_and_transcript(compiler.extract_video_id(url))
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(result["duration_sec"], 6980)
+        self.assertEqual(text, "[00:00] İlk bölüm\n[1:56:16] Son bölüm")
+        self.assertEqual(compiler._caption_language({**meta, "subtitles": {"en": [{}]}}), "en")
+        self.assertEqual(compiler._caption_language({"language": "tr-TR", "subtitles": {"tr": [{}]}}), "tr")
+        with self.assertRaisesRegex(RuntimeError, "No English or Turkish"):
+            compiler._caption_language({})
+
+    def test_caption_rate_limit_is_reported_without_calling_the_model(self):
+        responses = [
+            subprocess.CompletedProcess([], 0, '{"subtitles":{"tr":[{}]}}', ""),
+            subprocess.CompletedProcess([], 1, "", "ERROR: HTTP Error 429: Too Many Requests"),
+        ]
+        with mock.patch.object(compiler, "_run_yt_dlp", side_effect=responses), \
+                mock.patch.object(compiler, "call_claude_cli", _no_cli):
+            with self.assertRaisesRegex(RuntimeError, "HTTP 429"):
+                compiler.compile_youtube_lesson("https://youtu.be/kCc8FmEb1nY")
+
+    def test_long_prompt_uses_stdin_and_resolved_cli(self):
+        prompt = "Öğrenme & <test> %PATH% " * 3000
+        with mock.patch.object(compiler.shutil, "which", return_value=r"C:\Tools\claude.cmd"), \
+                mock.patch.object(compiler.subprocess, "Popen") as spawn:
+            child = spawn.return_value.__enter__.return_value
+            child.returncode = 0
+            child.communicate.side_effect = [subprocess.TimeoutExpired("claude", 0.2), ("Özet", "")]
+            result = compiler._call_claude_cli_subprocess(prompt, "sonnet", cancel_event=threading.Event())
+        self.assertEqual(result, "Özet")
+        self.assertEqual(spawn.call_args.args[0][0], r"C:\Tools\claude.cmd")
+        self.assertNotIn(prompt, spawn.call_args.args[0])
+        self.assertEqual(spawn.call_args.kwargs["encoding"], "utf-8")
+        self.assertEqual([c.kwargs["input"] for c in child.communicate.call_args_list], [prompt, None])
 
 
 class TestProvidersAndBundledSamples(unittest.TestCase):
@@ -901,11 +1029,11 @@ class TestProvidersAndBundledSamples(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="grasp-seed-"))
         try:
             with mock.patch.object(compiler, "DATA_DIR", tmp / "lessons"):
-                seeded = compiler.seed_sample_lessons()
-                self.assertIn("flow-matching-en", seeded)
+                bundled = {s["id"] for s in compiler.list_lessons(samples=True)}
+                self.assertIn("flow-matching-en", bundled)
                 lesson = compiler.load_lesson("flow-matching-en")
-                # Second call is a no-op because DATA_DIR already has a lesson
-                self.assertEqual(compiler.seed_sample_lessons(), [])
+                self.assertEqual(compiler.list_lessons(), [])
+                self.assertFalse(compiler.DATA_DIR.exists())
 
             self.assertEqual(lesson["mode"], "rooms")
             self.assertEqual(len(lesson["rooms"]), 3)
@@ -923,7 +1051,7 @@ class TestProvidersAndBundledSamples(unittest.TestCase):
             self.assertTrue(san["rooms"][1]["locked"])
 
             # Verify second bundled CS sample (Virtual Memory & Paging) with declarative visual specs
-            self.assertIn("virtual-memory-en", seeded)
+            self.assertIn("virtual-memory-en", bundled)
             with mock.patch.object(compiler, "DATA_DIR", tmp / "lessons"):
                 vm = compiler.load_lesson("virtual-memory-en")
             self.assertEqual(len(vm["rooms"]), 3)
@@ -935,7 +1063,7 @@ class TestProvidersAndBundledSamples(unittest.TestCase):
             self.assertNotIn("visual_spec", vm_san["rooms"][1])
 
             # Verify third bundled Molecular Biology sample (CRISPR-Cas9 Gene Editing — 3D Manim helices + off-target curve)
-            self.assertIn("crispr-cas9-en", seeded)
+            self.assertIn("crispr-cas9-en", bundled)
             with mock.patch.object(compiler, "DATA_DIR", tmp / "lessons"):
                 bio = compiler.load_lesson("crispr-cas9-en")
             self.assertEqual(len(bio["rooms"]), 3)
@@ -951,7 +1079,7 @@ class TestProvidersAndBundledSamples(unittest.TestCase):
             self.assertEqual(bio["rooms"][1]["visual_spec"]["kind"], "parametric_curve")
 
             # Verify fourth bundled Physics sample (Quantum Tunneling & Potential Barriers — Manim wave + STM curve + schematic)
-            self.assertIn("quantum-tunneling-en", seeded)
+            self.assertIn("quantum-tunneling-en", bundled)
             with mock.patch.object(compiler, "DATA_DIR", tmp / "lessons"):
                 phys = compiler.load_lesson("quantum-tunneling-en")
             self.assertEqual(len(phys["rooms"]), 3)
@@ -968,6 +1096,38 @@ class TestProvidersAndBundledSamples(unittest.TestCase):
             self.assertIsNotNone(norm)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestLessonLibrary(unittest.TestCase):
+    def test_subjects_are_closed_and_have_artwork(self):
+        covers = ET.parse(ROOT / "static" / "covers.svg").findall("{*}symbol")
+        ids = {symbol.attrib["id"] for symbol in covers}
+        self.assertTrue((set(compiler._SUBJECT_TERMS) | {"general"}) <= ids)
+        for title, subject in (("İşletim Sistemleri", "computing"), ("Kuantum Fiziği", "physics"),
+                               ("Linear algebra", "math"), ("Dünya Tarihi", "history"),
+                               ("Yapay Zekâ", "ai"), ("Piano", "music"), ("My notes", "general")):
+            self.assertEqual(compiler.lesson_subject({"title": title, "subject": "../bad"}), subject)
+        self.assertEqual(compiler.lesson_subject({"title": "Notes", "subject": "law"}), "law")
+
+    def test_compilation_selects_only_bundled_manim_scenes(self):
+        plan = {"title": "Numerical integration", "subject": "math", "rooms": [
+            {"title": "Euler", "manim_scene": "euler_decay"},
+            {"title": "Other", "manim_scene": "unknown", "animation": {"src": "arbitrary.mp4"}},
+        ]}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(compiler, "DATA_DIR", Path(tmp)), \
+                mock.patch.object(compiler, "call_claude_cli", return_value=json.dumps(plan)) as llm, \
+                mock.patch.dict("os.environ", {"GRASP_VISUALS": "auto"}):
+            lesson = compiler.compile_room_lesson("Integration", num_rooms=2)
+            self.assertEqual(llm.call_count, 1)
+            self.assertIn("euler_decay", llm.call_args.args[0])
+            first, other = lesson["rooms"]
+            self.assertTrue(first["animation"]["src"].endswith("/room2_euler.mp4"))
+            self.assertEqual(first["visual"], "euler_step")
+            self.assertNotIn("animation", other)
+            self.assertEqual(compiler.list_lessons()[0]["subject"], "math")
+            with mock.patch.dict("os.environ", {"GRASP_VISUALS": "off"}):
+                no_lab = compiler.compile_room_lesson("Plain text", num_rooms=2)
+                self.assertNotIn("animation", no_lab["rooms"][0])
 
 
 class TestCouncilReleaseFeatures(unittest.TestCase):
