@@ -296,6 +296,10 @@ class GraspHandler(BaseHTTPRequestHandler):
         if path == "/api/lessons":
             return self._send_json({"lessons": compiler.list_lessons()})
 
+        if path == "/api/reviews":
+            summary = urllib.parse.parse_qs(parsed.query).get("summary") == ["1"]
+            return self._send_json(compiler.review_queue(summary=summary))
+
         m_exp = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/export", path)
         if m_exp:
             try:
@@ -542,6 +546,17 @@ class GraspHandler(BaseHTTPRequestHandler):
                     vault_folder=folder,
                 )
                 return self._send_json(sanitize_lesson_for_client(lesson))
+
+            m_review = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/reviews", path)
+            if m_review:
+                body = self._read_json(max_bytes=4096)
+                try:
+                    rated = compiler.rate_review(m_review.group(1), body)
+                except FileNotFoundError:
+                    return self._send_json({"error": "Lesson not found."}, 404)
+                if not rated:
+                    return self._send_json({"error": "This card is no longer due. Reopen review to refresh."}, 409)
+                return self._send_json(compiler.review_queue())
 
             m_reset_les = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/reset", path)
             if m_reset_les:
