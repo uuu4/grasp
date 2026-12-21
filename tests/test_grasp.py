@@ -6,6 +6,7 @@ import copy
 import http.client
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1109,6 +1110,7 @@ class TestLessonLibrary(unittest.TestCase):
             self.assertEqual(compiler.lesson_subject({"title": title, "subject": "../bad"}), subject)
         self.assertEqual(compiler.lesson_subject({"title": "Notes", "subject": "law"}), "law")
 
+    @mock.patch.dict(os.environ, {"GRASP_FACTCHECK": "off"})
     def test_compilation_selects_only_bundled_manim_scenes(self):
         plan = {"title": "Numerical integration", "subject": "math", "rooms": [
             {"title": "Euler", "manim_scene": "euler_decay"},
@@ -1184,6 +1186,7 @@ class TestCouncilReleaseFeatures(unittest.TestCase):
         self.assertTrue(compiler.math.isnan(compiler.eval_safe_math_expr("2 ^ 999", 1.0, 1.0)))
         self.assertTrue(compiler.math.isnan(compiler.eval_safe_math_expr("1 / (x - x)", 2.0, 1.0)))
 
+    @mock.patch.dict(os.environ, {"GRASP_FACTCHECK": "off"})
     def test_compile_fallback_ladder_strips_visuals_on_broken_json(self):
         tmp = Path(tempfile.mkdtemp(prefix="grasp-fb-"))
         valid_plan = {
@@ -1624,6 +1627,111 @@ class TestLocalManimHook(unittest.TestCase):
             self.assertIn("manim_render_failed", gap_file.read_text(encoding="utf-8"))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _tiny_schematic(cell="Hız"):
+    return {
+        "kind": "schematic", "version": 1, "title": "Döngü", "predict": "Önce hangisi değişir?",
+        "elements": {
+            "t": {"type": "table", "title": "Durum", "cols": ["Ad", "Değer"], "rows": [[cell, "1"], ["Yük", "2"]]},
+        },
+        "layout": [["t"]], "links": [],
+        "steps": [
+            {"caption": "Başlangıç.", "ops": [{"op": "focus", "targets": ["t"], "p": 1}]},
+            {"caption": "Hangisi artar?", "ask": {"pick": "t", "answer": "t.r1", "hint": "Yüke bak."},
+             "ops": [{"op": "focus", "targets": ["t"], "p": 1},
+                     {"op": "set", "target": "t.r1.c1", "value": "9", "tone": "bad", "p": 2}]},
+        ],
+    }
+
+
+class CustomTopicRobustnessTest(unittest.TestCase):
+    """Failures found by compiling unfamiliar topics end to end."""
+
+    def _plan(self, visual_spec):
+        room = {
+            "title": "Oda", "lesson_md": "### Giriş\n\nIşık hızı 300 km/s kadardır.",
+            "seed_question": {"prompt_md": "Neden?", "rubric": {"intuition": "a", "math": "b", "clarity": "c"}},
+            "visual_spec": visual_spec,
+        }
+        return {"title": "Ders", "subject": "physics", "rooms": [room], "boss": {"phases": []}}
+
+    def _compile(self, *replies):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(compiler, "DATA_DIR", Path(tmp)), \
+                mock.patch.object(compiler, "call_claude_cli", side_effect=list(replies)) as cli:
+            return compiler.compile_room_lesson("Işık", num_rooms=2), cli
+
+    def test_prompt_states_the_limits_the_validator_enforces(self):
+        prompt = compiler._build_room_compile_prompt("Işık", "lise", 3, "", "")
+        self.assertIn("each cell <=10ch", prompt)
+        self.assertIn("unit(<=10ch)", prompt)
+        self.assertIn("play only AFTER the learner answers", prompt)
+        self.assertNotIn("STRICT ASCII ONLY inside `visual_spec`", prompt)
+
+    def test_long_unit_is_reported_instead_of_cut_mid_word(self):
+        spec = _tiny_schematic()
+        spec["elements"]["m"] = {"type": "meter", "title": "Kalan", "value": 1, "max": 2, "unit": "shuffles"}
+        spec["layout"].append(["m"])
+        self.assertEqual(compiler.validate_visual_spec(spec)["elements"]["m"]["unit"], "shuffles")
+        spec["elements"]["m"]["unit"] = "permutations"
+        self.assertIn("unit", compiler.validate_schematic_spec_detailed(spec)[1][0])
+
+    def test_rejected_schematic_is_repaired_once(self):
+        bad = _tiny_schematic("çok uzun bir hücre")
+        lesson, cli = self._compile(
+            json.dumps(self._plan(bad)), json.dumps(_tiny_schematic()), '{"fixes": []}')
+        self.assertEqual(lesson["rooms"][0]["visual_spec"]["kind"], "schematic")
+        self.assertIn("18ch > 10ch", cli.call_args_list[1].args[0])
+
+    def test_failed_schematic_repair_never_breaks_the_lesson(self):
+        lesson, _ = self._compile(
+            json.dumps(self._plan(_tiny_schematic("çok uzun bir hücre"))), RuntimeError("down"), RuntimeError("down"))
+        self.assertEqual(lesson["rooms"][0]["lesson_md"].count("300 km/s"), 1)
+
+    def test_fact_check_applies_only_verbatim_fixes(self):
+        fixes = {"fixes": [
+            {"id": "room-1", "old": "300 km/s", "new": "300.000 km/s"},
+            {"id": "room-1", "old": "derste olmayan cümle", "new": "x"},
+            {"id": "room-1", "old": "Yük", "new": "x"},
+            {"id": "room-9", "old": "300 km/s", "new": "x"},
+        ]}
+        lesson, _ = self._compile(json.dumps(self._plan(_tiny_schematic())), json.dumps(fixes))
+        room = lesson["rooms"][0]
+        self.assertIn("300.000 km/s", room["lesson_md"])
+        self.assertEqual(room["visual_spec"]["elements"]["t"]["rows"][1][0], "Yük")
+
+    def test_fact_check_cannot_break_a_valid_lab(self):
+        rooms = [{"id": "room-1", "lesson_md": "m", "visual_spec": compiler.validate_visual_spec(_tiny_schematic("Hızlanma"))}]
+        reply = '{"fixes": [{"id": "room-1", "old": "Hızlanma", "new": "Çok uzun ivmelenme"}]}'
+        with mock.patch.object(compiler, "call_claude_cli", return_value=reply):
+            self.assertEqual(compiler._fact_check_rooms("t", rooms, [], ""), 0)
+        self.assertEqual(rooms[0]["visual_spec"]["elements"]["t"]["rows"][0][0], "Hızlanma")
+
+    def test_fact_check_can_be_disabled(self):
+        with mock.patch.dict(os.environ, {"GRASP_FACTCHECK": "off"}):
+            _, cli = self._compile(json.dumps(self._plan(None)))
+        self.assertEqual(cli.call_count, 1)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_ask_step_hides_the_answer_until_it_is_given(self):
+        src = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+        names = ("cloneSchState", "buildSchematicBaseState", "resolveSchAnchorRef", "clearTransientStates",
+                 "applySchOp", "computeSchematicSnapshots", "schematicAskState", "schematicStepReveals", "schematicBusyElements",
+                 "schematicAnchorLabel", "formatLabTick")
+        fns = "\n".join(re.search(rf"^function {n}\(.*?^}}", src, re.M | re.S).group(0) for n in names)
+        spec = compiler.validate_visual_spec(_tiny_schematic())
+        js = fns + f"""
+        var spec = {json.dumps(spec)}, snaps = computeSchematicSnapshots(spec);
+        var cell = function (st) {{ return resolveSchAnchorRef(st, 't.r1.c1').obj; }};
+        var asked = schematicAskState(spec.steps[1], snaps.before[1]);
+        console.log(JSON.stringify([cell(asked).value, cell(asked).tone, cell(snaps.after[1]).value, asked.focus,
+          schematicStepReveals(spec.steps[0]), schematicStepReveals(spec.steps[1]),
+          schematicAnchorLabel(spec, 't.r1'), formatLabTick(0.25, 0.25), formatLabTick(75, 25), formatLabTick(-0.001, 0.1),
+          schematicBusyElements({{ask: {{pick: 'a'}}, ops: [{{op: 'send', from: 'b.x', to: 'c.y'}}, {{op: 'focus', targets: ['d']}}]}})]));"""
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), ["2", "neutral", "9", ["t"], False, True, "Yük", "0.25", "75", "0.0",
+                                           {"a": True, "b": True, "c": True}])
 
 
 if __name__ == "__main__":

@@ -875,7 +875,9 @@ def validate_schematic_spec_detailed(spec: Any) -> tuple[dict[str, Any] | None, 
             if mtone not in _SCHEMATIC_TONES:
                 errors.append(f"elements.{eid}.tone: invalid '{mtone}'")
                 mtone = "ok"
-            unit = str(raw_el.get("unit") or "").strip()[:6]
+            unit = str(raw_el.get("unit") or "").strip()
+            if len(unit) > 10:
+                errors.append(f"elements.{eid}.unit: {len(unit)}ch > 10ch")
             elements[eid] = {
                 "type": "meter",
                 "title": etitle,
@@ -1354,6 +1356,37 @@ def _degrade_schematic_to_stage_flow(raw_spec: Any) -> dict[str, Any] | None:
         "slider_label": "Step",
         "stages": stages,
     })
+
+
+def _repair_schematic_spec(
+    raw_spec: dict[str, Any],
+    errors: list[str],
+    room_title: str,
+    cancel_event: threading.Event | None = None,
+) -> dict[str, Any] | None:
+    """Ask once for a corrected schematic: a cell one letter too long should not cost the whole lab."""
+    prompt = f"""This JSON is a `schematic` visual_spec for the lesson room "{room_title}". It was rejected by the validator.
+
+ERRORS:
+{chr(10).join("- " + e for e in errors[:20])}
+
+SPEC:
+{json.dumps(raw_spec, ensure_ascii=False)}
+
+Fix every error with the smallest possible change and keep the meaning, language, ids and steps.
+- Limits: element titles 1..28 chars; labels, values, table headers, table cells, `text` and `unit` at most 10 chars. Shorten to a real word or common abbreviation, never cut a word in half.
+- A shortened value must stay the same everywhere it appears.
+- `transfer` needs a non-empty source and an empty destination; one write per target and phase `p` (1, 2 or 3).
+- Check the whole spec for further violations of the same limits.
+
+Return ONLY the corrected JSON object."""
+    try:
+        fixed = _extract_json_block(call_claude_cli(prompt, timeout=90, cancel_event=cancel_event))
+    except CompileCancelledError:
+        raise
+    except Exception:
+        return None
+    return validate_visual_spec(fixed) if isinstance(fixed, dict) else None
 
 
 def _log_visual_gap(lesson_id: str, room_id: str, topic: str, reason: str) -> None:
@@ -2410,23 +2443,24 @@ def _build_room_compile_prompt(
    - Allowed kinds:
      a) `"schematic"` (preferred for OS, systems, networking, DB, compilers, hardware, causal mechanisms — Tech with Nikola / BitLemon spatial model):
         LLM authors ONLY topology & state diffs (ZERO pixel coordinates, ZERO hex colors).
-        Fields: `kind: "schematic"`, `version: 1`, `title`, `predict` (REQUIRED active prediction prompt), `teaches` (1-sentence spatial invariant), `elements` (MUST be a JSON object/dict keyed by short ID, e.g. `{"addr": {...}, "cache": {...}}`, NOT an array; 1..8 entries of 4 types ONLY:
+        Fields: `kind: "schematic"`, `version: 1`, `title`, `predict` (REQUIRED active prediction prompt), `teaches` (1-sentence spatial invariant), `elements` (MUST be a JSON object/dict keyed by short ID, e.g. `{"addr": {...}, "cache": {...}}`, NOT an array; 1..8 entries of 4 types ONLY; EVERY element needs a non-empty `title` (<=28ch):
           - `strip`: `{type:"strip", title, segs:[{id, label(<=10ch), value(<=10ch), w(1..3), tone}]}` -> anchors `el.segId`
-          - `table`: `{type:"table", title, cols:[2..4], rows:[1..8]}` -> anchors `el.r<i>`, `el.r<i>.c<j>`
-          - `slots`: `{type:"slots", title, count(1..16), cols(1..8), index:true, prefix:"F", initial:[{slot,value,tone}]}` -> anchors `el.s<i>`
-          - `meter`: `{type:"meter", title, value, max, unit, tone, history:true}` -> anchor `el`
+          - `table`: `{type:"table", title, cols:[2..4 headers, each <=10ch], rows:[1..8 rows, each cell <=10ch]}` -> anchors `el.r<i>`, `el.r<i>.c<j>`
+          - `slots`: `{type:"slots", title, count(1..16), cols(1..8), index:true, prefix:"F", initial:[{slot,value(<=10ch),tone}]}` -> anchors `el.s<i>`
+          - `meter`: `{type:"meter", title, value, max, unit(<=10ch), tone, history:true}` -> anchor `el`
         ), `layout` (1..4 rows of 1..3 element IDs), `links` (0..4 persistent rails `{id, from, to, tone, label}`), `steps` (2..14 steps `{caption(<=140ch), ask?:{pick,answer,hint}, ops:[<=8]}`).
         6 closed ops (phase `p`: 1|2|3 runs ops with same `p` simultaneously):
-          - `send`: `{op:"send", from, to, text?, tone?, via?, path?, merge?, p}` (flies pill; if `merge:true`, writes into leaf `to`)
+          - `send`: `{op:"send", from, to, text?(<=10ch), tone?, via?, path?, merge?, p}` (flies pill; if `merge:true`, writes into leaf `to`)
           - `transfer`: `{op:"transfer", from, to, tone?, via?, p}` (moves leaf value from non-empty `from` into EMPTY `to` — evict first!)
-          - `set`: `{op:"set", target, value?, tone?, state?("idle"|"active"|"dim"|"fault"), p}`
+          - `set`: `{op:"set", target, value?(<=10ch), tone?, state?("idle"|"active"|"dim"|"fault"), p}`
           - `meter`: `{op:"meter", target, value, tone?, p}`
           - `link`: `{op:"link", id, state("on"|"off"|"pulse"), p}`
           - `focus`: `{op:"focus", targets:[elIds], p}`
         Allowed semantic tones ONLY: `"neutral"|"accent"|"ok"|"warn"|"bad"|"muted"|"p1"|"p2"|"p3"|"p4"`.
-        Use `ask: {pick: "<elId>", answer: "<childAnchor>", hint: "..."}` (1 per schematic) to pause and ask the learner to click the predicted slot/cell before revealing!
+        Use `ask: {pick: "<elId>", answer: "<childAnchor>", hint: "..."}` (1 per schematic) to pause and ask the learner to click the predicted slot/cell before revealing! `answer` must be a `el.segId`, `el.s<i>` or `el.r<i>` anchor inside `pick`. The ops of an ask step play only AFTER the learner answers, so put any setup in the step before it, and never state the answer in that step's `caption` or in `predict`.
+        HARD LIMIT: values over 10 characters are rejected. Shorten to a real word or abbreviation, never cut a word in half.
      b) `"parametric_curve"`: quantitative curve/threshold explorer (`1-3` curves). Fields: `kind`, `title`, `predict` (REQUIRED), `x_label`, `y_label`, `x_range: [x0, x1]`, `y_range: [y0, y1]`, `param: {name, label, min, max, step, default, unit}`, `curves: [{label, expr, color: "fg"|"amber"|"green"|"red", dashed}]`, optional `threshold: {y or x, label}`.
-   - STRICT ASCII ONLY inside `visual_spec` (ZERO LaTeX backslashes!). `expr` may ONLY use `x`, `p`, `pi`, `e`, `+ - * / ^`, `sin cos tan exp log ln sqrt abs min max pow clamp`."""
+   - Write every learner-facing string in `visual_spec` in the lesson's language with its normal letters (Turkish: ç ğ ı İ ö ş ü, never "dusunce" for "düşünce"). ZERO LaTeX or backslashes inside `visual_spec`; ids and `expr` are ASCII only. `expr` may ONLY use `x`, `p`, `pi`, `e`, `+ - * / ^`, `sin cos tan exp log ln sqrt abs min max pow clamp`."""
         visual_schema = ',\n      "manim_scene": null,\n      "visual_spec": null'
 
     return f"""You are a world-class educator and cognitive learning designer across all disciplines.
@@ -2496,6 +2530,91 @@ Return ONLY valid JSON matching this schema:
     ]
   }}
 }}"""
+
+
+_FACT_CHECK_FIELDS = ("title", "subtitle", "concept_core", "lesson_md", "seed_question", "visual_spec")
+
+
+def _replace_in_strings(obj: Any, old: str, new: str) -> tuple[Any, int]:
+    """Replace `old` in every string value of a JSON tree; return the new tree and the hit count."""
+    if isinstance(obj, str):
+        return obj.replace(old, new), obj.count(old)
+    if isinstance(obj, list):
+        pairs = [_replace_in_strings(v, old, new) for v in obj]
+        return [p[0] for p in pairs], sum(p[1] for p in pairs)
+    if isinstance(obj, dict):
+        out, hits = {}, 0
+        for k, v in obj.items():
+            out[k], n = _replace_in_strings(v, old, new)
+            hits += n
+        return out, hits
+    return obj, 0
+
+
+def _fact_check_rooms(
+    topic: str,
+    rooms: list[dict[str, Any]],
+    phases: list[dict[str, Any]],
+    source_block: str,
+    **cli_kw: Any,
+) -> int:
+    """Second reader for a fresh lesson: apply small quoted corrections in place, return how many landed.
+
+    Only text that appears verbatim is replaced, so a bad reply cannot rewrite the lesson. Any
+    failure leaves the lesson as compiled.
+    """
+    package = {
+        "rooms": [{"id": rm["id"], **{k: rm[k] for k in _FACT_CHECK_FIELDS if rm.get(k)}} for rm in rooms],
+        "boss": [{"id": ph["id"], "prompt_md": ph["prompt_md"], "rubric": ph["rubric"]} for ph in phases],
+    }
+    prompt = f"""You are a subject-matter expert reading this lesson for the first time. Find statements that would teach the learner something FALSE.
+
+Topic: {topic}
+{source_block}
+
+LESSON:
+{json.dumps(package, ensure_ascii=False)}
+
+LOOK FOR:
+- Wrong facts, dates, names, statute numbers, quantities or units; claims of "only", "always", "never" that have a common counterexample.
+- Recompute every number, worked example and formula, including those in `visual_spec`.
+- Reversed directions or mechanisms (faster/slower, upper/lower bound, cause/effect).
+- Disagreement between lesson text, lab (`visual_spec` captions, values, hints), gate question and rubric.
+- A rubric that would mark a correct answer wrong, or a question the lesson gives no means to answer.
+Deliberate simplification, style and missing detail are NOT errors. The two claims in the boss's evaluate phase are flawed on purpose: leave them alone. If the lesson is sound, return an empty list.
+
+For each error give the smallest replacement. `old` must be copied character for character from one string of the lesson and be long enough to be unique; `new` keeps the language, tone, Markdown and LaTeX. If the same error appears in several places, give one entry per place. In `visual_spec`, values and cells stay within 10 characters.
+
+Return ONLY valid JSON (escape LaTeX backslashes as \\\\):
+{{"fixes": [{{"id": "room-1", "old": "...", "new": "...", "why": "..."}}]}}"""
+    try:
+        data = _extract_json_block(call_claude_cli(prompt, **cli_kw))
+    except CompileCancelledError:
+        raise
+    except Exception:
+        return 0
+    fixes = data.get("fixes") if isinstance(data, dict) else None
+    targets = {x["id"]: x for x in [*rooms, *phases]}
+    applied = 0
+    for fx in (fixes if isinstance(fixes, list) else [])[:20]:
+        if not isinstance(fx, dict):
+            continue
+        target = targets.get(str(fx.get("id") or ""))
+        old, new = str(fx.get("old") or ""), str(fx.get("new") or "")
+        if target is None or len(old) < 4 or not new.strip() or old == new:
+            continue
+        fields = [k for k in (*_FACT_CHECK_FIELDS, "prompt_md", "rubric") if k in target]
+        changed, hits = _replace_in_strings({k: target[k] for k in fields}, old, new)
+        if hits == 0 or (hits > 1 and len(old) < 12):
+            continue
+        if "visual_spec" in changed and changed["visual_spec"] != target["visual_spec"]:
+            checked = validate_visual_spec(changed["visual_spec"])
+            if checked is None:
+                continue
+            changed["visual_spec"] = checked
+        target.update(changed)
+        applied += 1
+    return applied
 
 
 def compile_room_lesson(
@@ -2593,7 +2712,12 @@ def compile_room_lesson(
         raw_vs = rm.get("visual_spec")
         v_spec = validate_visual_spec(raw_vs)
         if v_spec is None and isinstance(raw_vs, dict) and str(raw_vs.get("kind") or "").lower() == "schematic":
-            v_spec = _degrade_schematic_to_stage_flow(raw_vs)
+            _stage("Repairing an interactive lab", 2)
+            _, vs_errors = validate_schematic_spec_detailed(raw_vs)
+            v_spec = _repair_schematic_spec(raw_vs, vs_errors, str(rm.get("title") or ""), cancel_event)
+            if v_spec is None:
+                _log_visual_gap(lesson_id, rid, topic, "schematic_rejected: " + "; ".join(vs_errors[:3]))
+                v_spec = _degrade_schematic_to_stage_flow(raw_vs)
         if v_spec is None and rm.get("needs_custom"):
             _log_visual_gap(lesson_id, rid, topic, str(rm.get("needs_custom")))
         room_obj: dict[str, Any] = {
@@ -2640,6 +2764,10 @@ def compile_room_lesson(
             "placeholder": str(ph.get("placeholder") or "Write your answer..."),
             "rubric": str(ph.get("rubric") or ""),
         })
+
+    if (os.environ.get("GRASP_FACTCHECK") or "on").strip().lower() != "off":
+        _stage("Fact-checking the lesson", 2)
+        _fact_check_rooms(topic, rooms_norm, phases_norm, source_block if (source_text or source_pdf_bytes) else "", **cli_kw)
 
     lesson = {
         "id": lesson_id,

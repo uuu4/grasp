@@ -1665,6 +1665,9 @@ function renderRooms() {
   $('rmTitle').textContent = room.title || '';
   $('rmSub').textContent = room.subtitle || '';
   setRich($('rmProse'), room.lesson_md || '');
+  // CSS uppercase needs the content language: Turkish i becomes İ, not I.
+  var contentLang = /[ğışĞİŞ]/.test((room.title || '') + (room.lesson_md || '')) ? 'tr' : 'en';
+  ['rmProse', 'rmTitle', 'rmRef', 'rmVisTitle', 'schGrid', 'rmStageFlow', 'rmSliderLab'].forEach(function (id) { if ($(id)) $(id).lang = contentLang; });
 
   var blinded = !!(rp.active_question && !isCleared);
   if (blinded) gateCollapsed = false;
@@ -1760,7 +1763,7 @@ function renderAxes(bd, room) {
     var r = Math.max(0, Math.min(1, Number(it.val || 0) / it.max));
     var tier = r >= 0.75 ? 'hi' : r >= 0.5 ? 'mid' : 'lo';
     return '<div class="rm-ax ' + tier + '" style="--meter:' + r.toFixed(3) + ';--i:' + idx + '">' +
-      '<span title="' + esc(it.lbl) + '">' + esc(it.lbl) + '</span>' +
+      '<span title="' + esc(it.lbl) + '"' + (idx === 1 && $('rmProse').lang ? ' lang="' + $('rmProse').lang + '"' : '') + '>' + esc(it.lbl) + '</span>' +
       '<b>' + esc(it.val) + ' / ' + it.max + '</b></div>';
   }).join('') + '</div>';
 }
@@ -2591,6 +2594,7 @@ function applySchematicStateToDOM(st, landTargets) {
   var hasFocus = st.focus && st.focus.length > 0;
   var focusSet = {};
   (st.focus || []).forEach(function (id) { focusSet[id] = true; });
+  var busy = schematicBusyElements(SCH.spec.steps[SCH.stepIdx]);
   var landSet = {};
   (landTargets || []).forEach(function (a) { landSet[a] = true; });
 
@@ -2598,7 +2602,7 @@ function applySchematicStateToDOM(st, landTargets) {
     var el = st.els[eid];
     var card = grid.querySelector('.sch-el[data-el-id="' + eid + '"]');
     if (!card) return;
-    card.classList.toggle('dimmed', hasFocus && !focusSet[eid]);
+    card.classList.toggle('dimmed', hasFocus && !focusSet[eid] && !busy[eid]);
     setStateClass(card, el.state);
 
     if (el.type === 'strip') {
@@ -2801,7 +2805,10 @@ function drawSchematicOverlay(staticTraces) {
   });
   ov.appendChild(defs);
 
-  var stSnap = SCH.snapsAfter[SCH.stepIdx] || SCH.snapsBefore[0];
+  var curStep = SCH.spec.steps[SCH.stepIdx];
+  var stSnap = curStep && curStep.ask && !SCH.askSolved[SCH.stepIdx]
+    ? schematicAskState(curStep, SCH.snapsBefore[SCH.stepIdx])
+    : SCH.snapsAfter[SCH.stepIdx] || SCH.snapsBefore[0];
   var isRail = schematicHasSideRail(SCH.spec);
 
   // 1. Persistent links (e.g. emerald "UNTOUCHED" bypass rail)
@@ -2851,6 +2858,7 @@ function drawSchematicOverlay(staticTraces) {
   // 2. Static traces for paused / scrubbed step (lane-staggered so pills never collide!)
   var laneCounts = { top: 0, bot: 0 };
   var targetCounts = {};
+  var pillBoxes = [];
   (staticTraces || []).forEach(function (tr) {
     var fb = getAnchorBox(tr.from), tb = getAnchorBox(tr.to);
     if (!fb || !tb) return;
@@ -2883,8 +2891,15 @@ function drawSchematicOverlay(staticTraces) {
     ov.appendChild(p);
     if (tr.text && p.getTotalLength) {
       var len = p.getTotalLength();
-      var pt = p.getPointAtLength(len * pillFrac);
       var pw = Math.max(24, tr.text.length * 6.8 + 12);
+      var pt = null;
+      [pillFrac, 0.5, 0.3, 0.7, 0.2, 0.8, 0.12, 0.88].some(function (fr) {
+        var q = p.getPointAtLength(len * fr);
+        var clash = pillBoxes.some(function (b) { return Math.abs(b.x - q.x) < (b.w + pw) / 2 + 2 && Math.abs(b.y - q.y) < 20; });
+        if (!pt || !clash) pt = q;
+        return !clash;
+      });
+      pillBoxes.push({ x: pt.x, y: pt.y, w: pw });
       var pg = svgEl('g', { transform: 'translate(' + pt.x.toFixed(1) + ',' + pt.y.toFixed(1) + ')' });
       pg.appendChild(svgEl('rect', { x: (-pw / 2).toFixed(1), y: '-9', width: pw.toFixed(1), height: '18', fill: '#0D0F12', stroke: col, 'stroke-width': '1.2' }));
       var txtEl = svgEl('text', { x: '0', y: '3.5', 'text-anchor': 'middle', fill: col, 'font-family': '"IBM Plex Mono", monospace', 'font-size': '10', 'font-weight': '500' });
@@ -2893,6 +2908,43 @@ function drawSchematicOverlay(staticTraces) {
       ov.appendChild(pg);
     }
   });
+}
+
+// Until the learner answers, an ask step may only move the focus. Its other ops
+// (values, tones, arrows, meters) usually are the answer.
+function schematicAskState(step, beforeState) {
+  var st = cloneSchState(beforeState);
+  (step.ops || []).forEach(function (op) { if (op.op === 'focus') applySchOp(st, op); });
+  return st;
+}
+
+// Focus persists between steps, so it can still exclude an element this step uses.
+function schematicBusyElements(step) {
+  var busy = {};
+  if (step && step.ask) busy[step.ask.pick] = true;
+  ((step && step.ops) || []).forEach(function (op) {
+    if (op.op === 'focus' || op.op === 'link' || op.state === 'dim') return;
+    [op.target, op.from, op.to].forEach(function (a) { if (a) busy[a.split('.')[0]] = true; });
+  });
+  return busy;
+}
+
+function schematicStepReveals(step) {
+  return (step.ops || []).some(function (op) { return op.op !== 'focus'; });
+}
+
+// Learner-facing name for an anchor; ids such as "r2" or "sev" mean nothing to them.
+function schematicAnchorLabel(spec, anchor) {
+  var parts = String(anchor || '').split('.'), el = spec.elements[parts[0]];
+  if (!el || parts.length < 2) return (el && el.title) || '';
+  if (el.type === 'strip') {
+    var sg = el.segs.filter(function (s) { return s.id === parts[1]; })[0] || {};
+    return sg.label || sg.value || el.title;
+  }
+  var n = parseInt(parts[1].slice(1), 10);
+  if (el.type === 'table') return (el.rows[n] || []).filter(Boolean)[0] || ('row ' + (n + 1));
+  var init = (el.initial || []).filter(function (s) { return s.slot === n; })[0];
+  return (init && init.value) || (el.prefix || '') + n;
 }
 
 function collectStepTraces(step, beforeState) {
@@ -2947,7 +2999,7 @@ function setupAskInteraction(stepIdx) {
     bar.hidden = false;
     bar.className = 'sch-askbar ok';
     tag.textContent = 'CHECKED';
-    msg.textContent = 'Target verified (' + ask.answer.split('.').slice(1).join('.') + ') — step forward to watch the proof.';
+    msg.textContent = 'Target verified: ' + schematicAnchorLabel(SCH.spec, ask.answer) + '.';
     if (rev) rev.hidden = true;
     return;
   }
@@ -2973,14 +3025,21 @@ function setupAskInteraction(stepIdx) {
   function finishAsk(revealed) {
     SCH.askSolved[stepIdx] = true;
     clearAskPickers();
+    var reveals = schematicStepReveals(step);
+    if (reveals) {
+      SCH.playing = !!SCH.resumeAfterAsk;
+      SCH.resumeAfterAsk = false;
+      goToSchematicStep(stepIdx, true);
+    }
     var ansNode = grid.querySelector('[data-anchor="' + ask.answer + '"]');
     if (ansNode) ansNode.classList.add('sch-pick-ok');
     bar.className = 'sch-askbar ok';
     tag.textContent = revealed ? 'REVEALED' : 'CORRECT';
     msg.textContent = revealed
-      ? ('Target is ' + ask.answer.split('.').slice(1).join('.').toUpperCase() + ' — watch the mechanism trace it out.')
+      ? ('Target: ' + schematicAnchorLabel(SCH.spec, ask.answer) + '. Watch the mechanism trace it out.')
       : 'Spot on — watch the mechanism confirm your prediction.';
     if (rev) rev.hidden = true;
+    if (reveals) return;
     drawSchematicOverlay(SCH.activeArrows);
     if (SCH.resumeAfterAsk && stepIdx < SCH.spec.steps.length - 1) {
       SCH.resumeAfterAsk = false;
@@ -3060,8 +3119,8 @@ function goToSchematicStep(targetIdx, animate) {
   // Pause automatically on unanswered ask step
   if (step.ask && !SCH.askSolved[clamped]) {
     if (SCH.playing) { SCH.resumeAfterAsk = true; SCH.playing = false; updateSchematicPlayUI(); }
-    SCH.activeArrows = collectStepTraces(step, SCH.snapsBefore[clamped]);
-    applySchematicStateToDOM(SCH.snapsAfter[clamped]);
+    SCH.activeArrows = [];
+    applySchematicStateToDOM(schematicAskState(step, SCH.snapsBefore[clamped]));
     setupAskInteraction(clamped);
     requestAnimationFrame(function () { drawSchematicOverlay(SCH.activeArrows); });
     return;
@@ -3301,6 +3360,22 @@ function labContext(width, height) {
   return ctx;
 }
 
+// Enough decimals to tell neighbouring values apart (0.25 must not read as 0.3).
+function formatLabTick(v, step) {
+  var digits = 0;
+  while (digits < 4 && Math.abs(step * Math.pow(10, digits) - Math.round(step * Math.pow(10, digits))) > 0.05 * step * Math.pow(10, digits)) digits++;
+  if (step < 1 && digits === 0) digits = 1;
+  var out = v.toFixed(digits);
+  return /^-0(\.0+)?$/.test(out) ? out.slice(1) : out;
+}
+
+function fitLabText(ctx, text, maxWidth) {
+  text = String(text || '');
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  while (text.length > 1 && ctx.measureText(text + '…').width > maxWidth) text = text.slice(0, -1);
+  return text.trimEnd() + '…';
+}
+
 function drawParametricCurve(spec, pVal) {
   var W = 540, H = 196;
   var ctx = labContext(W, H);
@@ -3321,7 +3396,7 @@ function drawParametricCurve(spec, pVal) {
     var yTick = y1 - (gi / 4) * (y1 - y0);
     ctx.fillStyle = 'rgba(174,171,163,.78)';
     ctx.font = '10px "IBM Plex Mono", monospace';
-    ctx.fillText(Math.abs(yTick) >= 10 ? String(Math.round(yTick)) : yTick.toFixed(1), 6, gy + 3);
+    ctx.fillText(formatLabTick(yTick, (y1 - y0) / 4), 6, gy + 3);
   }
   // Axes borders
   ctx.strokeStyle = 'rgba(244,243,239,.2)';
@@ -3353,6 +3428,10 @@ function drawParametricCurve(spec, pVal) {
 
   var colorMap = { fg: '#F4F3EF', amber: '#E5A83B', green: '#3EC283', red: '#E25550' };
   var primaryValAtRef = null;
+  // Read out a curve the slider moves; a fixed baseline would show a frozen number.
+  var moving = (spec.curves || []).findIndex(function (cv) { return /\bp\b/.test(cv.expr); });
+  var primaryIdx = Math.max(0, moving);
+  var legendMax = (W - padL - padR) / Math.max(1, (spec.curves || []).length) - 14;
   var refX = x0 + (x1 - x0) * (10 / 12);
   if (x0 <= 10 && x1 >= 10) refX = 10;
 
@@ -3382,7 +3461,7 @@ function drawParametricCurve(spec, pVal) {
     ctx.stroke();
     ctx.restore();
 
-    if (cIdx === 0) {
+    if (cIdx === primaryIdx) {
       var ry = evalSafeMathTokens(toks, refX, pVal);
       if (isFinite(ry)) {
         primaryValAtRef = ry;
@@ -3394,17 +3473,22 @@ function drawParametricCurve(spec, pVal) {
     }
     ctx.fillStyle = col;
     ctx.font = '10px "IBM Plex Mono", monospace';
-    ctx.fillText(cv.label, legX, 15);
-    legX += Math.min(200, cv.label.length * 6.5 + 24);
+    var leg = fitLabText(ctx, cv.label, legendMax);
+    ctx.fillText(leg, legX, 15);
+    legX += ctx.measureText(leg).width + 14;
   });
 
   // X-axis label
   ctx.fillStyle = 'rgba(174,171,163,.85)';
   ctx.font = '10px "IBM Plex Mono", monospace';
-  ctx.fillText(spec.x_label || 'x', padL, H - 8);
+  var axisMax = (W - padL - padR) / 2 - 8;
+  ctx.fillText(fitLabText(ctx, spec.x_label || 'x', axisMax - 12) + ' →', padL, H - 8);
+  ctx.textAlign = 'right';
+  ctx.fillText('↑ ' + fitLabText(ctx, spec.y_label || 'y', axisMax - 12), W - padR, H - 8);
+  ctx.textAlign = 'left';
   var pm = spec.param || {};
   var pTxt = (pm.name || 'p') + ' = ' + (Math.abs(pVal) >= 10 ? pVal.toFixed(1) : pVal.toFixed(2)).replace(/\.00$/, '') + (pm.unit || '');
-  var refTxt = primaryValAtRef != null ? ('  ·  at x=' + (Number.isInteger(refX) ? refX : refX.toFixed(1)) + ': ' + primaryValAtRef.toFixed(1)) : '';
+  var refTxt = primaryValAtRef != null ? ('  ·  at x=' + (Number.isInteger(refX) ? refX : refX.toFixed(1)) + ': ' + formatLabTick(primaryValAtRef, (y1 - y0) / 40)) : '';
   $('rmVisNum').textContent = pTxt + refTxt;
 }
 
