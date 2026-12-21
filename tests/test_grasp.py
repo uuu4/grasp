@@ -831,9 +831,9 @@ class TestProvidersAndBundledSamples(unittest.TestCase):
             with mock.patch.object(compiler, "DATA_DIR", tmp / "lessons"):
                 vm = compiler.load_lesson("virtual-memory-en")
             self.assertEqual(len(vm["rooms"]), 3)
-            self.assertEqual(vm["rooms"][0]["visual_spec"]["kind"], "stage_flow")
+            self.assertEqual(vm["rooms"][0]["visual_spec"]["kind"], "schematic")
             self.assertEqual(vm["rooms"][1]["visual_spec"]["kind"], "parametric_curve")
-            self.assertEqual(vm["rooms"][2]["visual_spec"]["kind"], "stage_flow")
+            self.assertEqual(vm["rooms"][2]["visual_spec"]["kind"], "schematic")
             vm_san = server.sanitize_lesson_for_client(vm)
             self.assertIn("visual_spec", vm_san["rooms"][0])
             self.assertNotIn("visual_spec", vm_san["rooms"][1])
@@ -1070,12 +1070,83 @@ class TestCouncilReleaseFeatures(unittest.TestCase):
                 self.assertEqual(can["status"], "cancelled")
                 st, snap2 = req("GET", f"/api/jobs/{jid}")
                 self.assertEqual(snap2["status"], "cancelled")
+
+            # 9) Council R2 Origin hardening: opaque Origin: null & cross-origin POST rejected with 403
+            st, _ = req("POST", f"/api/lessons/{imp_id}/reset", {}, extra_headers={"Origin": "null"})
+            self.assertEqual(st, 403)
+            st, _ = req("POST", f"/api/lessons/{imp_id}/reset", {}, extra_headers={"Origin": "https://evil.example"})
+            self.assertEqual(st, 403)
+            st, _ = req("POST", f"/api/lessons/{imp_id}/reset", {}, extra_headers={"Origin": f"http://127.0.0.1:{port}"})
+            self.assertEqual(st, 200)
         finally:
             httpd.shutdown()
             httpd.server_close()
             th.join(5)
             for p in reversed(patches):
                 p.stop()
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_schematic_validator_simulation_and_degradation(self):
+        # 1) Both Virtual Memory sample schematics pass full validation & Python simulation
+        vm_path = Path(__file__).resolve().parent.parent / "samples" / "virtual-memory-en" / "lesson.json"
+        vm = json.loads(vm_path.read_text(encoding="utf-8"))
+        for rm_idx in (0, 2):
+            norm, errs = compiler.validate_schematic_spec_detailed(vm["rooms"][rm_idx]["visual_spec"])
+            self.assertEqual(errs, [], f"Room {rm_idx + 1} errors: {errs}")
+            self.assertIsNotNone(norm)
+            self.assertEqual(norm["kind"], "schematic")
+
+        # 2) Reject unknown key at root / op level
+        bad_key = copy.deepcopy(vm["rooms"][0]["visual_spec"])
+        bad_key["pixel_width"] = 900
+        norm, errs = compiler.validate_schematic_spec_detailed(bad_key)
+        self.assertIsNone(norm)
+        self.assertTrue(any("unknown keys" in e for e in errs))
+
+        # 3) Reject transfer into already-occupied slot (eviction MUST be explicit!)
+        bad_overwrite = copy.deepcopy(vm["rooms"][2]["visual_spec"])
+        bad_overwrite["steps"][2]["ops"] = [
+            {"op": "transfer", "from": "ram.s2", "to": "ram.s0", "p": 1},
+        ]
+        norm, errs = compiler.validate_schematic_spec_detailed(bad_overwrite)
+        self.assertIsNone(norm)
+        self.assertTrue(any("occupied anchor" in e for e in errs))
+
+        # 4) Reject transfer from empty slot
+        bad_empty = copy.deepcopy(vm["rooms"][2]["visual_spec"])
+        bad_empty["steps"][0]["ops"] = [
+            {"op": "transfer", "from": "swap.s0", "to": "swap.s1", "p": 1},
+        ]
+        norm, errs = compiler.validate_schematic_spec_detailed(bad_empty)
+        self.assertIsNone(norm)
+        self.assertTrue(any("empty anchor" in e for e in errs))
+
+        # 5) Reject duplicate write in the same phase
+        bad_conflict = copy.deepcopy(vm["rooms"][0]["visual_spec"])
+        bad_conflict["steps"][0]["ops"] = [
+            {"op": "set", "target": "va.vpn", "value": "1", "p": 1},
+            {"op": "set", "target": "va.vpn", "value": "2", "p": 1},
+        ]
+        norm, errs = compiler.validate_schematic_spec_detailed(bad_conflict)
+        self.assertIsNone(norm)
+        self.assertTrue(any("duplicate write" in e for e in errs))
+
+        # 6) Graceful degradation to stage_flow + needs_custom gap telemetry logging
+        degraded = compiler._degrade_schematic_to_stage_flow(bad_key)
+        self.assertIsNotNone(degraded)
+        self.assertEqual(degraded["kind"], "stage_flow")
+        self.assertGreaterEqual(len(degraded["stages"]), 3)
+
+        tmp = Path(tempfile.mkdtemp(prefix="grasp-gap-"))
+        try:
+            with mock.patch.object(compiler, "DATA_DIR", tmp):
+                compiler._log_visual_gap("rm-test", "room-1", "Fluid Dynamics", "Requires 2D Navier-Stokes vortex field")
+                gap_file = tmp / "_visual_gaps.jsonl"
+                self.assertTrue(gap_file.exists())
+                rec = json.loads(gap_file.read_text(encoding="utf-8").strip())
+                self.assertEqual(rec["topic"], "Fluid Dynamics")
+                self.assertIn("Navier-Stokes", rec["reason"])
+        finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
 

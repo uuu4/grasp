@@ -511,17 +511,828 @@ def eval_safe_math_expr(expr: str, x: float, p: float) -> float:
     return res
 
 
+_SCHEMATIC_TONES = frozenset({
+    "neutral", "accent", "ok", "warn", "bad", "muted", "p1", "p2", "p3", "p4"
+})
+_SCHEMATIC_STATES = frozenset({"idle", "active", "dim", "fault"})
+_SCHEMATIC_OPS = frozenset({"send", "transfer", "set", "meter", "link", "focus"})
+_SCHEMATIC_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,15}$")
+
+
+def _parse_schematic_anchor(
+    anchor: Any,
+    elements: dict[str, dict[str, Any]],
+) -> tuple[str, str, tuple[Any, ...]] | None:
+    """Resolve anchor path to (element_id, kind, subkey) or None if invalid.
+
+    kind is one of: 'element', 'seg', 'row', 'cell', 'slot'.
+    """
+    if not isinstance(anchor, str):
+        return None
+    parts = anchor.strip().split(".")
+    if not parts or parts[0] not in elements:
+        return None
+    eid = parts[0]
+    el = elements[eid]
+    etype = el["type"]
+    if len(parts) == 1:
+        return (eid, "element", ())
+    if etype == "strip" and len(parts) == 2:
+        seg_id = parts[1]
+        for idx, seg in enumerate(el["segs"]):
+            if seg["id"] == seg_id:
+                return (eid, "seg", (idx, seg_id))
+        return None
+    if etype == "slots" and len(parts) == 2 and parts[1].startswith("s"):
+        try:
+            s_idx = int(parts[1][1:])
+        except ValueError:
+            return None
+        if 0 <= s_idx < el["count"]:
+            return (eid, "slot", (s_idx,))
+        return None
+    if etype == "table" and parts[1].startswith("r"):
+        try:
+            r_idx = int(parts[1][1:])
+        except ValueError:
+            return None
+        if not (0 <= r_idx < len(el["rows"])):
+            return None
+        if len(parts) == 2:
+            return (eid, "row", (r_idx,))
+        if len(parts) == 3 and parts[2].startswith("c"):
+            try:
+                c_idx = int(parts[2][1:])
+            except ValueError:
+                return None
+            if 0 <= c_idx < len(el["cols"]):
+                return (eid, "cell", (r_idx, c_idx))
+        return None
+    return None
+
+
+def _is_leaf_anchor(parsed: tuple[str, str, tuple[Any, ...]]) -> bool:
+    return parsed[1] in ("seg", "slot", "cell")
+
+
+def _estimate_schematic_mobile_height(
+    elements: dict[str, dict[str, Any]],
+    layout: list[list[str]],
+) -> int:
+    """Deterministic 358px mobile layout height estimate (matches JS intrinsic rules)."""
+    usable_w = 358
+    total_h = 24
+    for r_idx, row in enumerate(layout):
+        min_widths: list[int] = []
+        heights: list[int] = []
+        for eid in row:
+            el = elements[eid]
+            et = el["type"]
+            if et == "strip":
+                w_units = sum(int(s.get("w", 1)) for s in el["segs"])
+                mw = max(120, w_units * 62)
+                h = 62
+            elif et == "table":
+                mw = max(136, len(el["cols"]) * 48)
+                h = 46 + len(el["rows"]) * 23
+            elif et == "slots":
+                cols = el["cols"]
+                rows_n = math.ceil(el["count"] / cols)
+                mw = max(144, cols * 38)
+                h = 28 + rows_n * 44
+            else:  # meter
+                mw = 148
+                h = 64 if el.get("history") else 46
+            min_widths.append(mw)
+            heights.append(h)
+        stacked = (sum(min_widths) + max(0, len(row) - 1) * 10) > usable_w
+        if stacked:
+            total_h += sum(heights) + max(0, len(row) - 1) * 14
+        else:
+            total_h += max(heights) if heights else 0
+        if r_idx < len(layout) - 1:
+            total_h += 24
+    return total_h
+
+
+def validate_schematic_spec_detailed(spec: Any) -> tuple[dict[str, Any] | None, list[str]]:
+    """Strictly validate & simulate a declarative `schematic` v1 visual_spec.
+
+    Returns (normalized_spec, errors). Rejects unknown keys, invalid anchors,
+    empty transfers, silent overwrites on occupied slots, and same-phase conflicts.
+    """
+    errors: list[str] = []
+    if not isinstance(spec, dict):
+        return None, ["root: must be a JSON object"]
+
+    allowed_root = {"kind", "version", "title", "predict", "teaches", "elements", "layout", "links", "steps"}
+    extra_root = set(spec.keys()) - allowed_root
+    if extra_root:
+        errors.append(f"root: unknown keys {sorted(extra_root)}")
+
+    if str(spec.get("kind") or "").strip().lower() != "schematic":
+        errors.append("kind: must be 'schematic'")
+    version = spec.get("version", 1)
+    if version != 1:
+        errors.append("version: must be 1")
+
+    title = str(spec.get("title") or "").strip()
+    predict = str(spec.get("predict") or "").strip()
+    teaches = str(spec.get("teaches") or "").strip()
+    if not title or len(title) > 90:
+        errors.append("title: required (1..90 chars)")
+    if len(predict) < 12 or len(predict) > 240:
+        errors.append("predict: required (12..240 chars)")
+    if len(teaches) > 220:
+        teaches = teaches[:220]
+
+    raw_els = spec.get("elements")
+    if not isinstance(raw_els, dict) or not (1 <= len(raw_els) <= 8):
+        errors.append("elements: must be an object with 1..8 entries")
+        return None, errors
+
+    elements: dict[str, dict[str, Any]] = {}
+    meter_count = 0
+    for eid, raw_el in raw_els.items():
+        if not isinstance(eid, str) or not _SCHEMATIC_ID_RE.match(eid):
+            errors.append(f"elements.{eid}: invalid identifier")
+            continue
+        if not isinstance(raw_el, dict):
+            errors.append(f"elements.{eid}: must be an object")
+            continue
+        etype = str(raw_el.get("type") or "").strip().lower()
+        etitle = str(raw_el.get("title") or "").strip()
+        if not etitle or len(etitle) > 28:
+            errors.append(f"elements.{eid}.title: required (1..28 chars)")
+            continue
+
+        if etype == "strip":
+            extra = set(raw_el.keys()) - {"type", "title", "segs"}
+            if extra:
+                errors.append(f"elements.{eid}: unknown keys {sorted(extra)}")
+            raw_segs = raw_el.get("segs")
+            if not isinstance(raw_segs, list) or not (1 <= len(raw_segs) <= 6):
+                errors.append(f"elements.{eid}.segs: must have 1..6 segments")
+                continue
+            segs = []
+            seen_seg_ids: set[str] = set()
+            for s_i, sg in enumerate(raw_segs):
+                if not isinstance(sg, dict):
+                    errors.append(f"elements.{eid}.segs[{s_i}]: must be object")
+                    continue
+                se = set(sg.keys()) - {"id", "label", "value", "w", "tone", "state"}
+                if se:
+                    errors.append(f"elements.{eid}.segs[{s_i}]: unknown keys {sorted(se)}")
+                sid = str(sg.get("id") or "").strip()
+                if not _SCHEMATIC_ID_RE.match(sid) or sid in seen_seg_ids:
+                    errors.append(f"elements.{eid}.segs[{s_i}].id: invalid or duplicate '{sid}'")
+                    continue
+                seen_seg_ids.add(sid)
+                slbl = str(sg.get("label") or "").strip()
+                sval = str(sg.get("value") if sg.get("value") is not None else "").strip()
+                if len(slbl) > 10:
+                    errors.append(f"elements.{eid}.segs[{s_i}].label: {len(slbl)}ch > 10ch")
+                if len(sval) > 10:
+                    errors.append(f"elements.{eid}.segs[{s_i}].value: {len(sval)}ch > 10ch")
+                try:
+                    sw = int(sg.get("w", 1))
+                except (TypeError, ValueError):
+                    sw = 1
+                sw = max(1, min(3, sw))
+                stone = str(sg.get("tone") or "neutral").strip().lower()
+                if stone not in _SCHEMATIC_TONES:
+                    errors.append(f"elements.{eid}.segs[{s_i}].tone: invalid '{stone}'")
+                    stone = "neutral"
+                sstate = str(sg.get("state") or "idle").strip().lower()
+                if sstate not in _SCHEMATIC_STATES:
+                    errors.append(f"elements.{eid}.segs[{s_i}].state: invalid '{sstate}'")
+                    sstate = "idle"
+                segs.append({"id": sid, "label": slbl, "value": sval, "w": sw, "tone": stone, "state": sstate})
+            elements[eid] = {"type": "strip", "title": etitle, "segs": segs}
+
+        elif etype == "table":
+            extra = set(raw_el.keys()) - {"type", "title", "cols", "rows"}
+            if extra:
+                errors.append(f"elements.{eid}: unknown keys {sorted(extra)}")
+            raw_cols = raw_el.get("cols")
+            raw_rows = raw_el.get("rows")
+            if not isinstance(raw_cols, list) or not (2 <= len(raw_cols) <= 4):
+                errors.append(f"elements.{eid}.cols: must have 2..4 columns")
+                continue
+            if not isinstance(raw_rows, list) or not (1 <= len(raw_rows) <= 8):
+                errors.append(f"elements.{eid}.rows: must have 1..8 rows")
+                continue
+            cols = []
+            for c_i, c in enumerate(raw_cols):
+                cs = str(c).strip()
+                if not cs or len(cs) > 10:
+                    errors.append(f"elements.{eid}.cols[{c_i}]: 1..10ch required")
+                cols.append(cs)
+            rows = []
+            for r_i, rw in enumerate(raw_rows):
+                if not isinstance(rw, list) or len(rw) != len(cols):
+                    errors.append(f"elements.{eid}.rows[{r_i}]: length must match cols ({len(cols)})")
+                    continue
+                cells = []
+                for c_i, cell in enumerate(rw):
+                    cv = str(cell if cell is not None else "").strip()
+                    if len(cv) > 10:
+                        errors.append(f"elements.{eid}.rows[{r_i}][{c_i}]: {len(cv)}ch > 10ch")
+                    cells.append(cv)
+                rows.append(cells)
+            elements[eid] = {"type": "table", "title": etitle, "cols": cols, "rows": rows}
+
+        elif etype == "slots":
+            extra = set(raw_el.keys()) - {"type", "title", "count", "cols", "index", "prefix", "initial"}
+            if extra:
+                errors.append(f"elements.{eid}: unknown keys {sorted(extra)}")
+            try:
+                cnt = int(raw_el.get("count", 0))
+            except (TypeError, ValueError):
+                cnt = 0
+            if not (1 <= cnt <= 16):
+                errors.append(f"elements.{eid}.count: must be 1..16")
+                continue
+            try:
+                scols = int(raw_el.get("cols", min(cnt, 8)))
+            except (TypeError, ValueError):
+                scols = min(cnt, 8)
+            if not (1 <= scols <= 8):
+                errors.append(f"elements.{eid}.cols: must be 1..8")
+                continue
+            prefix = str(raw_el.get("prefix") if raw_el.get("prefix") is not None else "F").strip()[:3]
+            init_norm: list[dict[str, Any]] = []
+            raw_init = raw_el.get("initial")
+            if raw_init is not None:
+                if not isinstance(raw_init, list):
+                    errors.append(f"elements.{eid}.initial: must be a list")
+                else:
+                    for ii, item in enumerate(raw_init):
+                        if not isinstance(item, dict):
+                            errors.append(f"elements.{eid}.initial[{ii}]: must be object")
+                            continue
+                        try:
+                            sidx = int(item.get("slot", -1))
+                        except (TypeError, ValueError):
+                            sidx = -1
+                        if not (0 <= sidx < cnt):
+                            errors.append(f"elements.{eid}.initial[{ii}].slot: out of range")
+                            continue
+                        ival = str(item.get("value") or "").strip()
+                        if len(ival) > 10:
+                            errors.append(f"elements.{eid}.initial[{ii}].value: > 10ch")
+                        itone = str(item.get("tone") or "neutral").strip().lower()
+                        if itone not in _SCHEMATIC_TONES:
+                            errors.append(f"elements.{eid}.initial[{ii}].tone: invalid '{itone}'")
+                            itone = "neutral"
+                        istate = str(item.get("state") or "idle").strip().lower()
+                        if istate not in _SCHEMATIC_STATES:
+                            istate = "idle"
+                        init_norm.append({"slot": sidx, "value": ival, "tone": itone, "state": istate})
+            elements[eid] = {
+                "type": "slots",
+                "title": etitle,
+                "count": cnt,
+                "cols": scols,
+                "index": bool(raw_el.get("index", True)),
+                "prefix": prefix,
+                "initial": init_norm,
+            }
+
+        elif etype == "meter":
+            meter_count += 1
+            extra = set(raw_el.keys()) - {"type", "title", "value", "max", "unit", "tone", "history"}
+            if extra:
+                errors.append(f"elements.{eid}: unknown keys {sorted(extra)}")
+            try:
+                mmax = float(raw_el.get("max", 100))
+                mval = float(raw_el.get("value", 0))
+            except (TypeError, ValueError):
+                errors.append(f"elements.{eid}: numeric value/max required")
+                continue
+            if not (math.isfinite(mmax) and mmax > 0 and math.isfinite(mval) and 0 <= mval <= mmax):
+                errors.append(f"elements.{eid}: value must be within [0, max]")
+                continue
+            mtone = str(raw_el.get("tone") or "ok").strip().lower()
+            if mtone not in _SCHEMATIC_TONES:
+                errors.append(f"elements.{eid}.tone: invalid '{mtone}'")
+                mtone = "ok"
+            unit = str(raw_el.get("unit") or "").strip()[:6]
+            elements[eid] = {
+                "type": "meter",
+                "title": etitle,
+                "value": mval,
+                "max": mmax,
+                "unit": unit,
+                "tone": mtone,
+                "history": bool(raw_el.get("history", False)),
+            }
+        else:
+            errors.append(f"elements.{eid}.type: unsupported type '{etype}'")
+
+    if meter_count > 3:
+        errors.append("elements: at most 3 meters allowed")
+    if errors:
+        return None, errors
+
+    # Layout topology validation
+    raw_layout = spec.get("layout")
+    if not isinstance(raw_layout, list) or not (1 <= len(raw_layout) <= 4):
+        errors.append("layout: must be 1..4 rows")
+        return None, errors
+    layout: list[list[str]] = []
+    placed: list[str] = []
+    for r_i, row in enumerate(raw_layout):
+        if not isinstance(row, list) or not (1 <= len(row) <= 3):
+            errors.append(f"layout[{r_i}]: must have 1..3 element IDs")
+            continue
+        row_norm = []
+        for eid in row:
+            if not isinstance(eid, str) or eid not in elements:
+                errors.append(f"layout[{r_i}]: unknown element '{eid}'")
+                continue
+            if eid in placed:
+                errors.append(f"layout[{r_i}]: duplicate element '{eid}'")
+                continue
+            placed.append(eid)
+            row_norm.append(eid)
+        layout.append(row_norm)
+    if set(placed) != set(elements.keys()):
+        missing = sorted(set(elements.keys()) - set(placed))
+        errors.append(f"layout: missing elements {missing}")
+
+    # Mobile height lint (358px viewport)
+    if not errors:
+        est_h = _estimate_schematic_mobile_height(elements, layout)
+        if est_h > 760:
+            errors.append(f"layout: estimated mobile height {est_h}px exceeds 760px cap")
+
+    # Persistent links validation
+    raw_links = spec.get("links") or []
+    if not isinstance(raw_links, list) or len(raw_links) > 4:
+        errors.append("links: must be a list of 0..4 items")
+        return None, errors
+    links: list[dict[str, Any]] = []
+    link_ids: set[str] = set()
+    for l_i, lk in enumerate(raw_links):
+        if not isinstance(lk, dict):
+            errors.append(f"links[{l_i}]: must be an object")
+            continue
+        extra = set(lk.keys()) - {"id", "from", "to", "tone", "label", "style"}
+        if extra:
+            errors.append(f"links[{l_i}]: unknown keys {sorted(extra)}")
+        lid = str(lk.get("id") or "").strip()
+        if not _SCHEMATIC_ID_RE.match(lid) or lid in link_ids:
+            errors.append(f"links[{l_i}].id: invalid or duplicate '{lid}'")
+            continue
+        link_ids.add(lid)
+        lfrom = str(lk.get("from") or "").strip()
+        lto = str(lk.get("to") or "").strip()
+        if not _parse_schematic_anchor(lfrom, elements):
+            errors.append(f"links[{l_i}].from: invalid anchor '{lfrom}'")
+        if not _parse_schematic_anchor(lto, elements):
+            errors.append(f"links[{l_i}].to: invalid anchor '{lto}'")
+        if lfrom == lto:
+            errors.append(f"links[{l_i}]: from and to must differ")
+        ltone = str(lk.get("tone") or "neutral").strip().lower()
+        if ltone not in _SCHEMATIC_TONES:
+            errors.append(f"links[{l_i}].tone: invalid '{ltone}'")
+            ltone = "neutral"
+        llbl = str(lk.get("label") or "").strip()[:18]
+        lstyle = str(lk.get("style") or "solid").strip().lower()
+        if lstyle not in ("solid", "dashed"):
+            lstyle = "solid"
+        links.append({"id": lid, "from": lfrom, "to": lto, "tone": ltone, "label": llbl, "style": lstyle})
+
+    # Steps validation + full Python state simulation
+    raw_steps = spec.get("steps")
+    if not isinstance(raw_steps, list) or not (2 <= len(raw_steps) <= 14):
+        errors.append("steps: must have 2..14 steps")
+        return None, errors
+
+    # Build initial leaf state for deterministic simulation
+    sim_val: dict[str, str] = {}
+    sim_tone: dict[str, str] = {}
+    for eid, el in elements.items():
+        if el["type"] == "strip":
+            for sg in el["segs"]:
+                ak = f"{eid}.{sg['id']}"
+                sim_val[ak] = sg["value"]
+                sim_tone[ak] = sg["tone"]
+        elif el["type"] == "table":
+            for r_i, rw in enumerate(el["rows"]):
+                for c_i, cv in enumerate(rw):
+                    ak = f"{eid}.r{r_i}.c{c_i}"
+                    sim_val[ak] = cv
+                    sim_tone[ak] = "neutral"
+        elif el["type"] == "slots":
+            for s_i in range(el["count"]):
+                ak = f"{eid}.s{s_i}"
+                sim_val[ak] = ""
+                sim_tone[ak] = "neutral"
+            for item in el.get("initial") or []:
+                ak = f"{eid}.s{item['slot']}"
+                sim_val[ak] = item["value"]
+                sim_tone[ak] = item["tone"]
+
+    steps_norm: list[dict[str, Any]] = []
+    ask_count = 0
+    for st_i, st in enumerate(raw_steps):
+        if not isinstance(st, dict):
+            errors.append(f"steps[{st_i}]: must be an object")
+            continue
+        extra = set(st.keys()) - {"caption", "ask", "ops"}
+        if extra:
+            errors.append(f"steps[{st_i}]: unknown keys {sorted(extra)}")
+        cap = str(st.get("caption") or "").strip()
+        if not cap or len(cap) > 150:
+            errors.append(f"steps[{st_i}].caption: required (1..150 chars)")
+
+        step_obj: dict[str, Any] = {"caption": cap, "ops": []}
+
+        if "ask" in st and st["ask"] is not None:
+            ask_count += 1
+            if ask_count > 2:
+                errors.append(f"steps[{st_i}].ask: at most 2 ask steps allowed")
+            ask = st["ask"]
+            if not isinstance(ask, dict):
+                errors.append(f"steps[{st_i}].ask: must be an object")
+            else:
+                a_extra = set(ask.keys()) - {"pick", "answer", "hint"}
+                if a_extra:
+                    errors.append(f"steps[{st_i}].ask: unknown keys {sorted(a_extra)}")
+                pick_id = str(ask.get("pick") or "").strip()
+                ans_a = str(ask.get("answer") or "").strip()
+                hint_txt = str(ask.get("hint") or "").strip()[:90]
+                if pick_id not in elements or elements[pick_id]["type"] not in ("slots", "strip", "table"):
+                    errors.append(f"steps[{st_i}].ask.pick: must be a slots/strip/table element ID")
+                else:
+                    pa = _parse_schematic_anchor(ans_a, elements)
+                    if not pa or pa[0] != pick_id or pa[1] == "element":
+                        errors.append(f"steps[{st_i}].ask.answer: '{ans_a}' is not a valid child of '{pick_id}'")
+                step_obj["ask"] = {"pick": pick_id, "answer": ans_a, "hint": hint_txt}
+
+        raw_ops = st.get("ops") or []
+        if not isinstance(raw_ops, list) or len(raw_ops) > 8:
+            errors.append(f"steps[{st_i}].ops: must be a list of 0..8 ops")
+            continue
+
+        ops_norm: list[dict[str, Any]] = []
+        by_phase: dict[int, list[tuple[int, dict[str, Any]]]] = {1: [], 2: [], 3: []}
+        for op_i, op in enumerate(raw_ops):
+            if not isinstance(op, dict):
+                errors.append(f"steps[{st_i}].ops[{op_i}]: must be object")
+                continue
+            kind_op = str(op.get("op") or "").strip().lower()
+            if kind_op not in _SCHEMATIC_OPS:
+                errors.append(f"steps[{st_i}].ops[{op_i}].op: invalid '{kind_op}'")
+                continue
+            try:
+                phase = int(op.get("p", 1))
+            except (TypeError, ValueError):
+                phase = 1
+            if phase not in (1, 2, 3):
+                errors.append(f"steps[{st_i}].ops[{op_i}].p: must be 1, 2, or 3")
+                continue
+
+            if kind_op == "send":
+                o_extra = set(op.keys()) - {"op", "from", "to", "text", "tone", "via", "path", "merge", "p"}
+                if o_extra:
+                    errors.append(f"steps[{st_i}].ops[{op_i}]: unknown keys {sorted(o_extra)}")
+                frm = str(op.get("from") or "").strip()
+                to = str(op.get("to") or "").strip()
+                pf = _parse_schematic_anchor(frm, elements)
+                pt = _parse_schematic_anchor(to, elements)
+                if not pf:
+                    errors.append(f"steps[{st_i}].ops[{op_i}].from: invalid anchor '{frm}'")
+                if not pt:
+                    errors.append(f"steps[{st_i}].ops[{op_i}].to: invalid anchor '{to}'")
+                if frm == to:
+                    errors.append(f"steps[{st_i}].ops[{op_i}]: from and to must differ")
+                via = str(op.get("via") or "").strip()
+                if via and via not in link_ids:
+                    errors.append(f"steps[{st_i}].ops[{op_i}].via: unknown link '{via}'")
+                raw_path = op.get("path")
+                norm_path: list[str] = []
+                if raw_path is not None:
+                    if not isinstance(raw_path, list) or not (1 <= len(raw_path) <= 3):
+                        errors.append(f"steps[{st_i}].ops[{op_i}].path: must be 1..3 anchors")
+                    else:
+                        for hop in raw_path:
+                            hs = str(hop).strip()
+                            if not _parse_schematic_anchor(hs, elements):
+                                errors.append(f"steps[{st_i}].ops[{op_i}].path: invalid anchor '{hs}'")
+                            norm_path.append(hs)
+                merge = bool(op.get("merge", False))
+                if merge and pt and not _is_leaf_anchor(pt):
+                    errors.append(f"steps[{st_i}].ops[{op_i}]: merge=true requires leaf destination")
+                txt = str(op.get("text") if op.get("text") is not None else "").strip()
+                if len(txt) > 10:
+                    errors.append(f"steps[{st_i}].ops[{op_i}].text: {len(txt)}ch > 10ch")
+                tone = str(op.get("tone") or "").strip().lower()
+                if tone and tone not in _SCHEMATIC_TONES:
+                    errors.append(f"steps[{st_i}].ops[{op_i}].tone: invalid '{tone}'")
+                norm_op = {
+                    "op": "send", "from": frm, "to": to, "p": phase, "merge": merge,
+                }
+                if txt:
+                    norm_op["text"] = txt
+                if tone:
+                    norm_op["tone"] = tone
+                if via:
+                    norm_op["via"] = via
+                if norm_path:
+                    norm_op["path"] = norm_path
+                ops_norm.append(norm_op)
+                by_phase[phase].append((op_i, norm_op))
+
+            elif kind_op == "transfer":
+                o_extra = set(op.keys()) - {"op", "from", "to", "tone", "via", "path", "p"}
+                if o_extra:
+                    errors.append(f"steps[{st_i}].ops[{op_i}]: unknown keys {sorted(o_extra)}")
+                frm = str(op.get("from") or "").strip()
+                to = str(op.get("to") or "").strip()
+                pf = _parse_schematic_anchor(frm, elements)
+                pt = _parse_schematic_anchor(to, elements)
+                if not pf or not _is_leaf_anchor(pf):
+                    errors.append(f"steps[{st_i}].ops[{op_i}].from: transfer requires leaf anchor '{frm}'")
+                if not pt or not _is_leaf_anchor(pt):
+                    errors.append(f"steps[{st_i}].ops[{op_i}].to: transfer requires leaf anchor '{to}'")
+                if frm == to:
+                    errors.append(f"steps[{st_i}].ops[{op_i}]: from and to must differ")
+                via = str(op.get("via") or "").strip()
+                if via and via not in link_ids:
+                    errors.append(f"steps[{st_i}].ops[{op_i}].via: unknown link '{via}'")
+                tone = str(op.get("tone") or "").strip().lower()
+                if tone and tone not in _SCHEMATIC_TONES:
+                    errors.append(f"steps[{st_i}].ops[{op_i}].tone: invalid '{tone}'")
+                raw_path = op.get("path")
+                norm_path = []
+                if raw_path is not None:
+                    if not isinstance(raw_path, list) or not (1 <= len(raw_path) <= 3):
+                        errors.append(f"steps[{st_i}].ops[{op_i}].path: must be 1..3 anchors")
+                    else:
+                        for hop in raw_path:
+                            hs = str(hop).strip()
+                            if not _parse_schematic_anchor(hs, elements):
+                                errors.append(f"steps[{st_i}].ops[{op_i}].path: invalid anchor '{hs}'")
+                            norm_path.append(hs)
+                norm_op = {"op": "transfer", "from": frm, "to": to, "p": phase}
+                if tone:
+                    norm_op["tone"] = tone
+                if via:
+                    norm_op["via"] = via
+                if norm_path:
+                    norm_op["path"] = norm_path
+                ops_norm.append(norm_op)
+                by_phase[phase].append((op_i, norm_op))
+
+            elif kind_op == "set":
+                o_extra = set(op.keys()) - {"op", "target", "value", "tone", "state", "p"}
+                if o_extra:
+                    errors.append(f"steps[{st_i}].ops[{op_i}]: unknown keys {sorted(o_extra)}")
+                tgt = str(op.get("target") or "").strip()
+                pt = _parse_schematic_anchor(tgt, elements)
+                if not pt:
+                    errors.append(f"steps[{st_i}].ops[{op_i}].target: invalid anchor '{tgt}'")
+                norm_op = {"op": "set", "target": tgt, "p": phase}
+                if "value" in op and op["value"] is not None:
+                    if pt and not _is_leaf_anchor(pt):
+                        errors.append(f"steps[{st_i}].ops[{op_i}].value: only leaf anchors accept value")
+                    sv = str(op["value"]).strip()
+                    if len(sv) > 10:
+                        errors.append(f"steps[{st_i}].ops[{op_i}].value: {len(sv)}ch > 10ch")
+                    norm_op["value"] = sv
+                if "tone" in op and op["tone"] is not None:
+                    st_tone = str(op["tone"]).strip().lower()
+                    if st_tone not in _SCHEMATIC_TONES:
+                        errors.append(f"steps[{st_i}].ops[{op_i}].tone: invalid '{st_tone}'")
+                    norm_op["tone"] = st_tone
+                if "state" in op and op["state"] is not None:
+                    st_state = str(op["state"]).strip().lower()
+                    if st_state not in _SCHEMATIC_STATES:
+                        errors.append(f"steps[{st_i}].ops[{op_i}].state: invalid '{st_state}'")
+                    norm_op["state"] = st_state
+                ops_norm.append(norm_op)
+                by_phase[phase].append((op_i, norm_op))
+
+            elif kind_op == "meter":
+                o_extra = set(op.keys()) - {"op", "target", "value", "tone", "p"}
+                if o_extra:
+                    errors.append(f"steps[{st_i}].ops[{op_i}]: unknown keys {sorted(o_extra)}")
+                tgt = str(op.get("target") or "").strip()
+                if tgt not in elements or elements[tgt]["type"] != "meter":
+                    errors.append(f"steps[{st_i}].ops[{op_i}].target: '{tgt}' is not a meter")
+                else:
+                    try:
+                        mv = float(op.get("value"))
+                    except (TypeError, ValueError):
+                        mv = float("nan")
+                    mmax = elements[tgt]["max"]
+                    if not (math.isfinite(mv) and 0 <= mv <= mmax):
+                        errors.append(f"steps[{st_i}].ops[{op_i}].value: must be within [0, {mmax}]")
+                    norm_op = {"op": "meter", "target": tgt, "value": mv, "p": phase}
+                    if "tone" in op and op["tone"] is not None:
+                        mt = str(op["tone"]).strip().lower()
+                        if mt not in _SCHEMATIC_TONES:
+                            errors.append(f"steps[{st_i}].ops[{op_i}].tone: invalid '{mt}'")
+                        norm_op["tone"] = mt
+                    ops_norm.append(norm_op)
+                    by_phase[phase].append((op_i, norm_op))
+
+            elif kind_op == "link":
+                o_extra = set(op.keys()) - {"op", "id", "state", "p"}
+                if o_extra:
+                    errors.append(f"steps[{st_i}].ops[{op_i}]: unknown keys {sorted(o_extra)}")
+                lid = str(op.get("id") or "").strip()
+                lstate = str(op.get("state") or "on").strip().lower()
+                if lid not in link_ids:
+                    errors.append(f"steps[{st_i}].ops[{op_i}].id: unknown link '{lid}'")
+                if lstate not in ("on", "off", "pulse"):
+                    errors.append(f"steps[{st_i}].ops[{op_i}].state: invalid '{lstate}'")
+                norm_op = {"op": "link", "id": lid, "state": lstate, "p": phase}
+                ops_norm.append(norm_op)
+                by_phase[phase].append((op_i, norm_op))
+
+            elif kind_op == "focus":
+                o_extra = set(op.keys()) - {"op", "targets", "p"}
+                if o_extra:
+                    errors.append(f"steps[{st_i}].ops[{op_i}]: unknown keys {sorted(o_extra)}")
+                tgts = op.get("targets")
+                if not isinstance(tgts, list) or len(tgts) > 8:
+                    errors.append(f"steps[{st_i}].ops[{op_i}].targets: must be a list of element IDs")
+                else:
+                    clean_tgts = []
+                    for tid in tgts:
+                        ts = str(tid).strip()
+                        if ts not in elements:
+                            errors.append(f"steps[{st_i}].ops[{op_i}].targets: unknown element '{ts}'")
+                        clean_tgts.append(ts)
+                    norm_op = {"op": "focus", "targets": clean_tgts, "p": phase}
+                    ops_norm.append(norm_op)
+                    by_phase[phase].append((op_i, norm_op))
+
+        # Deterministic phase-by-phase simulation & conflict check
+        if not errors:
+            for phase in (1, 2, 3):
+                writes: set[str] = set()
+                transfer_srcs: set[str] = set()
+                phase_ops = by_phase[phase]
+                for op_i, nop in phase_ops:
+                    ko = nop["op"]
+                    if ko == "set":
+                        t = nop["target"]
+                        if t in writes:
+                            errors.append(f"steps[{st_i}].ops[{op_i}]: duplicate write to '{t}' in phase {phase}")
+                        writes.add(t)
+                    elif ko == "meter":
+                        t = nop["target"]
+                        if t in writes:
+                            errors.append(f"steps[{st_i}].ops[{op_i}]: duplicate meter update '{t}' in phase {phase}")
+                        writes.add(t)
+                    elif ko == "send":
+                        if not nop.get("text"):
+                            src_v = sim_val.get(nop["from"], "")
+                            if not src_v:
+                                errors.append(f"steps[{st_i}].ops[{op_i}]: send without text from empty/non-leaf '{nop['from']}'")
+                        if nop.get("merge"):
+                            t = nop["to"]
+                            if t in writes:
+                                errors.append(f"steps[{st_i}].ops[{op_i}]: duplicate write to '{t}' in phase {phase}")
+                            writes.add(t)
+                    elif ko == "transfer":
+                        f_a, t_a = nop["from"], nop["to"]
+                        if f_a in transfer_srcs:
+                            errors.append(f"steps[{st_i}].ops[{op_i}]: duplicate transfer source '{f_a}' in phase {phase}")
+                        if t_a in writes:
+                            errors.append(f"steps[{st_i}].ops[{op_i}]: duplicate write to '{t_a}' in phase {phase}")
+                        transfer_srcs.add(f_a)
+                        writes.add(t_a)
+                # Reject same leaf as both transfer source and write destination in the same phase
+                overlap = transfer_srcs & writes
+                if overlap:
+                    errors.append(f"steps[{st_i}]: phase {phase} read/write conflict on {sorted(overlap)}")
+                if errors:
+                    break
+                # Apply phase mutations to simulated state
+                for op_i, nop in phase_ops:
+                    ko = nop["op"]
+                    if ko == "transfer":
+                        f_a, t_a = nop["from"], nop["to"]
+                        src_val = sim_val.get(f_a, "")
+                        dst_val = sim_val.get(t_a, "")
+                        if not src_val:
+                            errors.append(f"steps[{st_i}].ops[{op_i}]: transfer from empty anchor '{f_a}'")
+                            break
+                        if dst_val:
+                            errors.append(f"steps[{st_i}].ops[{op_i}]: transfer into occupied anchor '{t_a}' ('{dst_val}')")
+                            break
+                        sim_val[t_a] = src_val
+                        sim_tone[t_a] = nop.get("tone") or sim_tone.get(f_a, "neutral")
+                        sim_val[f_a] = ""
+                        sim_tone[f_a] = "neutral"
+                    elif ko == "send":
+                        if nop.get("merge"):
+                            val = nop.get("text") or sim_val.get(nop["from"], "")
+                            sim_val[nop["to"]] = val
+                            if nop.get("tone"):
+                                sim_tone[nop["to"]] = nop["tone"]
+                    elif ko == "set":
+                        t = nop["target"]
+                        if "value" in nop:
+                            sim_val[t] = nop["value"]
+                        if "tone" in nop:
+                            sim_tone[t] = nop["tone"]
+
+        step_obj["ops"] = ops_norm
+        steps_norm.append(step_obj)
+
+    if errors:
+        return None, errors
+
+    out_spec: dict[str, Any] = {
+        "kind": "schematic",
+        "version": 1,
+        "title": title,
+        "predict": predict,
+        "elements": elements,
+        "layout": layout,
+        "links": links,
+        "steps": steps_norm,
+    }
+    if teaches:
+        out_spec["teaches"] = teaches
+    return out_spec, []
+
+
+def _degrade_schematic_to_stage_flow(raw_spec: Any) -> dict[str, Any] | None:
+    """Council fallback: if an LLM schematic fails validation, salvage its captions into stage_flow."""
+    if not isinstance(raw_spec, dict) or str(raw_spec.get("kind") or "").lower() != "schematic":
+        return None
+    title = str(raw_spec.get("title") or "").strip()[:90]
+    predict = str(raw_spec.get("predict") or "").strip()[:220]
+    raw_steps = raw_spec.get("steps")
+    if not title or len(predict) < 12 or not isinstance(raw_steps, list):
+        return None
+    stages = []
+    for i, st in enumerate(raw_steps[:6], 1):
+        if not isinstance(st, dict):
+            continue
+        cap = str(st.get("caption") or "").strip()[:240]
+        if not cap:
+            continue
+        stages.append({
+            "label": f"Step {i}",
+            "detail": cap,
+            "metric": "",
+            "status": "active" if i == 1 else "normal",
+        })
+    if len(stages) < 3:
+        return None
+    return validate_visual_spec({
+        "kind": "stage_flow",
+        "title": title,
+        "predict": predict,
+        "slider_label": "Step",
+        "stages": stages,
+    })
+
+
+def _log_visual_gap(lesson_id: str, room_id: str, topic: str, reason: str) -> None:
+    """Append local telemetry when compiler reports a room cannot fit schematic/parametric_curve."""
+    reason = (reason or "").strip()[:240]
+    if not reason:
+        return
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        rec = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "lesson_id": lesson_id,
+            "room_id": room_id,
+            "topic": topic[:120],
+            "reason": reason,
+        }
+        with open(DATA_DIR / "_visual_gaps.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
 def validate_visual_spec(spec: Any) -> dict[str, Any] | None:
-    """Strictly validate a declarative room visual_spec (stage_flow or parametric_curve).
+    """Strictly validate a declarative room visual_spec (schematic, parametric_curve, or legacy stage_flow).
 
     Per Opus + Neon Council rules:
     - `predict` prompt is REQUIRED (labs without prediction are dropped).
-    - Only 2 primitives are accepted: `stage_flow` and `parametric_curve`.
+    - Supported kinds: `schematic` (preferred spatial mechanism), `parametric_curve`, and `stage_flow` (legacy/fallback).
     - Invalid specs return None cleanly so a bad visual never breaks a lesson.
     """
     if not isinstance(spec, dict):
         return None
     kind = str(spec.get("kind") or "").strip().lower()
+    if kind == "schematic":
+        norm, _errs = validate_schematic_spec_detailed(spec)
+        return norm
+
     title = str(spec.get("title") or "").strip()[:90]
     predict = str(spec.get("predict") or "").strip()[:220]
     if not title or len(predict) < 12:
@@ -1471,11 +2282,28 @@ def _build_room_compile_prompt(
     if include_visuals:
         visual_rule = """
 7. OPTIONAL INTERACTIVE LAB (`visual_spec`, MUST BE THE LAST KEY IN EACH ROOM):
-   - Emit `null` unless an interactive visual genuinely illuminates a mechanism better than prose alone. Never force decoration.
-   - Allowed kinds ONLY:
-     a) `"stage_flow"`: step-by-step causal/system/biological/architectural pipeline (`3-6` stages). Fields: `kind`, `title`, `predict` (REQUIRED active prediction prompt before dragging), `slider_label`, `stages: [{label, detail, metric, status}]` where status is `"normal"|"active"|"ok"|"warn"|"fail"`.
-     b) `"parametric_curve"`: quantitative curve/threshold explorer (`1-3` curves). Fields: `kind`, `title`, `predict` (REQUIRED prediction prompt before dragging), `x_label`, `y_label`, `x_range: [x0, x1]`, `y_range: [y0, y1]`, `param: {name, label, min, max, step, default, unit}`, `curves: [{label, expr, color: "fg"|"amber"|"green"|"red", dashed}]`, optional `threshold: {y or x, label}`.
-   - STRICT ASCII ONLY inside `visual_spec` (plain-text labels, ZERO LaTeX backslashes!). `expr` may ONLY use `x`, `p`, `pi`, `e`, `+ - * / ^`, `sin cos tan exp log ln sqrt abs min max pow clamp`."""
+   - Emit `null` unless a genuine spatial or quantitative visual illuminates the mechanism better than prose alone. Never emit boxes-of-text.
+   - If a room genuinely needs a custom geometry (e.g. 3D field, fluid/biology motion) that neither primitive below expresses well, set `"visual_spec": null` and add `"needs_custom": "<one-line reason>"`.
+   - Allowed kinds:
+     a) `"schematic"` (preferred for OS, systems, networking, DB, compilers, hardware, causal mechanisms — Tech with Nikola / BitLemon spatial model):
+        LLM authors ONLY topology & state diffs (ZERO pixel coordinates, ZERO hex colors).
+        Fields: `kind: "schematic"`, `version: 1`, `title`, `predict` (REQUIRED active prediction prompt), `teaches` (1-sentence spatial invariant), `elements` (1..8 named entities of 4 types ONLY:
+          - `strip`: `{type:"strip", title, segs:[{id, label(<=10ch), value(<=10ch), w(1..3), tone}]}` -> anchors `el.segId`
+          - `table`: `{type:"table", title, cols:[2..4], rows:[1..8]}` -> anchors `el.r<i>`, `el.r<i>.c<j>`
+          - `slots`: `{type:"slots", title, count(1..16), cols(1..8), index:true, prefix:"F", initial:[{slot,value,tone}]}` -> anchors `el.s<i>`
+          - `meter`: `{type:"meter", title, value, max, unit, tone, history:true}` -> anchor `el`
+        ), `layout` (1..4 rows of 1..3 element IDs), `links` (0..4 persistent rails `{id, from, to, tone, label}`), `steps` (2..14 steps `{caption(<=140ch), ask?:{pick,answer,hint}, ops:[<=8]}`).
+        6 closed ops (phase `p`: 1|2|3 runs ops with same `p` simultaneously):
+          - `send`: `{op:"send", from, to, text?, tone?, via?, path?, merge?, p}` (flies pill; if `merge:true`, writes into leaf `to`)
+          - `transfer`: `{op:"transfer", from, to, tone?, via?, p}` (moves leaf value from non-empty `from` into EMPTY `to` — evict first!)
+          - `set`: `{op:"set", target, value?, tone?, state?("idle"|"active"|"dim"|"fault"), p}`
+          - `meter`: `{op:"meter", target, value, tone?, p}`
+          - `link`: `{op:"link", id, state("on"|"off"|"pulse"), p}`
+          - `focus`: `{op:"focus", targets:[elIds], p}`
+        Allowed semantic tones ONLY: `"neutral"|"accent"|"ok"|"warn"|"bad"|"muted"|"p1"|"p2"|"p3"|"p4"`.
+        Use `ask: {pick: "<elId>", answer: "<childAnchor>", hint: "..."}` (1 per schematic) to pause and ask the learner to click the predicted slot/cell before revealing!
+     b) `"parametric_curve"`: quantitative curve/threshold explorer (`1-3` curves). Fields: `kind`, `title`, `predict` (REQUIRED), `x_label`, `y_label`, `x_range: [x0, x1]`, `y_range: [y0, y1]`, `param: {name, label, min, max, step, default, unit}`, `curves: [{label, expr, color: "fg"|"amber"|"green"|"red", dashed}]`, optional `threshold: {y or x, label}`.
+   - STRICT ASCII ONLY inside `visual_spec` (ZERO LaTeX backslashes!). `expr` may ONLY use `x`, `p`, `pi`, `e`, `+ - * / ^`, `sin cos tan exp log ln sqrt abs min max pow clamp`."""
         visual_schema = ',\n      "visual_spec": null'
 
     return f"""You are a world-class educator and cognitive learning designer across all disciplines.
@@ -1637,7 +2465,12 @@ def compile_room_lesson(
         sq = rm.get("seed_question") or {}
         rub = sq.get("rubric") or {}
         rm_rigor = str(rm.get("rigor_label") or lesson_rigor).strip()
-        v_spec = validate_visual_spec(rm.get("visual_spec"))
+        raw_vs = rm.get("visual_spec")
+        v_spec = validate_visual_spec(raw_vs)
+        if v_spec is None and isinstance(raw_vs, dict) and str(raw_vs.get("kind") or "").lower() == "schematic":
+            v_spec = _degrade_schematic_to_stage_flow(raw_vs)
+        if v_spec is None and rm.get("needs_custom"):
+            _log_visual_gap(lesson_id, rid, topic, str(rm.get("needs_custom")))
         room_obj: dict[str, Any] = {
             "id": rid,
             "index": i,

@@ -208,6 +208,27 @@ class GraspHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _require_same_origin(self) -> bool:
+        """Reject cross-origin and opaque (`Origin: null`) POST requests."""
+        host_hdr = (self.headers.get("Host") or "").strip().lower()
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin:
+            if origin.lower() == "null":
+                self._send_json({"error": "Opaque-origin POST requests are rejected."}, 403)
+                return False
+            op = urllib.parse.urlparse(origin)
+            if op.scheme not in ("http", "https") or not op.netloc or op.netloc.lower() != host_hdr:
+                self._send_json({"error": "Cross-origin POST requests are rejected."}, 403)
+                return False
+            return True
+        referer = (self.headers.get("Referer") or "").strip()
+        if referer:
+            rp = urllib.parse.urlparse(referer)
+            if rp.netloc and host_hdr and rp.netloc.lower() != host_hdr:
+                self._send_json({"error": "Cross-origin POST requests are rejected."}, 403)
+                return False
+        return True
+
     def _require_loopback_csrf(self) -> bool:
         if not self._is_loopback_request():
             self._send_json({"error": "Configuration changes are restricted to localhost."}, 403)
@@ -327,6 +348,9 @@ class GraspHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+
+        if not self._require_same_origin():
+            return
 
         try:
             if path == "/api/config":

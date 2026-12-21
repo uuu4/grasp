@@ -706,6 +706,193 @@ input[type=range]::-moz-range-thumb{
 .sf-card-title{font-size:13.5px;font-weight:500;color:var(--fg)}
 .sf-card-metric{font:500 10.5px/1.2 var(--font-mono);color:var(--amber);letter-spacing:.04em}
 .sf-card-detail{font-size:13.5px;line-height:1.56;color:var(--fg-soft)}
+
+/* 2D Vector Schematic Animator (BitLemon / Tech with Nikola spatial model) */
+.rm-schematic{display:grid;background:#08090B;min-width:0}
+.sch-stage{
+  position:relative;padding:18px 18px 20px;min-width:0;overflow:hidden;
+  background:#08090B;
+  background-image:radial-gradient(rgba(244,243,239,.055) 1px,transparent 0);
+  background-size:16px 16px;
+}
+.sch-stage.has-rail{padding-right:54px}
+.sch-grid{position:relative;z-index:1;display:grid;gap:26px;min-width:0}
+.sch-row{
+  display:grid;grid-template-columns:repeat(var(--cols,1),minmax(0,1fr));
+  gap:14px;align-items:start;min-width:0;
+}
+.sch-row.stacked{grid-template-columns:minmax(0,1fr);gap:14px}
+.sch-overlay{
+  position:absolute;inset:0;width:100%;height:100%;
+  pointer-events:none;z-index:4;overflow:visible;
+}
+.sch-el{
+  --t-stroke:rgba(244,243,239,.16);--t-bg:rgba(244,243,239,.02);--t-fg:var(--fg);
+  position:relative;background:#0D0F12;border:1px solid var(--t-stroke);
+  min-width:0;transition:opacity 240ms var(--ease),border-color 220ms var(--ease),box-shadow 220ms var(--ease);
+}
+.sch-el.dimmed{opacity:.34}
+.sch-el.st-active{border-color:var(--fg)}
+.sch-el.st-fault{border-color:var(--red);box-shadow:inset 0 0 0 1px rgba(226,85,80,.35)}
+.sch-el-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:5px 9px;border-bottom:1px solid rgba(244,243,239,.08);
+  background:rgba(244,243,239,.018);
+}
+.sch-el-title{
+  font:500 9.5px/1.15 var(--font-mono);letter-spacing:.12em;text-transform:uppercase;
+  color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.sch-el-tag{font:500 9px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+
+/* Semantic Swiss Tone Tokens */
+.t-neutral{--t-stroke:rgba(244,243,239,.2);--t-bg:rgba(244,243,239,.03);--t-fg:#ECEBE6}
+.t-accent{--t-stroke:#E5A83B;--t-bg:rgba(229,168,59,.14);--t-fg:#F7CA74}
+.t-ok{--t-stroke:#3EC283;--t-bg:rgba(62,194,131,.14);--t-fg:#6CE6AC}
+.t-warn{--t-stroke:#E5A83B;--t-bg:rgba(229,168,59,.19);--t-fg:#F7CA74}
+.t-bad{--t-stroke:#E25550;--t-bg:rgba(226,85,80,.2);--t-fg:#FF8E89}
+.t-muted{--t-stroke:rgba(244,243,239,.1);--t-bg:rgba(244,243,239,.01);--t-fg:#78766F}
+.t-p1{--t-stroke:#4DB8FF;--t-bg:rgba(77,184,255,.15);--t-fg:#90D4FF}
+.t-p2{--t-stroke:#E5A83B;--t-bg:rgba(229,168,59,.15);--t-fg:#F7CA74}
+.t-p3{--t-stroke:#3EC283;--t-bg:rgba(62,194,131,.15);--t-fg:#6FE6AE}
+.t-p4{--t-stroke:#EC6F8C;--t-bg:rgba(236,111,140,.16);--t-fg:#FFA3B9}
+
+/* 1. Strip (bit-fields / registers / process bar) */
+.sch-segs{display:flex;align-items:stretch;min-width:0}
+.sch-seg{
+  flex:var(--w,1) 1 0;min-width:0;padding:7px 10px 8px;
+  border-right:1px solid rgba(244,243,239,.1);background:var(--t-bg);
+  display:grid;gap:3px;text-align:left;position:relative;
+  transition:background-color 220ms var(--ease),box-shadow 220ms var(--ease),opacity 200ms ease;
+}
+.sch-seg:last-child{border-right:0}
+.sch-seg-l{font:500 9px/1 var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.sch-seg-v{font:500 13.5px/1.15 var(--font-mono);color:var(--t-fg);letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sch-seg.st-active{box-shadow:inset 0 0 0 1.5px var(--t-stroke)}
+.sch-seg.st-dim{opacity:.38}
+.sch-seg.st-fault{box-shadow:inset 0 0 0 1.5px var(--red);background:rgba(226,85,80,.22);animation:schFault 280ms ease}
+.sch-seg.flash-land{animation:schLand 360ms var(--ease)}
+
+/* 2. Table (Page Table / TLB / Routing Table) */
+.sch-tbl{width:100%;border-collapse:collapse;font-family:var(--font-mono);table-layout:fixed}
+.sch-tbl th{
+  padding:4px 7px;font-size:9px;font-weight:500;letter-spacing:.12em;text-transform:uppercase;
+  color:var(--dim);text-align:center;border-bottom:1px solid rgba(244,243,239,.1);
+  background:rgba(244,243,239,.015);
+}
+.sch-tbl td{
+  padding:4px 6px;font-size:11.5px;line-height:1.25;text-align:center;
+  color:var(--fg-soft);border-bottom:1px solid rgba(244,243,239,.055);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  transition:background-color 220ms var(--ease),color 220ms var(--ease);
+}
+.sch-tbl tr:last-child td{border-bottom:0}
+.sch-tbl tr.st-active td{background:var(--t-bg);color:var(--t-fg);font-weight:500}
+.sch-tbl tr.st-active td:first-child{box-shadow:inset 2px 0 0 var(--t-stroke)}
+.sch-tbl tr.st-fault td{background:rgba(226,85,80,.2);color:#FF948F;font-weight:500;animation:schFault 280ms ease}
+.sch-tbl tr.st-fault td:first-child{box-shadow:inset 2px 0 0 var(--red)}
+.sch-tbl tr.st-dim td{opacity:.35}
+.sch-tbl td.st-active{background:var(--t-bg);color:var(--t-fg);box-shadow:inset 0 0 0 1px var(--t-stroke)}
+.sch-tbl.pick-mode tbody tr{cursor:pointer}
+.sch-tbl.pick-mode tbody tr td{padding:11px 6px}
+
+/* 3. Slots (Physical RAM Frames / Swap / Cache / Queue) */
+.sch-slots{
+  display:grid;grid-template-columns:repeat(var(--scols,4),minmax(0,1fr));
+  gap:5px;padding:8px;
+}
+.sch-slot{
+  position:relative;min-height:44px;padding:4px 3px 5px;
+  border:1px solid var(--t-stroke);background:var(--t-bg);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+  transition:background-color 240ms var(--ease),border-color 220ms var(--ease),box-shadow 220ms var(--ease),transform 160ms var(--ease);
+}
+.sch-slot.empty{border-color:rgba(244,243,239,.1);background:rgba(244,243,239,.012)}
+.sch-slot-idx{
+  position:absolute;top:3px;left:4px;
+  font:500 8.5px/1 var(--font-mono);letter-spacing:.06em;color:var(--dim);
+}
+.sch-slot-val{
+  font:500 12px/1.1 var(--font-mono);color:var(--t-fg);margin-top:6px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;
+}
+.sch-slot.empty .sch-slot-val{color:rgba(244,243,239,.18);font-weight:400}
+.sch-slot.st-active{border-color:var(--t-stroke);box-shadow:inset 0 0 0 1px var(--t-stroke)}
+.sch-slot.st-dim{opacity:.36}
+.sch-slot.st-fault{border-color:var(--red);background:rgba(226,85,80,.22);box-shadow:inset 0 0 0 1px var(--red);animation:schFault 300ms ease}
+.sch-slot.flash-land{animation:schLand 380ms var(--ease)}
+
+/* Interactive Spatial Prediction (ask) */
+.sch-pickable{
+  cursor:pointer;
+  outline:1px dashed rgba(229,168,59,.72);outline-offset:-1px;
+  animation:schPickPulse 1.6s ease-in-out infinite;
+}
+.sch-pickable:hover,.sch-pickable:focus-visible{
+  outline:1.5px solid var(--amber);background:rgba(229,168,59,.14)!important;
+}
+.sch-pick-ok{
+  outline:2px solid var(--green)!important;background:rgba(62,194,131,.22)!important;
+  animation:none!important;
+}
+.sch-pick-wrong{
+  outline:1.5px solid var(--red)!important;background:rgba(226,85,80,.2)!important;
+  animation:schFault 260ms ease!important;
+}
+
+/* 4. Meter (+ optional history sparkline) */
+.sch-meter{padding:8px 10px 10px;display:grid;gap:7px}
+.sch-m-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.sch-m-val{font:500 18px/1 var(--font-mono);color:var(--t-fg);letter-spacing:-.02em}
+.sch-m-max{font:500 9.5px/1 var(--font-mono);color:var(--dim)}
+.sch-m-track{height:5px;background:rgba(244,243,239,.08);position:relative;overflow:hidden}
+.sch-m-fill{
+  height:100%;background:var(--t-stroke);
+  transition:width 420ms var(--ease),background-color 260ms ease;
+}
+.sch-spark{display:block;width:100%;height:32px;overflow:visible}
+
+/* Ask bar + Caption bar + Transport controls */
+.sch-askbar{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding:9px 16px;border-top:1px solid rgba(229,168,59,.4);background:rgba(229,168,59,.09);
+  font-size:12.5px;color:var(--fg);
+}
+.sch-askbar.ok{border-top-color:rgba(62,194,131,.45);background:rgba(62,194,131,.1)}
+.sch-askbar.wrong{border-top-color:rgba(226,85,80,.5);background:rgba(226,85,80,.1)}
+.sch-ask-tag{
+  flex:none;font:500 9.5px/1 var(--font-mono);letter-spacing:.14em;text-transform:uppercase;
+  color:var(--amber);border:1px solid rgba(229,168,59,.45);padding:3px 6px;
+}
+.sch-askbar.ok .sch-ask-tag{color:var(--green);border-color:rgba(62,194,131,.5)}
+.sch-askbar.wrong .sch-ask-tag{color:var(--red);border-color:rgba(226,85,80,.5)}
+.sch-ask-msg{flex:1;min-width:140px;line-height:1.4}
+.sch-cap{
+  display:flex;align-items:baseline;gap:10px;padding:10px 16px;
+  border-top:1px solid var(--line);background:#0C0E11;
+  font-size:13px;line-height:1.48;color:var(--fg-soft);
+}
+.sch-cap-idx{flex:none;font:500 10.5px/1 var(--font-mono);letter-spacing:.12em;color:var(--amber)}
+.sch-cap-txt{min-width:0}
+.sch-play-ctl{display:inline-flex;align-items:center;gap:5px;flex:none}
+.sch-play-ctl .sch-play{min-width:74px;color:var(--fg);border-color:var(--line2)}
+.sch-play-ctl .sch-play.playing{border-color:var(--amber);color:var(--amber)}
+.sch-play-ctl .sch-step{padding:6px 9px}
+
+@keyframes schFault{
+  0%,100%{transform:translateX(0)}
+  25%{transform:translateX(-2px)}
+  75%{transform:translateX(2px)}
+}
+@keyframes schLand{
+  0%{box-shadow:inset 0 0 0 2px var(--t-stroke),0 0 14px rgba(244,243,239,.25)}
+  100%{box-shadow:inset 0 0 0 1px var(--t-stroke)}
+}
+@keyframes schPickPulse{
+  0%,100%{outline-color:rgba(229,168,59,.45)}
+  50%{outline-color:rgba(229,168,59,.95)}
+}
+
 .rm-vis canvas{display:block;width:100%;max-width:100%;height:198px;background:#08090B}
 .rm-vis-ctl{
   display:flex;align-items:center;gap:16px;padding:12px 16px;
@@ -1152,8 +1339,17 @@ input[type=range]::-moz-range-thumb{
   .rm-sub{font-size:15px}
   .rm-vmode{display:flex;align-items:center;padding:10px 10px;font-size:9.5px;line-height:1.3;letter-spacing:.08em}
   .rm-vis canvas{height:156px}
-  .rm-vis-ctl{gap:10px;padding:10px 12px}
-  .rm-vis-ctl label{min-width:66px}
+  .rm-vis-ctl{gap:8px;padding:10px 12px;flex-wrap:wrap}
+  .rm-vis-ctl label{min-width:56px}
+  .sch-stage{padding:12px 12px 14px}
+  .sch-stage.has-rail{padding-right:42px}
+  .sch-grid{gap:20px}
+  .sch-row{gap:10px}
+  .sch-slots{gap:4px;padding:6px}
+  .sch-slot{min-height:40px}
+  .sch-seg{padding:6px 7px}
+  .sch-seg-v{font-size:12.5px}
+  .sch-tbl td,.sch-tbl th{padding:4px 4px;font-size:10.5px}
   .rm-prose{font-size:15.5px;line-height:1.74}
   .rm-gate{padding:24px 16px 48px}
   .rm-sc-num{font-size:34px}

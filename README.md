@@ -56,7 +56,7 @@ Override the model anytime with `GRASP_MODEL=...`. See [`.env.example`](.env.exa
 
 ### 1. Roguelike Room Mode (Any Topic, Notes, or PDF)
 - Enter any topic, paste lecture notes, or drop a `.pdf` / `.md` / `.txt` file to compile **3–6 progressive conceptual rooms** with live stage progress and real server-side cancellation (works for CS, math, physics, biology, medicine, law, economics, history — in any language).
-- Each room teaches **intuition first, formalism second**, with KaTeX math, live interactive labs (automatic declarative `stage_flow` pipelines and safe zero-`eval` `parametric_curve` plotters with mandatory **Predict First** prompts), and optional Manim animations (`samples/manim_scenes.py`).
+- Each room teaches **intuition first, formalism second**, with KaTeX math, live interactive labs (automatic declarative `schematic` 2D vector mechanism animations with bit-strips, tables, memory/slot grids, live sparkline meters, animated data rails, and click-to-predict spatial checks — plus safe zero-`eval` `parametric_curve` plotters with mandatory **Predict First** prompts), and optional Manim animations (`samples/manim_scenes.py`).
 - Press `G` (or click **Hide →**) to collapse the Gate Exam panel for distraction-free reading, highlight any confusing sentence on desktop to **Park selection (`Q`)**, and type `$...$` in Gate/Boss answers for an automatic live KaTeX preview.
 - Click **Challenge Gate** to drop the closed-book frosted shutter over the lesson and defend the core mechanism in your own words.
 - A calibrated 10-point judge (**Intuition 4 + Domain Rigor Axis 4 + Clarity 2**, pass threshold `≥ 8/10`) scores mechanism over keyword parroting with strict single-axis penalties.
@@ -81,7 +81,7 @@ Zero third-party Python dependencies. Pure stdlib server + vanilla JS frontend:
 
 - `server.py` — `ThreadingHTTPServer`, strict server-side room/stop/Boss gating, hidden rubric sanitization, per-route body caps, localhost + Host + CSRF-guarded `/api/config` & `/api/config/test`, background compile jobs with real cancel (`/api/jobs/*`), portable `.grasp.json` export/import, and LAN mobile upload (`/m/<lesson_id>`).
 - `compiler.py` — Multi-provider stdlib LLM router (`claude-cli`, `openai`, `ollama`, `anthropic`, `gemini`), LaTeX-safe JSON extraction + fallback repair ladder, atomic locked `lesson.json` writes, declarative `visual_spec` validator + safe ASCII math parser, Room Mode & YouTube compilers, calibrated judge, sample seeder, and multimodal Markdown note synthesizer.
-- `samples/` — Two bundled English samples (`flow-matching-en` with reproducible Manim scripts in `manim_scenes.py`, and `virtual-memory-en` authored in the declarative `visual_spec` format as a golden systems fixture).
+- `samples/` — Two bundled English samples (`flow-matching-en` with reproducible Manim scripts in `manim_scenes.py`, and `virtual-memory-en` showcasing declarative `schematic` 2D vector OS animations + `parametric_curve` EAT explorer).
 - `static/` — Minimal Swiss dark architectural workspace (`Instrument Sans` + `IBM Plex Mono` + `Newsreader` + KaTeX + responsive desktop/tablet/mobile layout + unified Swiss `mobile.html`).
 - `tests/test_grasp.py` — Self-contained end-to-end backend, security, provider, visual-validator, job-cancel, and import/export test suite (no live LLM calls required).
 

@@ -21,40 +21,127 @@
       "subtitle": "Every process believes it owns contiguous RAM from 0 to N — the MMU secretly rewrites every pointer on the fly",
       "visual": null,
       "visual_spec": {
-        "kind": "stage_flow",
-        "title": "MMU Address Translation Pipeline (4 KB Pages)",
-        "predict": "Before stepping through: which bits of a virtual address change during translation, and which bits pass through untouched?",
-        "slider_label": "Pipeline step",
-        "stages": [
+        "kind": "schematic",
+        "version": 1,
+        "title": "MMU Address Translation & Process Isolation",
+        "predict": "Before playing: which bits of 0x3A4F pass straight into Physical RAM unchanged, and where do Process A and Process B land?",
+        "teaches": "Only VPN passes through the page table; Offset bypasses untouched. Separate tables map identical VPNs to isolated physical frames.",
+        "elements": {
+          "va": {
+            "type": "strip",
+            "title": "Virtual Address (32-bit)",
+            "segs": [
+              {"id": "proc", "label": "PROC", "value": "A", "w": 1, "tone": "p1"},
+              {"id": "vpn", "label": "VPN", "value": "3", "w": 1, "tone": "p1"},
+              {"id": "off", "label": "OFFSET", "value": "A4F", "w": 2, "tone": "ok"}
+            ]
+          },
+          "ptA": {
+            "type": "table",
+            "title": "Page Table A",
+            "cols": ["VPN", "PFN", "V"],
+            "rows": [
+              ["0", "4", "1"],
+              ["1", "—", "0"],
+              ["2", "6", "1"],
+              ["3", "7", "1"]
+            ]
+          },
+          "ptB": {
+            "type": "table",
+            "title": "Page Table B",
+            "cols": ["VPN", "PFN", "V"],
+            "rows": [
+              ["0", "5", "1"],
+              ["1", "1", "1"],
+              ["2", "—", "0"],
+              ["3", "2", "1"]
+            ]
+          },
+          "pa": {
+            "type": "strip",
+            "title": "Physical Address",
+            "segs": [
+              {"id": "pfn", "label": "PFN", "value": "?", "w": 1, "tone": "neutral"},
+              {"id": "off", "label": "OFFSET", "value": "?", "w": 2, "tone": "neutral"}
+            ]
+          },
+          "ram": {
+            "type": "slots",
+            "title": "Physical RAM (8 Frames)",
+            "count": 8,
+            "cols": 8,
+            "index": true,
+            "prefix": "F",
+            "initial": []
+          }
+        },
+        "layout": [["va"], ["ptA", "ptB"], ["pa"], ["ram"]],
+        "links": [
+          {"id": "bypass", "from": "va.off", "to": "pa.off", "tone": "ok", "label": "untouched", "style": "dashed"}
+        ],
+        "steps": [
           {
-            "label": "1. Virtual Addr",
-            "detail": "CPU issues a 32-bit virtual pointer split into a 20-bit Virtual Page Number (VPN) and a 12-bit Offset inside the 4 KB page.",
-            "metric": "VA = [VPN 20b | Offset 12b]",
-            "status": "active"
+            "caption": "Process A reads 0x3A4F: the MMU splits the pointer into VPN = 3 and 12-bit Offset = A4F.",
+            "ops": [
+              {"op": "focus", "targets": ["va", "ptA"], "p": 1},
+              {"op": "set", "target": "va.vpn", "state": "active", "p": 1},
+              {"op": "set", "target": "va.off", "state": "active", "p": 1}
+            ]
           },
           {
-            "label": "2. PTBR + Index",
-            "detail": "Hardware reads the process Page Table Base Register (CR3) and indexes into the page table using VPN to locate the Page Table Entry (PTE).",
-            "metric": "PTE addr = PTBR + VPN * 4B",
-            "status": "normal"
+            "caption": "Spatial check: inspect Page Table A (VPN = 3) and click the Physical RAM frame that will light up.",
+            "ask": {
+              "pick": "ram",
+              "answer": "ram.s7",
+              "hint": "Check Page Table A row 3: VPN 3 maps to PFN 7 with Valid = 1."
+            },
+            "ops": [
+              {"op": "focus", "targets": ["va", "ptA", "ram"], "p": 1}
+            ]
           },
           {
-            "label": "3. Guard Check",
-            "detail": "MMU checks the PTE Valid bit and R/W/X permission bits. Invalid triggers a Page Fault trap; illegal write triggers a protection fault (SIGSEGV).",
-            "metric": "Valid=1 · R/W=1 · User=1",
-            "status": "warn"
+            "caption": "VPN = 3 indexes Page Table A (PFN = 7) while Offset A4F glides untouched down the green bypass rail.",
+            "ops": [
+              {"op": "focus", "targets": ["va", "ptA", "pa"], "p": 1},
+              {"op": "link", "id": "bypass", "state": "pulse", "p": 1},
+              {"op": "send", "from": "va.vpn", "to": "ptA.r3", "text": "3", "tone": "p1", "p": 1},
+              {"op": "send", "from": "va.off", "to": "pa.off", "text": "A4F", "tone": "ok", "via": "bypass", "merge": true, "p": 1},
+              {"op": "set", "target": "ptA.r3", "tone": "p1", "state": "active", "p": 2},
+              {"op": "send", "from": "ptA.r3.c1", "to": "pa.pfn", "tone": "p1", "merge": true, "p": 2}
+            ]
           },
           {
-            "label": "4. Frame Merge",
-            "detail": "Only the VPN is replaced by the Physical Frame Number (PFN) from the PTE. The 12-bit Offset is copied verbatim — byte position inside the page never shifts.",
-            "metric": "PA = [PFN | Offset 12b]",
-            "status": "ok"
+            "caption": "Physical Address [PFN 7 | A4F] lands in RAM Frame F7: byte offset inside the 4 KB page never shifts.",
+            "ops": [
+              {"op": "focus", "targets": ["pa", "ram"], "p": 1},
+              {"op": "send", "from": "pa", "to": "ram.s7", "text": "7:A4F", "tone": "p1", "p": 1},
+              {"op": "set", "target": "ram.s7", "value": "A", "tone": "p1", "state": "active", "p": 2}
+            ]
           },
           {
-            "label": "5. RAM Access",
-            "detail": "Memory bus reads the exact physical byte. Two processes can both use virtual address 0x400010 yet land in completely isolated physical frames.",
-            "metric": "Isolation enforced in silicon",
-            "status": "ok"
+            "caption": "Process B uses the EXACT same pointer 0x3A4F, yet its table routes VPN 3 to isolated Frame F2.",
+            "ops": [
+              {"op": "focus", "targets": ["va", "ptB", "pa", "ram"], "p": 1},
+              {"op": "set", "target": "va.proc", "value": "B", "tone": "p2", "state": "active", "p": 1},
+              {"op": "set", "target": "va.vpn", "value": "3", "tone": "p2", "state": "active", "p": 1},
+              {"op": "send", "from": "va.vpn", "to": "ptB.r3", "text": "3", "tone": "p2", "p": 1},
+              {"op": "set", "target": "ptB.r3", "tone": "p2", "state": "active", "p": 2},
+              {"op": "send", "from": "ptB.r3.c1", "to": "pa.pfn", "tone": "p2", "merge": true, "p": 2},
+              {"op": "send", "from": "pa", "to": "ram.s2", "text": "2:A4F", "tone": "p2", "p": 3},
+              {"op": "set", "target": "ram.s2", "value": "B", "tone": "p2", "state": "active", "p": 3}
+            ]
+          },
+          {
+            "caption": "Process A requests VPN = 1 where Valid = 0: hardware blocks RAM and triggers a Page Fault trap.",
+            "ops": [
+              {"op": "focus", "targets": ["va", "ptA", "pa"], "p": 1},
+              {"op": "set", "target": "va.proc", "value": "A", "tone": "p1", "p": 1},
+              {"op": "set", "target": "va.vpn", "value": "1", "tone": "bad", "state": "fault", "p": 1},
+              {"op": "send", "from": "va.vpn", "to": "ptA.r1", "text": "1", "tone": "bad", "p": 1},
+              {"op": "set", "target": "ptA.r1", "tone": "bad", "state": "fault", "p": 2},
+              {"op": "set", "target": "pa.pfn", "value": "FAULT", "tone": "bad", "state": "fault", "p": 2}
+            ]
           }
         ]
       },
@@ -143,40 +230,129 @@
       "subtitle": "When active memory exceeds physical frames, adding one more process causes CPU utilization to fall off a cliff",
       "visual": null,
       "visual_spec": {
-        "kind": "stage_flow",
-        "title": "How Thrashing Collapses CPU Utilization",
-        "predict": "Before dragging: if a system starts thrashing and CPU utilization drops to 5%, what happens if the OS scheduler sees an idle CPU and launches ANOTHER process?",
-        "slider_label": "Cascade step",
-        "stages": [
+        "kind": "schematic",
+        "version": 1,
+        "title": "Working Sets, Eviction & Thrashing Collapse",
+        "predict": "Before playing: if RAM is full and CPU drops to 26%, what happens to the CPU curve if the scheduler adds Process D?",
+        "teaches": "When Sum(working sets) exceeds RAM frames, processes evict each other's hot pages; only suspending excess jobs breaks thrashing.",
+        "elements": {
+          "procs": {
+            "type": "strip",
+            "title": "Runnable Processes",
+            "segs": [
+              {"id": "a", "label": "PROC A", "value": "RUN", "w": 1, "tone": "p1"},
+              {"id": "b", "label": "PROC B", "value": "RUN", "w": 1, "tone": "p2"},
+              {"id": "c", "label": "PROC C", "value": "RUN", "w": 1, "tone": "p3"},
+              {"id": "d", "label": "PROC D", "value": "WAIT", "w": 1, "tone": "muted", "state": "dim"}
+            ]
+          },
+          "ram": {
+            "type": "slots",
+            "title": "RAM (4 Frames)",
+            "count": 4,
+            "cols": 4,
+            "index": true,
+            "prefix": "F",
+            "initial": [
+              {"slot": 0, "value": "A1", "tone": "p1"},
+              {"slot": 1, "value": "A2", "tone": "p1"},
+              {"slot": 2, "value": "B1", "tone": "p2"},
+              {"slot": 3, "value": "C1", "tone": "p3"}
+            ]
+          },
+          "swap": {
+            "type": "slots",
+            "title": "SSD Swap (4)",
+            "count": 4,
+            "cols": 4,
+            "index": true,
+            "prefix": "S",
+            "initial": []
+          },
+          "cpu": {
+            "type": "meter",
+            "title": "CPU Utilization",
+            "value": 86,
+            "max": 100,
+            "unit": "%",
+            "tone": "ok",
+            "history": true
+          },
+          "disk": {
+            "type": "meter",
+            "title": "Disk I/O Queue",
+            "value": 1,
+            "max": 10,
+            "unit": " io",
+            "tone": "ok",
+            "history": true
+          }
+        },
+        "layout": [["procs"], ["ram", "swap"], ["cpu", "disk"]],
+        "links": [],
+        "steps": [
           {
-            "label": "1. Healthy Fit",
-            "detail": "Sum of all active processes' working sets fits inside available physical frames. Page faults are rare and CPU stays busy doing useful work.",
-            "metric": "Sum(WS) <= RAM · CPU 85%",
-            "status": "ok"
+            "caption": "Working sets fit inside 4 RAM frames (A1, A2, B1, C1). Faults stay near zero and CPU runs at 86%.",
+            "ops": [
+              {"op": "focus", "targets": ["ram", "cpu"], "p": 1}
+            ]
           },
           {
-            "label": "2. Frame Pressure",
-            "detail": "Memory demand crosses RAM capacity. When Process A faults, the OS must evict a frame — often a hot page belonging to Process B.",
-            "metric": "Sum(WS) > RAM · Evictions begin",
-            "status": "warn"
+            "caption": "Process C needs page C2 while RAM is full. Clock sweeps to Frame F2 (B1, R = 0) — click the victim frame.",
+            "ask": {
+              "pick": "ram",
+              "answer": "ram.s2",
+              "hint": "Click Frame F2 (B1), the Clock victim frame with reference bit R = 0."
+            },
+            "ops": [
+              {"op": "focus", "targets": ["ram", "swap"], "p": 1}
+            ]
           },
           {
-            "label": "3. Fault Cascade",
-            "detail": "Process B immediately faults trying to touch the evicted page, stealing a frame from Process C. Every process queues behind slow disk I/O.",
-            "metric": "Disk queue saturated",
-            "status": "fail"
+            "caption": "B1 is evicted across the I/O bus to Swap S0 so C2 can enter F2. Disk queue climbs and CPU dips to 64%.",
+            "ops": [
+              {"op": "focus", "targets": ["ram", "swap", "cpu", "disk"], "p": 1},
+              {"op": "set", "target": "ram.s2", "state": "fault", "p": 1},
+              {"op": "transfer", "from": "ram.s2", "to": "swap.s0", "tone": "p2", "p": 2},
+              {"op": "set", "target": "ram.s2", "value": "C2", "tone": "p3", "state": "active", "p": 3},
+              {"op": "meter", "target": "cpu", "value": 64, "tone": "warn", "p": 3},
+              {"op": "meter", "target": "disk", "value": 4, "tone": "warn", "p": 3}
+            ]
           },
           {
-            "label": "4. Scheduler Trap",
-            "detail": "Because processes are blocked on disk, CPU utilization plunges. A naive scheduler sees idle CPU and admits MORE processes, shrinking frames per process further!",
-            "metric": "CPU < 8% · Thrashing loop",
-            "status": "fail"
+            "caption": "Process B immediately faults on evicted B1! OS kicks A1 to Swap S1 and pulls B1 back — CPU plunges to 26%.",
+            "ops": [
+              {"op": "set", "target": "ram.s0", "state": "fault", "p": 1},
+              {"op": "transfer", "from": "ram.s0", "to": "swap.s1", "tone": "p1", "p": 2},
+              {"op": "transfer", "from": "swap.s0", "to": "ram.s0", "tone": "p2", "p": 3},
+              {"op": "meter", "target": "cpu", "value": 26, "tone": "bad", "p": 3},
+              {"op": "meter", "target": "disk", "value": 7, "tone": "bad", "p": 3}
+            ]
           },
           {
-            "label": "5. Admission Fix",
-            "detail": "To break thrashing, the OS must REDUCE multiprogramming — suspend/swap out whole processes so the remaining working sets fit cleanly in RAM.",
-            "metric": "Pause excess jobs -> CPU recovers",
-            "status": "ok"
+            "caption": "Scheduler Trap: CPU looks idle (26%) so OS admits Process D! D1 evicts A2 — CPU collapses to 6%.",
+            "ops": [
+              {"op": "focus", "targets": [], "p": 1},
+              {"op": "set", "target": "procs.d", "value": "RUN", "tone": "p4", "state": "fault", "p": 1},
+              {"op": "set", "target": "ram.s1", "state": "fault", "p": 1},
+              {"op": "transfer", "from": "ram.s1", "to": "swap.s2", "tone": "p1", "p": 2},
+              {"op": "set", "target": "ram.s1", "value": "D1", "tone": "p4", "state": "fault", "p": 3},
+              {"op": "meter", "target": "cpu", "value": 6, "tone": "bad", "p": 3},
+              {"op": "meter", "target": "disk", "value": 10, "tone": "bad", "p": 3}
+            ]
+          },
+          {
+            "caption": "Admission Control Cure: suspend C and D to Swap so A and B fit in RAM. Faults stop and CPU rebounds to 80%.",
+            "ops": [
+              {"op": "set", "target": "procs.c", "value": "SUSP", "tone": "muted", "state": "dim", "p": 1},
+              {"op": "set", "target": "procs.d", "value": "SUSP", "tone": "muted", "state": "dim", "p": 1},
+              {"op": "transfer", "from": "ram.s2", "to": "swap.s0", "tone": "muted", "p": 1},
+              {"op": "transfer", "from": "ram.s1", "to": "swap.s3", "tone": "muted", "p": 1},
+              {"op": "transfer", "from": "swap.s1", "to": "ram.s1", "tone": "p1", "p": 2},
+              {"op": "transfer", "from": "swap.s2", "to": "ram.s2", "tone": "p1", "p": 2},
+              {"op": "meter", "target": "cpu", "value": 80, "tone": "ok", "p": 3},
+              {"op": "meter", "target": "disk", "value": 1, "tone": "ok", "p": 3}
+            ]
           }
         ]
       },
