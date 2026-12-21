@@ -521,9 +521,13 @@ function requestReview(path, body) {
 $('openReview').onclick = function () {
   closeMenu();
   if (view === 'watch' && pstate() === 1) player.pauseVideo();
+  stopSchematicPlayback();
   $('reviewCard').hidden = $('reviewDone').hidden = true;
   reviewDialog.showModal();
   requestReview('/api/reviews');
+};
+reviewDialog.onclick = function (e) {
+  if (e.target === reviewDialog) reviewDialog.close();
 };
 reviewDialog.onclose = function () {
   reviewRequest++;
@@ -549,6 +553,7 @@ $('reviewReveal').onclick = function () {
   $('reviewFeedback').focus();
 };
 function rateReview(rating) {
+  if (!reviewCard) return;
   requestReview('/api/lessons/' + encodeURIComponent(reviewCard.lesson_id) + '/reviews', {
     room_id: reviewCard.room_id, burned_id: reviewCard.burned_id, due_at: reviewCard.due_at, rating: rating
   });
@@ -2699,6 +2704,7 @@ function drawSchematicOverlay(staticTraces) {
 
   // 2. Static traces for paused / scrubbed step (lane-staggered so pills never collide!)
   var laneCounts = { top: 0, bot: 0 };
+  var targetCounts = {};
   (staticTraces || []).forEach(function (tr) {
     var fb = getAnchorBox(tr.from), tb = getAnchorBox(tr.to);
     if (!fb || !tb) return;
@@ -2714,6 +2720,11 @@ function drawSchematicOverlay(staticTraces) {
       pillFrac = laneOffset % 2 === 0 ? 0.30 : 0.72;
     } else if (tb.isTableRow) {
       pillFrac = 0.24;
+    } else {
+      var tc = targetCounts[tr.to] || 0;
+      targetCounts[tr.to] = tc + 1;
+      if (tc > 0) pillFrac = 0.34;
+      else pillFrac = 0.62;
     }
     var d = buildOrthogonalPathD(fb, tb, { sideRail: useSide, pathBoxes: pathBoxes, laneOffset: laneOffset });
     var tn = tr.tone || 'accent';

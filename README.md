@@ -6,7 +6,7 @@ Grasp is a local, zero-dependency, topic-agnostic **active-recall learning engin
 
 ![Grasp Demo — Closed-book gates, Manim animations, burned questions, fresh angles, interactive visuals, and 3-phase Bloom Boss](assets/demo.gif)
 
-Ships with **two built-in English sample lessons** — *MIT 6.S184 · Flow Matching & Diffusion* (with 3 reproducible Manim animations + interactive labs) and *Operating Systems · Virtual Memory & Paging* (showcasing our topic-agnostic declarative lab engine) — so you can run Grasp in **30 seconds** with zero setup. Works with **OpenAI, OpenRouter, Groq, DeepSeek, local Ollama, Claude Code CLI, Anthropic API, or Gemini API**, with in-app diagnostics and `Test Connection`.
+Ships with **three built-in English sample lessons** across Math/ML, Systems, and Biology — *MIT 6.S184 · Flow Matching & Diffusion* (with 3 reproducible Manim animations + interactive labs), *Operating Systems · Virtual Memory & Paging* (`schematic` 2D vector OS animations + `parametric_curve`), and *Molecular Biology · CRISPR-Cas9 Gene Editing* (`schematic` PAM licensing, R-loop cleavage & NHEJ vs. HDR repair + off-target curve) — so you can run Grasp in **30 seconds** with zero setup. Works with **OpenAI, OpenRouter, Groq, DeepSeek, local Ollama, Claude Code CLI, Anthropic API, or Gemini API**, with in-app diagnostics and `Test Connection`.
 
 ---
 
@@ -34,7 +34,7 @@ cd grasp
 python3 server.py --open
 ```
 
-Open **http://127.0.0.1:8765** *(optional CLI flags: `--port 8765`, `--provider ollama`, `--model ...`, `--open`)*. On first launch, Grasp automatically seeds both built-in English sample lessons (**Flow Matching & Diffusion** with Manim films, and **Virtual Memory & Paging** with declarative interactive labs). You can also inspect or configure your LLM backend directly inside the lesson menu (**Configure** → **Test Connection**, saved locally to `.env` with `0600` permissions, strictly restricted to localhost).
+Open **http://127.0.0.1:8765** *(optional CLI flags: `--port 8765`, `--provider ollama`, `--model ...`, `--open`)*. On first launch, Grasp automatically seeds all three built-in English sample lessons (**Flow Matching & Diffusion**, **Virtual Memory & Paging**, and **CRISPR-Cas9 Gene Editing**). You can also inspect or configure your LLM backend directly inside the lesson menu (**Configure** → **Test Connection**, saved locally to `.env` with `0600` permissions, strictly restricted to localhost).
 
 ### Connect Any LLM Backend (`.env` or environment)
 
@@ -84,7 +84,7 @@ Zero third-party Python dependencies. Pure stdlib server + vanilla JS frontend:
 
 - `server.py` — `ThreadingHTTPServer`, strict server-side room/stop/Boss gating, hidden rubric sanitization, per-route body caps, localhost + Host + CSRF-guarded `/api/config` & `/api/config/test`, background compile jobs with real cancel (`/api/jobs/*`), portable `.grasp.json` export/import, and LAN mobile upload (`/m/<lesson_id>`).
 - `compiler.py` — Multi-provider stdlib LLM router (`claude-cli`, `openai`, `ollama`, `anthropic`, `gemini`), LaTeX-safe JSON extraction + fallback repair ladder, atomic locked `lesson.json` writes, declarative `visual_spec` validator + safe ASCII math parser, Room Mode & YouTube compilers, calibrated judge, sample seeder, and multimodal Markdown note synthesizer.
-- `samples/` — Two bundled English samples (`flow-matching-en` with reproducible Manim scripts in `manim_scenes.py`, and `virtual-memory-en` showcasing declarative `schematic` 2D vector OS animations + `parametric_curve` EAT explorer).
+- `samples/` — Three bundled English samples (`flow-matching-en` with reproducible Manim scripts in `manim_scenes.py`, `virtual-memory-en`, and `crispr-cas9-en` showcasing declarative `schematic` 2D vector simulations + `parametric_curve` explorers across CS and Molecular Biology).
 - `static/` — Minimal Swiss dark architectural workspace (`Instrument Sans` + `IBM Plex Mono` + `Newsreader` + KaTeX + responsive desktop/tablet/mobile layout + unified Swiss `mobile.html`).
 - `tests/test_grasp.py` — Self-contained end-to-end backend, security, provider, visual-validator, job-cancel, and import/export test suite (no live LLM calls required).
 

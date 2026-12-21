@@ -933,6 +933,19 @@ class TestProvidersAndBundledSamples(unittest.TestCase):
             vm_san = server.sanitize_lesson_for_client(vm)
             self.assertIn("visual_spec", vm_san["rooms"][0])
             self.assertNotIn("visual_spec", vm_san["rooms"][1])
+
+            # Verify third bundled Molecular Biology sample (CRISPR-Cas9 Gene Editing)
+            self.assertIn("crispr-cas9-en", seeded)
+            with mock.patch.object(compiler, "DATA_DIR", tmp / "lessons"):
+                bio = compiler.load_lesson("crispr-cas9-en")
+            self.assertEqual(len(bio["rooms"]), 3)
+            self.assertEqual(bio["rooms"][0]["visual_spec"]["kind"], "schematic")
+            self.assertEqual(bio["rooms"][1]["visual_spec"]["kind"], "parametric_curve")
+            self.assertEqual(bio["rooms"][2]["visual_spec"]["kind"], "schematic")
+            for idx in (0, 2):
+                norm, errs = compiler.validate_schematic_spec_detailed(bio["rooms"][idx]["visual_spec"])
+                self.assertEqual(errs, [])
+                self.assertIsNotNone(norm)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
