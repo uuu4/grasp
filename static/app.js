@@ -317,10 +317,14 @@ function updateIndex(data) {
 }
 function libraryItems() { return browsingSamples ? samples : lessons; }
 function lastLessonKey() { return browsingSamples ? 'grasp.sample' : 'grasp.lesson'; }
+function activeRoom() {
+  if (!L || L.mode !== 'rooms' || !L.rooms || !L.rooms.length) return null;
+  return L.rooms.find(function (r) { return r.id === activeRoomId; }) || L.rooms[0];
+}
 function syncRoomManimButton() {
   var btn = $('rmManimBtn');
   if (!btn) return;
-  var room = L && L.mode === 'rooms' ? activeRoom() : null;
+  var room = activeRoom();
   var blinded = $('rmRead') && $('rmRead').classList.contains('blinded');
   var canRender = !!(room && !room.locked && !room.animation && !blinded && cfgState.manim_enabled && cfgState.manim_available && cfgState.can_edit_config);
   btn.hidden = !canRender;
