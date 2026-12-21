@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import glob
+import importlib.util
 import json
 import math
 import mimetypes
@@ -18,6 +19,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -104,6 +106,37 @@ def format_ts(sec: float) -> str:
     return f"{m:02d}:{s:02d}"
 
 
+def _yt_dlp_command() -> list[str]:
+    """Use the optional project install even if the server runs outside its venv."""
+    local = BASE_DIR / ".venv" / ("Scripts/yt-dlp.exe" if os.name == "nt" else "bin/yt-dlp")
+    if local.is_file():
+        cmd = [str(local)]
+    elif importlib.util.find_spec("yt_dlp") is not None:
+        cmd = [sys.executable, "-m", "yt_dlp"]
+    elif binary := shutil.which("yt-dlp"):
+        cmd = [binary]
+    else:
+        raise RuntimeError(
+            'YouTube lessons require yt-dlp. Run python -m pip install -U "yt-dlp[default]" '
+            'with the Python that runs Grasp, then try again.'
+        )
+    if shutil.which("node") and not shutil.which("deno"):
+        cmd.extend(["--js-runtimes", "node"])
+    return [*cmd, "--ignore-config", "--encoding", "utf-8", "--no-playlist", "--no-warnings"]
+
+
+def _run_yt_dlp(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(
+            [*_yt_dlp_command(), *args], capture_output=True, encoding="utf-8", errors="replace",
+            timeout=timeout,
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeError("Could not start yt-dlp. Check the YouTube setup in the README.") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("YouTube did not respond in time. Please try again later.") from exc
+
+
 def resolve_stream_url(video_id: str, force: bool = False) -> str:
     now = time.time()
     if not force and video_id in _STREAM_CACHE:
@@ -112,10 +145,9 @@ def resolve_stream_url(video_id: str, force: bool = False) -> str:
             return url
     yt_url = f"https://www.youtube.com/watch?v={video_id}"
     fmt = "bestvideo[height<=720][vcodec^=avc1]/best[height<=720][ext=mp4]/bestvideo[height<=720]"
-    r = subprocess.run(
-        ["yt-dlp", "--no-warnings", "-f", fmt, "-g", yt_url],
-        capture_output=True, text=True, timeout=30, check=True,
-    )
+    r = _run_yt_dlp("-f", fmt, "-g", yt_url, timeout=30)
+    if r.returncode or not r.stdout.strip():
+        raise RuntimeError(f"Could not resolve the YouTube stream. {r.stderr.strip()[:240]}")
     stream = r.stdout.strip().splitlines()[0]
     _STREAM_CACHE[video_id] = (now, stream)
     return stream
@@ -123,6 +155,9 @@ def resolve_stream_url(video_id: str, force: bool = False) -> str:
 
 def capture_frame(video_id: str, time_sec: float, out_path: Path) -> Path:
     """Capture a crisp HD JPEG frame at `time_sec` from YouTube via yt-dlp + ffmpeg."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("Capturing video frames requires FFmpeg. Install it and restart Grasp.")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     ts_str = f"{max(0.0, float(time_sec)):.2f}"
     last_err = ""
@@ -131,7 +166,7 @@ def capture_frame(video_id: str, time_sec: float, out_path: Path) -> Path:
             stream = resolve_stream_url(video_id, force=(attempt > 0))
             r = subprocess.run(
                 [
-                    "ffmpeg", "-y", "-ss", ts_str, "-i", stream,
+                    ffmpeg, "-y", "-ss", ts_str, "-i", stream,
                     "-frames:v", "1", "-q:v", "2", str(out_path),
                     "-loglevel", "error",
                 ],
@@ -149,18 +184,14 @@ def capture_frame(video_id: str, time_sec: float, out_path: Path) -> Path:
     t1 = t0 + 2
     with tempfile.TemporaryDirectory(prefix="grasp-cap-") as td:
         clip_tpl = os.path.join(td, "clip.%(ext)s")
-        r = subprocess.run(
-            [
-                "yt-dlp", "--no-warnings", "-f", "bestvideo[height<=720]/best[height<=720]",
-                "--download-sections", f"*{t0}-{t1}",
-                "-o", clip_tpl, yt_url,
-            ],
-            capture_output=True, text=True, timeout=60,
+        r = _run_yt_dlp(
+            "-f", "bestvideo[height<=720]/best[height<=720]",
+            "--download-sections", f"*{t0}-{t1}", "-o", clip_tpl, yt_url,
         )
         clips = glob.glob(os.path.join(td, "clip.*"))
         if clips:
             subprocess.run(
-                ["ffmpeg", "-y", "-i", clips[0], "-frames:v", "1", "-q:v", "2", str(out_path), "-loglevel", "error"],
+                [ffmpeg, "-y", "-i", clips[0], "-frames:v", "1", "-q:v", "2", str(out_path), "-loglevel", "error"],
                 check=True, timeout=25,
             )
             if out_path.exists() and out_path.stat().st_size > 1000:
@@ -168,36 +199,53 @@ def capture_frame(video_id: str, time_sec: float, out_path: Path) -> Path:
         raise RuntimeError(f"Could not capture frame ({ts_str}s): {last_err or r.stderr[:240]}")
 
 
+def _caption_language(meta: dict[str, Any]) -> str:
+    """Prefer a human track or the original automatic captions over translations."""
+    language = str(meta.get("language") or "").split("-")[0].lower()
+    languages = ("tr", "en") if language == "tr" else ("en", "tr")
+    manual = meta.get("subtitles") or {}
+    auto = meta.get("automatic_captions") or {}
+    for lang in languages:
+        for code in manual:
+            if code == lang or code.startswith(lang + "-"):
+                return code
+        if auto.get(lang + "-orig"):
+            return lang + "-orig"
+    for lang in languages:
+        if auto.get(lang):
+            return lang
+    raise RuntimeError("No English or Turkish subtitles found for this video.")
+
+
+def _youtube_error(result: subprocess.CompletedProcess, what: str) -> RuntimeError:
+    message = result.stderr.strip()
+    if "429" in message or "Too Many Requests" in message:
+        return RuntimeError("YouTube is temporarily rate-limiting requests (HTTP 429). Please try again later.")
+    return RuntimeError(f"Could not fetch YouTube {what}. {message[:300]}")
+
+
 def fetch_youtube_metadata_and_transcript(video_id: str) -> tuple[dict[str, Any], str]:
     yt_url = f"https://www.youtube.com/watch?v={video_id}"
     with tempfile.TemporaryDirectory(prefix="grasp-sub-") as td:
-        r = subprocess.run(
-            [
-                "yt-dlp", "--no-warnings", "--skip-download", "--dump-single-json",
-                "--write-sub", "--write-auto-sub", "--sub-lang", "en,tr",
-                "--sub-format", "vtt", "-o", os.path.join(td, "v"), yt_url,
-            ],
-            capture_output=True, text=True, timeout=60,
-        )
-        if r.returncode != 0:
-            raise RuntimeError(f"Could not fetch video metadata: {r.stderr[:300]}")
+        r = _run_yt_dlp("--skip-download", "--dump-single-json", "--ignore-no-formats-error", yt_url)
+        if r.returncode or not r.stdout.strip():
+            raise _youtube_error(r, "metadata")
         meta = json.loads(r.stdout)
-        vtts = glob.glob(os.path.join(td, "*.vtt"))
-        if not vtts:
-            # Separate pass to write vtt (--dump-single-json sometimes skips file write)
-            subprocess.run(
-                [
-                    "yt-dlp", "--no-warnings", "--skip-download",
-                    "--write-sub", "--write-auto-sub", "--sub-lang", "en,tr",
-                    "--sub-format", "vtt", "-o", os.path.join(td, "v"), yt_url,
-                ],
-                capture_output=True, text=True, timeout=60,
-            )
-            vtts = glob.glob(os.path.join(td, "*.vtt"))
-        if not vtts:
-            raise RuntimeError("No English or Turkish subtitles found for this video.")
-
-        vtt = open(vtts[0], encoding="utf-8", errors="ignore").read()
+        if not isinstance(meta, dict):
+            raise _youtube_error(r, "metadata")
+        lang = _caption_language(meta)
+        # Reuse the first extraction so we only request one caption track.
+        info = Path(td) / "video.info.json"
+        info.write_text(r.stdout, encoding="utf-8")
+        result = _run_yt_dlp(
+            "--skip-download", "--load-info-json", str(info),
+            "--write-subs", "--write-auto-subs", "--sub-langs", re.escape(lang),
+            "--sub-format", "vtt", "--sleep-subtitles", "2", "-o", str(Path(td) / "v"),
+        )
+        vtt_path = next(Path(td).glob("*.vtt"), None)
+        if result.returncode or not vtt_path:
+            raise _youtube_error(result, "subtitles")
+        vtt = vtt_path.read_text(encoding="utf-8-sig", errors="replace")
 
     blocks = re.split(r"\n\s*\n", vtt)
     chunks: list[tuple[int, str, str]] = []
@@ -239,6 +287,8 @@ def fetch_youtube_metadata_and_transcript(video_id: str) -> tuple[dict[str, Any]
         cur_bucket = bucket
     if buf:
         out.append(f"[{cur_ts}] " + " ".join(buf))
+    if not out:
+        raise RuntimeError("YouTube returned no usable timestamped subtitles for this video.")
 
     return {
         "video_id": video_id,
@@ -1713,10 +1763,13 @@ def _call_claude_cli_subprocess(
     timeout: int = 120,
     cancel_event: threading.Event | None = None,
 ) -> str:
-    """Invoke local subscription Claude CLI from a clean isolated /tmp cwd (zero API cost)."""
+    """Run Claude from a temporary directory, with the prompt on standard input."""
+    executable = shutil.which(CLAUDE_BIN)
+    if not executable:
+        raise RuntimeError("Claude Code CLI was not found. Install it or choose another provider in Configure.")
     with tempfile.TemporaryDirectory(prefix="grasp-cli-") as td:
         cmd = [
-            CLAUDE_BIN, "-p",
+            executable, "-p",
             "--model", model,
             "--setting-sources", "local",
             "--disable-slash-commands",
@@ -1725,30 +1778,32 @@ def _call_claude_cli_subprocess(
         ]
         for d in add_dirs or []:
             cmd.extend(["--add-dir", str(d)])
-        cmd.extend(["--", prompt])
-        if cancel_event is None:
-            r = subprocess.run(cmd, cwd=td, capture_output=True, text=True, timeout=timeout)
-            if r.returncode != 0:
-                raise RuntimeError(f"Claude CLI error: {(r.stderr or r.stdout)[:400]}")
-            return r.stdout.strip()
-        proc = subprocess.Popen(cmd, cwd=td, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        deadline = time.monotonic() + timeout
-        while proc.poll() is None:
-            if cancel_event.is_set():
-                proc.terminate()
-                try:
-                    proc.wait(timeout=2)
-                except subprocess.TimeoutExpired:
+        # Windows npm installs use claude.cmd. Keep long transcripts and shell
+        # metacharacters out of its command line, and drain both pipes as it runs.
+        with subprocess.Popen(
+            cmd, cwd=td, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            encoding="utf-8", errors="replace",
+        ) as proc:
+            deadline = time.monotonic() + timeout
+            pending = prompt
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
                     proc.kill()
-                raise CompileCancelledError("Compilation cancelled.")
-            if time.monotonic() > deadline:
-                proc.kill()
-                raise TimeoutError(f"Claude CLI timed out after {timeout}s.")
-            time.sleep(0.15)
-        out, err = proc.communicate()
-        if proc.returncode != 0:
-            raise RuntimeError(f"Claude CLI error: {(err or out)[:400]}")
-        return (out or "").strip()
+                    raise CompileCancelledError("Compilation cancelled.")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    proc.kill()
+                    raise TimeoutError(f"Claude CLI timed out after {timeout}s.")
+                try:
+                    out, err = proc.communicate(
+                        input=pending, timeout=min(0.2, remaining) if cancel_event is not None else remaining
+                    )
+                    break
+                except subprocess.TimeoutExpired:
+                    pending = None  # communicate() resumes in-flight I/O on retry.
+            if proc.returncode != 0:
+                raise RuntimeError(f"Claude CLI error: {(err or out)[:400]}")
+            return out.strip()
 
 
 def _call_openai_api(prompt: str, model: str, images: list[Path] | None = None, timeout: int = 120) -> str:
@@ -2269,6 +2324,61 @@ def _safe_folder_name(text: str, fallback: str = "General") -> str:
     return cleaned[:48].strip("-") or fallback
 
 
+# Cover IDs are shared with static/covers.svg. Old lessons and imported packages
+# may predate subject metadata, so they also get a local title-based fallback.
+_SUBJECT_TERMS = {
+    "ai": r"ai|ml|llms?|machine learning|neural|deep learning|transformers?|pytorch|flow matching|yapay zeka|makine ogren\w*|derin ogren\w*|sinir ag\w*",
+    "biology": r"biolog\w*|biyolo\w*|genetic\w*|genetik|dna|rna|crispr|cell\w*|hucre\w*|evolution|evrim",
+    "health": r"medicin\w*|medical|anatom\w*|physiolog\w*|saglik|tip|fizyolo\w*|heart|kalp",
+    "chemistry": r"chemi\w*|kimya\w*|molecules?|molekul\w*|stoichiometry|periodic table",
+    "physics": r"physics|fizik\w*|quantum|kuantum|relativity|mechanics|mekanik|thermodynamics|gravity|astronom\w*",
+    "computing": r"comput\w*|program\w*|algorit\w*|python|javascript|java|sql|database\w*|veritabani|veri yapilari|bilgisayar\w*|yazilim\w*|isletim sistem\w*|operating systems?|virtual memory|sanal bellek|network\w*|linux|data structures?",
+    "engineering": r"engineering|muhendis\w*|electr\w*|elektr\w*|circuits?|devre\w*|robot\w*|stm32\w*|embedded|gomulu",
+    "math": r"math\w*|matematik\w*|algebra|cebir|geometry|geometri|calculus|integral\w*|turev\w*|probability|olasilik|statistic\w*|istatistik|bayes\w*|differential|diferansiyel|trigonom\w*",
+    "business": r"econom\w*|ekonom\w*|financ\w*|finans\w*|markets?|marketing|pazarlama|business|accounting|muhasebe",
+    "law": r"law|legal|hukuk\w*|constitution\w*|anayasa\w*",
+    "history": r"histor\w*|tarih\w*|ancient|ottoman|osmanli|empire|world war|dunya savasi",
+    "geography": r"geograph\w*|cograf\w*|climate|iklim|geolog\w*|jeolo\w*|earth|planet\w*",
+    "music": r"music\w*|muzik\w*|piano|piyano|guitar|gitar|chords?|akor\w*",
+    "arts": r"arts?|sanat\w*|design|tasarim\w*|drawing|resim|cinema|sinema|photograph\w*|fotograf\w*",
+    "languages": r"languages?|grammar|dilbil\w*|dil bilgisi|english|ingilizce|turkce|spanish|ispanyolca|german|almanca|french|fransizca|literature|edebiyat\w*",
+    "social": r"philosoph\w*|felsefe\w*|psycholog\w*|psikolo\w*|sociolog\w*|sosyolo\w*|ethic\w*|etik",
+}
+
+
+def lesson_subject(lesson: dict[str, Any]) -> str:
+    subject = str(lesson.get("subject") or "").strip().lower()
+    if subject in _SUBJECT_TERMS:
+        return subject
+    for field in ("title", "short_name", "subtitle", "source_ref"):
+        text = str(lesson.get(field) or "").lower().replace("ı", "i")
+        text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+        for key, terms in _SUBJECT_TERMS.items():
+            if re.search(rf"\b(?:{terms})\b", text):
+                return key
+    return "general"
+
+
+# The model can request a bundled clip by name, never a script or file path.
+_MANIM_SCENES = {
+    "flow_transport": ("flow-matching-en", 0),
+    "euler_decay": ("flow-matching-en", 1),
+    "brownian_scaling": ("flow-matching-en", 2),
+    "quantum_barrier": ("quantum-tunneling-en", 0),
+}
+
+
+def _attach_manim(room: dict[str, Any], scene: Any) -> None:
+    if not isinstance(scene, str) or scene not in _MANIM_SCENES:
+        return
+    bundle, index = _MANIM_SCENES[scene]
+    path = SAMPLES_DIR / bundle / "lesson.json"
+    if path.is_file():
+        source = json.loads(path.read_text(encoding="utf-8"))["rooms"][index]
+        room["animation"] = source["animation"]
+        room["visual"] = source.get("visual")
+
+
 def _build_room_compile_prompt(
     topic: str,
     level_txt: str,
@@ -2282,6 +2392,7 @@ def _build_room_compile_prompt(
     if include_visuals:
         visual_rule = """
 7. OPTIONAL INTERACTIVE LAB (`visual_spec`, MUST BE THE LAST KEY IN EACH ROOM):
+   - For an exact concept match, use one existing Manim scene by setting `manim_scene` to "flow_transport" (ODE flow matching), "euler_decay" (Euler stability for x' = -2x), "brownian_scaling" (random walk step scaling), or "quantum_barrier" (finite-barrier tunneling). Set visual_spec to null in that case. Otherwise leave manim_scene null.
    - Emit `null` unless a genuine spatial or quantitative visual illuminates the mechanism better than prose alone. Never emit boxes-of-text.
    - If a room genuinely needs a custom geometry (e.g. 3D field, fluid/biology motion) that neither primitive below expresses well, set `"visual_spec": null` and add `"needs_custom": "<one-line reason>"`.
    - Allowed kinds:
@@ -2304,7 +2415,7 @@ def _build_room_compile_prompt(
         Use `ask: {pick: "<elId>", answer: "<childAnchor>", hint: "..."}` (1 per schematic) to pause and ask the learner to click the predicted slot/cell before revealing!
      b) `"parametric_curve"`: quantitative curve/threshold explorer (`1-3` curves). Fields: `kind`, `title`, `predict` (REQUIRED), `x_label`, `y_label`, `x_range: [x0, x1]`, `y_range: [y0, y1]`, `param: {name, label, min, max, step, default, unit}`, `curves: [{label, expr, color: "fg"|"amber"|"green"|"red", dashed}]`, optional `threshold: {y or x, label}`.
    - STRICT ASCII ONLY inside `visual_spec` (ZERO LaTeX backslashes!). `expr` may ONLY use `x`, `p`, `pi`, `e`, `+ - * / ^`, `sin cos tan exp log ln sqrt abs min max pow clamp`."""
-        visual_schema = ',\n      "visual_spec": null'
+        visual_schema = ',\n      "manim_scene": null,\n      "visual_spec": null'
 
     return f"""You are a world-class educator and cognitive learning designer across all disciplines.
 Compile a complete **Roguelike Room Mode** lesson package (JSON) for Grasp from the topic and optional source material below.
@@ -2330,6 +2441,7 @@ PEDAGOGY & DESIGN RULES:
 Return ONLY valid JSON matching this schema:
 {{
   "title": "Lesson title",
+  "subject": "Choose one cover ID: {', '.join(_SUBJECT_TERMS)}, general",
   "short_name": "Short menu label (max 34 chars)",
   "subtitle": "One-line curiosity-driven summary",
   "source_ref": "Source label (book/paper name or level)",
@@ -2497,6 +2609,8 @@ def compile_room_lesson(
         }
         if v_spec is not None:
             room_obj["visual_spec"] = v_spec
+        elif want_visuals:
+            _attach_manim(room_obj, rm.get("manim_scene"))
         rooms_norm.append(room_obj)
 
     boss = plan.get("boss") or {}
@@ -2517,6 +2631,7 @@ def compile_room_lesson(
         "mode": "rooms",
         "video_id": None,
         "title": str(plan.get("title") or topic),
+        "subject": lesson_subject({**plan, "title": plan.get("title") or topic}),
         "short_name": str(plan.get("short_name") or topic)[:36],
         "subtitle": str(plan.get("subtitle") or ""),
         "source_ref": str(plan.get("source_ref") or source_name or level_txt),
@@ -2583,6 +2698,7 @@ CRITICAL RULES:
 Return ONLY valid JSON matching this schema:
 {{
   "subtitle": "Short subtitle",
+  "subject": "Choose one cover ID: {', '.join(_SUBJECT_TERMS)}, general",
   "folder_name": "Short-Topic-Folder",
   "content_end_sec": 4900,
   "stops": [
@@ -2635,6 +2751,7 @@ Return ONLY valid JSON matching this schema:
         "mode": "video",
         "video_id": video_id,
         "title": meta["title"],
+        "subject": lesson_subject({**plan, "title": meta["title"]}),
         "short_name": meta["title"][:48],
         "subtitle": plan.get("subtitle", ""),
         "duration_sec": meta["duration_sec"],
@@ -2821,10 +2938,14 @@ def _empty_lesson_state() -> dict[str, Any]:
 
 
 def load_lesson(lesson_id: str) -> dict[str, Any]:
-    p = DATA_DIR / lesson_id / "lesson.json"
-    if not p.exists():
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", lesson_id):
         raise FileNotFoundError(lesson_id)
     with _lesson_lock(lesson_id):
+        # Previously seeded lessons and saved sample progress take precedence.
+        # Opening an untouched sample never writes to the learner's directory.
+        p = DATA_DIR / lesson_id / "lesson.json"
+        if not p.is_file():
+            p = SAMPLES_DIR / lesson_id / "lesson.json"
         return json.loads(p.read_text(encoding="utf-8"))
 
 
@@ -2881,11 +3002,17 @@ def _review_items(lesson: dict[str, Any]):
             yield room, burn, due_at, review.get("step", 0)
 
 
-def review_queue(*, summary: bool = False) -> dict[str, Any]:
-    """Count due reviews across lessons and return only the oldest card."""
+def is_sample(lesson_id: str) -> bool:
+    return (SAMPLES_DIR / lesson_id / "lesson.json").is_file()
+
+
+def review_queue(*, summary: bool = False, samples: bool = False) -> dict[str, Any]:
+    """Count reviews in the active library and return only the oldest card."""
     now = int(time.time())
     count, card, next_at = 0, None, None
     for path in sorted(DATA_DIR.glob("*/lesson.json")):
+        if is_sample(path.parent.name) != samples:
+            continue
         try:
             lesson = load_lesson(path.parent.name)
         except FileNotFoundError:
@@ -2998,6 +3125,7 @@ def export_lesson_curriculum(lesson: dict[str, Any]) -> dict[str, Any]:
             "mode": mode,
             "video_id": lesson.get("video_id") if mode == "video" else None,
             "title": str(lesson.get("title") or "Untitled Lesson"),
+            "subject": lesson_subject(lesson),
             "short_name": str(lesson.get("short_name") or lesson.get("title") or "Untitled")[:36],
             "subtitle": str(lesson.get("subtitle") or ""),
             "source_ref": str(lesson.get("source_ref") or ""),
@@ -3123,6 +3251,7 @@ def import_lesson_curriculum(payload: Any) -> dict[str, Any]:
         "mode": mode,
         "video_id": video_id,
         "title": title,
+        "subject": lesson_subject(src),
         "short_name": str(src.get("short_name") or title)[:36],
         "subtitle": str(src.get("subtitle") or "")[:220],
         "source_ref": str(src.get("source_ref") or "Imported .grasp.json")[:120],
@@ -3143,31 +3272,16 @@ def import_lesson_curriculum(payload: Any) -> dict[str, Any]:
     return lesson
 
 
-def seed_sample_lessons() -> list[str]:
-    """Copy bundled sample lesson(s) into DATA_DIR on first run when DATA_DIR has no lessons yet."""
-    if os.environ.get("GRASP_SEED_SAMPLES", "1").strip() == "0":
-        return []
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    if any(DATA_DIR.glob("*/lesson.json")):
-        return []
-    seeded: list[str] = []
-    if not SAMPLES_DIR.exists():
-        return seeded
-    for src in sorted(SAMPLES_DIR.glob("*/lesson.json")):
-        lid = src.parent.name
-        dst_dir = DATA_DIR / lid
-        dst_dir.mkdir(parents=True, exist_ok=True)
-        (dst_dir / "lesson.json").write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
-        seeded.append(lid)
-    return seeded
-
-
-def list_lessons() -> list[dict[str, Any]]:
-    seed_sample_lessons()
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+def list_lessons(*, samples: bool = False) -> list[dict[str, Any]]:
+    """Group by reserved bundle IDs, never by title or the presence of progress."""
+    bundled = {p.parent.name for p in SAMPLES_DIR.glob("*/lesson.json")}
+    ids = bundled if samples else {p.parent.name for p in DATA_DIR.glob("*/lesson.json")} - bundled
     out = []
-    for p in sorted(DATA_DIR.glob("*/lesson.json")):
-        d = json.loads(p.read_text(encoding="utf-8"))
+    for lid in sorted(ids):
+        try:
+            d = load_lesson(lid)
+        except FileNotFoundError:
+            continue
         st = d.get("state", {})
         mode = d.get("mode", "video")
         rooms = d.get("rooms") or []
@@ -3191,6 +3305,9 @@ def list_lessons() -> list[dict[str, Any]]:
             "mode": mode,
             "video_id": d.get("video_id"),
             "title": d["title"],
+            "subject": lesson_subject(d),
+            "has_manim": any(r.get("animation") for r in rooms),
+            "started": bool(rp or st.get("max_watched_sec") or st.get("passed_stops")),
             "short_name": d.get("short_name", d["title"]),
             "subtitle": d.get("subtitle", ""),
             "source_ref": d.get("source_ref", ""),
