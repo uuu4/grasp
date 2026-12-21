@@ -56,7 +56,21 @@ Ships with **four built-in English sample lessons** spanning Math/ML, Physics, M
 ```bash
 git clone https://github.com/uuu4/grasp.git
 cd grasp
+```
+
+Start Grasp with **one** of the following commands,
+depending on how Python 3.10+ is installed.
+
+**macOS / Linux**
+
+```bash
 python3 server.py --open
+```
+
+**Windows** (or any system where `python` runs Python 3.10+)
+
+```powershell
+python server.py --open
 ```
 
 Open **http://127.0.0.1:8765** *(optional CLI flags: `--port 8765`, `--provider ollama`, `--model ...`, `--open`)*. On first launch, Grasp automatically seeds all four built-in English sample lessons (**Flow Matching & Diffusion**, **Quantum Tunneling & Potential Barriers**, **CRISPR-Cas9 Gene Editing**, and **Virtual Memory & Paging**). You can also inspect or configure your LLM backend directly inside the lesson menu (**Configure** → **Test Connection**, saved locally to `.env` with `0600` permissions, strictly restricted to localhost).
