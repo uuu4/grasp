@@ -825,7 +825,257 @@ class TestProvidersAndBundledSamples(unittest.TestCase):
             self.assertIn("animation", san["rooms"][0])
             self.assertNotIn("animation", san["rooms"][1])
             self.assertTrue(san["rooms"][1]["locked"])
+
+            # Verify second bundled CS sample (Virtual Memory & Paging) with declarative visual specs
+            self.assertIn("virtual-memory-en", seeded)
+            with mock.patch.object(compiler, "DATA_DIR", tmp / "lessons"):
+                vm = compiler.load_lesson("virtual-memory-en")
+            self.assertEqual(len(vm["rooms"]), 3)
+            self.assertEqual(vm["rooms"][0]["visual_spec"]["kind"], "stage_flow")
+            self.assertEqual(vm["rooms"][1]["visual_spec"]["kind"], "parametric_curve")
+            self.assertEqual(vm["rooms"][2]["visual_spec"]["kind"], "stage_flow")
+            vm_san = server.sanitize_lesson_for_client(vm)
+            self.assertIn("visual_spec", vm_san["rooms"][0])
+            self.assertNotIn("visual_spec", vm_san["rooms"][1])
         finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestCouncilReleaseFeatures(unittest.TestCase):
+    """Tests for Opus+Neon Council release: LaTeX JSON repair, visual_spec, CSRF config, jobs, export/import/reset."""
+
+    def test_latex_safe_json_extraction_and_silent_escape_recovery(self):
+        # Raw LLM output where \frac -> \f, \theta -> \t, \beta -> \b, \nabla -> \n, plus invalid \sqrt
+        raw = '{"text": "We compute \\frac{1}{2} + \\theta + \\beta + \\nabla p and \\sqrt{h}."}'
+        parsed = compiler._extract_json_block(raw)
+        self.assertIn("\\frac{1}{2}", parsed["text"])
+        self.assertIn("\\theta", parsed["text"])
+        self.assertIn("\\beta", parsed["text"])
+        self.assertIn("\\nabla", parsed["text"])
+        self.assertIn("\\sqrt{h}", parsed["text"])
+        # Legitimate newline before normal English prose must NOT be corrupted into \n
+        prose = compiler._extract_json_block('{"p": "Line one.\\nThe next line."}')
+        self.assertEqual(prose["p"], "Line one.\nThe next line.")
+
+    def test_visual_spec_validator_and_safe_math_parser(self):
+        # Mandatory predict prompt enforced
+        no_predict = {
+            "kind": "stage_flow",
+            "title": "Test",
+            "stages": [
+                {"label": "A", "detail": "d1"},
+                {"label": "B", "detail": "d2"},
+                {"label": "C", "detail": "d3"},
+            ],
+        }
+        self.assertIsNone(compiler.validate_visual_spec(no_predict))
+
+        # Valid parametric_curve (EAT slowdown)
+        good_curve = {
+            "kind": "parametric_curve",
+            "title": "EAT vs Fault Rate",
+            "predict": "Predict slowdown at x=10 with p=4 ms.",
+            "x_label": "Faults / 10k",
+            "y_label": "Slowdown",
+            "x_range": [0, 12],
+            "y_range": [0, 100],
+            "param": {"name": "p", "label": "Service ms", "min": 1, "max": 10, "step": 0.5, "default": 4},
+            "curves": [{"label": "EAT", "expr": "1 + x * p", "color": "amber"}],
+            "threshold": {"y": 10, "label": "10x cap"},
+        }
+        val = compiler.validate_visual_spec(good_curve)
+        self.assertIsNotNone(val)
+        self.assertAlmostEqual(compiler.eval_safe_math_expr("1 + x * p", 10.0, 4.0), 41.0)
+
+        # Injection / unsafe math rejected
+        evil_curve = copy.deepcopy(good_curve)
+        evil_curve["curves"][0]["expr"] = "__import__('os').system('echo hi')"
+        self.assertIsNone(compiler.validate_visual_spec(evil_curve))
+        # Bounded exponent -> NaN rather than DoS
+        self.assertTrue(compiler.math.isnan(compiler.eval_safe_math_expr("2 ^ 999", 1.0, 1.0)))
+        self.assertTrue(compiler.math.isnan(compiler.eval_safe_math_expr("1 / (x - x)", 2.0, 1.0)))
+
+    def test_compile_fallback_ladder_strips_visuals_on_broken_json(self):
+        tmp = Path(tempfile.mkdtemp(prefix="grasp-fb-"))
+        valid_plan = {
+            "title": "Fallback Topic",
+            "short_name": "Fallback",
+            "rigor_label": "Technical",
+            "rooms": [
+                {
+                    "id": "room-1", "index": 1, "short_title": "Core",
+                    "title": "Room 1", "subtitle": "Sub", "concept_core": "C1",
+                    "lesson_md": "### Core\n\nText.",
+                    "seed_question": {"prompt_md": "Q1?", "rubric": {"intuition": "i", "math": "m", "clarity": "c"}},
+                },
+                {
+                    "id": "room-2", "index": 2, "short_title": "Next",
+                    "title": "Room 2", "subtitle": "Sub", "concept_core": "C2",
+                    "lesson_md": "### Next\n\nText.",
+                    "seed_question": {"prompt_md": "Q2?", "rubric": {"intuition": "i", "math": "m", "clarity": "c"}},
+                },
+            ],
+            "boss": {"title": "Boss", "phases": [{"id": "p1", "bloom_label": "Phase 1 · Apply", "title": "T1", "prompt_md": "P1", "rubric": "R1"}]},
+        }
+        calls = {"n": 0}
+
+        def fake_cli(prompt, **kw):
+            calls["n"] += 1
+            if calls["n"] <= 2:
+                return "{broken truncated json"
+            self.assertNotIn('"visual_spec"', prompt)
+            return json.dumps(valid_plan)
+
+        try:
+            with mock.patch.object(compiler, "DATA_DIR", tmp / "lessons"):
+                with mock.patch.object(compiler, "call_claude_cli", side_effect=fake_cli):
+                    les = compiler.compile_room_lesson("Fallback Topic", num_rooms=2)
+            self.assertEqual(calls["n"], 3)  # 1st attempt + 1 repair + 1 visual-free recompile
+            self.assertEqual(len(les["rooms"]), 2)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_http_config_csrf_dns_rebinding_jobs_export_import_reset(self):
+        tmp = Path(tempfile.mkdtemp(prefix="grasp-c2-"))
+        data_dir = tmp / "data"
+        env_file = tmp / ".env"
+        env_file.write_text("GRASP_NOTES_DIR=/tmp/my-notes\n", encoding="utf-8")
+        (data_dir / ROOMS_LESSON_ID).mkdir(parents=True)
+        (data_dir / ROOMS_LESSON_ID / "lesson.json").write_text(
+            json.dumps(_sample_rooms_lesson(), ensure_ascii=False), encoding="utf-8"
+        )
+        patches = [
+            mock.patch.object(compiler, "DATA_DIR", data_dir),
+            mock.patch.object(compiler, "BASE_DIR", tmp),
+            mock.patch.object(compiler, "call_claude_cli", _no_cli),
+        ]
+        for p in patches:
+            p.start()
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.GraspHandler)
+        port = httpd.server_address[1]
+        th = threading.Thread(target=httpd.serve_forever, daemon=True)
+        th.start()
+
+        def req(method, path, body=None, extra_headers=None, host_hdr=None):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            try:
+                data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
+                hdrs = {}
+                if data is not None:
+                    hdrs["Content-Type"] = "application/json"
+                if host_hdr:
+                    hdrs["Host"] = host_hdr
+                if extra_headers:
+                    hdrs.update(extra_headers)
+                conn.request(method, path, body=data, headers=hdrs)
+                r = conn.getresponse()
+                raw = r.read()
+                try:
+                    return r.status, json.loads(raw.decode("utf-8"))
+                except ValueError:
+                    return r.status, raw.decode("utf-8", errors="ignore")
+            finally:
+                conn.close()
+
+        try:
+            # 1) Index injects CSRF meta token on loopback
+            st, html = req("GET", "/")
+            self.assertEqual(st, 200)
+            self.assertIn(server.CSRF_TOKEN, html)
+
+            # 2) POST /api/config without CSRF token -> 403
+            st, _ = req("POST", "/api/config", {"provider": "ollama"})
+            self.assertEqual(st, 403)
+
+            # 3) DNS rebinding Host header -> 403 even with CSRF token
+            st, _ = req(
+                "POST", "/api/config", {"provider": "ollama"},
+                extra_headers={"X-Grasp-Token": server.CSRF_TOKEN},
+                host_hdr="evil.attacker.com:8765",
+            )
+            self.assertEqual(st, 403)
+
+            # 4) Valid loopback + CSRF saves .env atomically with 0600, preserving GRASP_NOTES_DIR
+            with mock.patch.dict("os.environ", {}, clear=False):
+                st, cfg = req(
+                    "POST", "/api/config",
+                    {"provider": "openai", "model": "gpt-4o-mini", "secret": "sk-unit-test-secret"},
+                    extra_headers={"X-Grasp-Token": server.CSRF_TOKEN},
+                )
+                self.assertEqual(st, 200)
+                self.assertEqual(cfg["provider"], "openai")
+                self.assertTrue(cfg["has_key"])
+                self.assertNotIn("sk-unit-test-secret", json.dumps(cfg))
+                env_txt = env_file.read_text(encoding="utf-8")
+                self.assertIn("GRASP_NOTES_DIR=/tmp/my-notes", env_txt)
+                self.assertIn("OPENAI_API_KEY=sk-unit-test-secret", env_txt)
+                self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
+
+                # Test connection endpoint
+                with mock.patch.object(compiler, "call_llm", return_value="OK"):
+                    st, t_res = req("POST", "/api/config/test", {}, extra_headers={"X-Grasp-Token": server.CSRF_TOKEN})
+                self.assertEqual(st, 200)
+                self.assertTrue(t_res["ok"])
+
+            # 5) Body size cap -> 413 on oversized /api/config (> 64 KB)
+            st, _ = req(
+                "POST", "/api/config", b'{"provider":"auto","pad":"' + b"x" * (70 * 1024) + b'"}',
+                extra_headers={"X-Grasp-Token": server.CSRF_TOKEN},
+            )
+            self.assertEqual(st, 413)
+
+            # 6) Export -> maliciously tampered Import (path traversal ID + evil anim + fake boss_defeated)
+            st, pkg = req("GET", f"/api/lessons/{ROOMS_LESSON_ID}/export")
+            self.assertEqual(st, 200)
+            self.assertEqual(pkg["format_version"], 1)
+            self.assertNotIn("state", pkg["lesson"])
+            pkg["lesson"]["id"] = "../../.ssh"
+            pkg["lesson"]["rooms"][0]["animation"] = {"src": "/etc/passwd", "title": "evil"}
+            pkg["lesson"]["state"] = {"boss_defeated": True}
+            st, imp = req("POST", "/api/lessons/import", pkg)
+            self.assertEqual(st, 200)
+            imp_id = imp["lesson"]["id"]
+            self.assertTrue(imp_id.startswith("imp-"))
+            self.assertNotIn("animation", imp["lesson"]["rooms"][0])
+            self.assertFalse(imp["lesson"]["state"]["boss_defeated"])
+
+            # 7) Reset lesson progress cleanly
+            les_disk = compiler.load_lesson(imp_id)
+            les_disk["state"]["boss_defeated"] = True
+            compiler.save_lesson(les_disk)
+            st, rst = req("POST", f"/api/lessons/{imp_id}/reset", {})
+            self.assertEqual(st, 200)
+            self.assertFalse(rst["lesson"]["state"]["boss_defeated"])
+
+            # 8) Background job polling + real cancel
+            gate_ev = threading.Event()
+
+            def slow_compile(**kw):
+                cev = kw.get("cancel_event")
+                for _ in range(30):
+                    if cev and cev.is_set():
+                        raise compiler.CompileCancelledError("Cancelled")
+                    gate_ev.wait(0.05)
+                return _sample_rooms_lesson()
+
+            with mock.patch.object(compiler, "compile_room_lesson", side_effect=slow_compile):
+                st, started = req("POST", "/api/jobs/compile-rooms", {"topic": "Cancel Test", "num_rooms": 2})
+                self.assertEqual(st, 202)
+                jid = started["job_id"]
+                st, snap = req("GET", f"/api/jobs/{jid}")
+                self.assertEqual(st, 200)
+                self.assertIn(snap["status"], ("running", "done"))
+                st, can = req("POST", f"/api/jobs/{jid}/cancel", {})
+                self.assertEqual(st, 200)
+                self.assertEqual(can["status"], "cancelled")
+                st, snap2 = req("GET", f"/api/jobs/{jid}")
+                self.assertEqual(snap2["status"], "cancelled")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            th.join(5)
+            for p in reversed(patches):
+                p.stop()
             shutil.rmtree(tmp, ignore_errors=True)
 
 

@@ -2,14 +2,18 @@
 """Grasp (Grasp of Knowledge) — Local web server (port 8765, LAN-enabled for iPhone QR)."""
 from __future__ import annotations
 
+import argparse
 import base64
 import json
 import mimetypes
 import os
 import re
+import secrets
 import shutil
+import threading
 import time
 import urllib.parse
+import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -19,6 +23,16 @@ import compiler
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 PORT = int(os.environ.get("GRASP_PORT", "8765"))
+CSRF_TOKEN = secrets.token_urlsafe(24)
+
+_JOBS_LOCK = threading.Lock()
+_JOBS: dict[str, dict] = {}
+_LOOPBACK_IPS = {"127.0.0.1", "::1"}
+_LOOPBACK_HOST_RE = re.compile(r"^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$", re.IGNORECASE)
+
+
+class PayloadTooLargeError(ValueError):
+    """Raised when an incoming HTTP JSON body exceeds the route's size cap."""
 
 
 def _sanitize_question(q: dict | None) -> dict | None:
@@ -117,6 +131,9 @@ def sanitize_lesson_for_client(lesson: dict) -> dict:
         if unlocked:
             entry["lesson_md"] = rm.get("lesson_md", "")
             entry["visual"] = rm.get("visual")
+            v_spec = compiler.validate_visual_spec(rm.get("visual_spec"))
+            if v_spec is not None:
+                entry["visual_spec"] = v_spec
             if rm.get("animation"):
                 entry["animation"] = rm.get("animation")
         if rm.get("rigor_label"):
@@ -182,10 +199,48 @@ class GraspHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _read_json(self) -> dict:
+    def _is_loopback_request(self) -> bool:
+        client_ip = (self.client_address[0] if self.client_address else "").strip()
+        if client_ip not in _LOOPBACK_IPS:
+            return False
+        host_hdr = (self.headers.get("Host") or "").strip()
+        if not host_hdr or not _LOOPBACK_HOST_RE.match(host_hdr):
+            return False
+        return True
+
+    def _require_loopback_csrf(self) -> bool:
+        if not self._is_loopback_request():
+            self._send_json({"error": "Configuration changes are restricted to localhost."}, 403)
+            return False
+        tok = (self.headers.get("X-Grasp-Token") or "").strip()
+        if not tok or not secrets.compare_digest(tok, CSRF_TOKEN):
+            self._send_json({"error": "Missing or invalid local session token. Reload the page and retry."}, 403)
+            return False
+        return True
+
+    def _send_index_html(self) -> None:
+        idx_path = STATIC_DIR / "index.html"
+        if not idx_path.exists():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        html = idx_path.read_text(encoding="utf-8")
+        if self._is_loopback_request():
+            meta = f'<meta name="grasp-token" content="{CSRF_TOKEN}">\n'
+            html = html.replace("</head>", meta + "</head>", 1)
+        data = html.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _read_json(self, max_bytes: int = 512 * 1024) -> dict:
         n = int(self.headers.get("Content-Length", "0"))
         if n <= 0:
             return {}
+        if n > max_bytes:
+            raise PayloadTooLargeError(f"Request body exceeds limit ({max_bytes // 1024} KB).")
         raw = self.rfile.read(n)
         return json.loads(raw.decode("utf-8"))
 
@@ -194,11 +249,11 @@ class GraspHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/" or path == "/index.html":
-            return self._send_file(STATIC_DIR / "index.html")
+            return self._send_index_html()
         if path.startswith("/static/"):
             rel = path[len("/static/"):]
             target = (STATIC_DIR / rel).resolve()
-            if str(target).startswith(str(STATIC_DIR.resolve())):
+            if target.is_relative_to(STATIC_DIR.resolve()):
                 return self._send_file(target)
             return self.send_error(403)
         if re.fullmatch(r"/m/[A-Za-z0-9_-]+", path):
@@ -209,15 +264,55 @@ class GraspHandler(BaseHTTPRequestHandler):
         if m_media:
             lid, kind, fname = m_media.groups()
             target = (compiler.DATA_DIR / lid / kind / fname).resolve()
-            if str(target).startswith(str(compiler.DATA_DIR.resolve())):
+            if target.is_relative_to(compiler.DATA_DIR.resolve()):
                 return self._send_file(target)
             return self.send_error(403)
 
         if path == "/api/config":
-            return self._send_json(compiler.get_provider_info())
+            info = compiler.get_provider_info()
+            info["can_edit_config"] = self._is_loopback_request()
+            return self._send_json(info)
+
+        m_job = re.fullmatch(r"/api/jobs/([A-Za-z0-9_-]+)", path)
+        if m_job:
+            jid = m_job.group(1)
+            with _JOBS_LOCK:
+                job = _JOBS.get(jid)
+                if not job:
+                    return self._send_json({"error": "Job not found."}, 404)
+                snap = {
+                    "job_id": job["job_id"],
+                    "kind": job["kind"],
+                    "status": job["status"],
+                    "stage": job["stage"],
+                    "stage_idx": job["stage_idx"],
+                    "stages": job["stages"],
+                    "elapsed_sec": round((job["finished_at"] or time.monotonic()) - job["started_at"], 1),
+                    "error": job["error"],
+                    "lesson": job["lesson"],
+                }
+            return self._send_json(snap)
 
         if path == "/api/lessons":
             return self._send_json({"lessons": compiler.list_lessons()})
+
+        m_exp = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/export", path)
+        if m_exp:
+            try:
+                lesson = compiler.load_lesson(m_exp.group(1))
+                pkg = compiler.export_lesson_curriculum(lesson)
+                raw = json.dumps(pkg, ensure_ascii=False, indent=2).encode("utf-8")
+                slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", lesson["id"]).strip("-") or "lesson"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="{slug}.grasp.json"')
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            except FileNotFoundError:
+                return self._send_json({"error": "Lesson not found."}, 404)
 
         m_les = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)", path)
         if m_les:
@@ -234,8 +329,184 @@ class GraspHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         try:
+            if path == "/api/config":
+                if not self._require_loopback_csrf():
+                    return
+                body = self._read_json(max_bytes=64 * 1024)
+                info = compiler.save_provider_config(body)
+                info["can_edit_config"] = True
+                return self._send_json(info)
+
+            if path == "/api/config/test":
+                if not self._require_loopback_csrf():
+                    return
+                self._read_json(max_bytes=64 * 1024)
+                return self._send_json(compiler.test_provider_connection())
+
+            if path == "/api/lessons/import":
+                body = self._read_json(max_bytes=2 * 1024 * 1024)
+                try:
+                    lesson = compiler.import_lesson_curriculum(body)
+                except ValueError as exc:
+                    return self._send_json({"error": str(exc)}, 400)
+                return self._send_json({
+                    "lesson": sanitize_lesson_for_client(lesson),
+                    "lessons": compiler.list_lessons(),
+                })
+
+            if path == "/api/jobs/compile-rooms":
+                body = self._read_json(max_bytes=30 * 1024 * 1024)
+                topic = str(body.get("topic", "")).strip()
+                source_text = str(body.get("source_text", "")).strip()
+                source_name = str(body.get("source_name", "")).strip()
+                level = str(body.get("level", "")).strip()
+                folder = str(body.get("vault_folder", "")).strip()
+                num_rooms = int(body.get("num_rooms", 4) or 4)
+                pdf_b64 = str(body.get("source_pdf_b64", "")).strip()
+                pdf_bytes = None
+                if pdf_b64:
+                    if "," in pdf_b64 and pdf_b64.startswith("data:"):
+                        pdf_b64 = pdf_b64.split(",", 1)[1]
+                    pdf_bytes = base64.b64decode(pdf_b64)
+                    if len(pdf_bytes) > 20 * 1024 * 1024:
+                        return self._send_json({"error": "PDF file exceeds the 20 MB limit."}, 400)
+                if not topic and not source_name:
+                    return self._send_json({"error": "Enter a topic or attach a source file."}, 400)
+                jid = f"job-{secrets.token_hex(6)}"
+                cancel_ev = threading.Event()
+                stages = [
+                    "Preparing source material",
+                    f"Compiling {max(2, min(6, num_rooms))} rooms, labs & Boss",
+                    "Validating rubrics & visual schemas",
+                    "Saving lesson",
+                ]
+                job_rec = {
+                    "job_id": jid,
+                    "kind": "rooms",
+                    "status": "running",
+                    "stage": stages[0],
+                    "stage_idx": 0,
+                    "stages": stages,
+                    "started_at": time.monotonic(),
+                    "finished_at": None,
+                    "error": "",
+                    "lesson": None,
+                    "cancel_event": cancel_ev,
+                }
+                with _JOBS_LOCK:
+                    _JOBS[jid] = job_rec
+
+                def _run_rooms() -> None:
+                    def _on_stage(msg: str, idx: int) -> None:
+                        with _JOBS_LOCK:
+                            job_rec["stage"] = msg
+                            job_rec["stage_idx"] = idx
+                    try:
+                        les = compiler.compile_room_lesson(
+                            topic=topic,
+                            source_text=source_text,
+                            source_name=source_name,
+                            source_pdf_bytes=pdf_bytes,
+                            num_rooms=num_rooms,
+                            level=level,
+                            vault_folder=folder,
+                            cancel_event=cancel_ev,
+                            on_stage=_on_stage,
+                        )
+                        with _JOBS_LOCK:
+                            job_rec["lesson"] = sanitize_lesson_for_client(les)
+                            job_rec["status"] = "done"
+                            job_rec["stage"] = "Complete"
+                            job_rec["stage_idx"] = len(stages)
+                            job_rec["finished_at"] = time.monotonic()
+                    except compiler.CompileCancelledError:
+                        with _JOBS_LOCK:
+                            job_rec["status"] = "cancelled"
+                            job_rec["error"] = "Compilation cancelled."
+                            job_rec["finished_at"] = time.monotonic()
+                    except Exception as exc:
+                        with _JOBS_LOCK:
+                            job_rec["status"] = "error"
+                            job_rec["error"] = str(exc)
+                            job_rec["finished_at"] = time.monotonic()
+
+                threading.Thread(target=_run_rooms, daemon=True).start()
+                return self._send_json({"job_id": jid, "stages": stages}, 202)
+
+            if path == "/api/jobs/compile-youtube":
+                body = self._read_json(max_bytes=64 * 1024)
+                url = str(body.get("url", "")).strip()
+                folder = str(body.get("vault_folder", "")).strip()
+                if not url:
+                    return self._send_json({"error": "YouTube URL cannot be empty."}, 400)
+                jid = f"job-{secrets.token_hex(6)}"
+                cancel_ev = threading.Event()
+                stages = [
+                    "Fetching metadata & transcript",
+                    "Compiling 4 Auto-Pause stops & Boss",
+                    "Auditing stop frames & saving",
+                ]
+                job_rec = {
+                    "job_id": jid,
+                    "kind": "youtube",
+                    "status": "running",
+                    "stage": stages[0],
+                    "stage_idx": 0,
+                    "stages": stages,
+                    "started_at": time.monotonic(),
+                    "finished_at": None,
+                    "error": "",
+                    "lesson": None,
+                    "cancel_event": cancel_ev,
+                }
+                with _JOBS_LOCK:
+                    _JOBS[jid] = job_rec
+
+                def _run_yt() -> None:
+                    def _on_stage(msg: str, idx: int) -> None:
+                        with _JOBS_LOCK:
+                            job_rec["stage"] = msg
+                            job_rec["stage_idx"] = idx
+                    try:
+                        les = compiler.compile_youtube_lesson(
+                            url, vault_folder=folder, cancel_event=cancel_ev, on_stage=_on_stage
+                        )
+                        with _JOBS_LOCK:
+                            job_rec["lesson"] = sanitize_lesson_for_client(les)
+                            job_rec["status"] = "done"
+                            job_rec["stage"] = "Complete"
+                            job_rec["stage_idx"] = len(stages)
+                            job_rec["finished_at"] = time.monotonic()
+                    except compiler.CompileCancelledError:
+                        with _JOBS_LOCK:
+                            job_rec["status"] = "cancelled"
+                            job_rec["error"] = "Compilation cancelled."
+                            job_rec["finished_at"] = time.monotonic()
+                    except Exception as exc:
+                        with _JOBS_LOCK:
+                            job_rec["status"] = "error"
+                            job_rec["error"] = str(exc)
+                            job_rec["finished_at"] = time.monotonic()
+
+                threading.Thread(target=_run_yt, daemon=True).start()
+                return self._send_json({"job_id": jid, "stages": stages}, 202)
+
+            m_jcancel = re.fullmatch(r"/api/jobs/([A-Za-z0-9_-]+)/cancel", path)
+            if m_jcancel:
+                jid = m_jcancel.group(1)
+                with _JOBS_LOCK:
+                    job = _JOBS.get(jid)
+                    if not job:
+                        return self._send_json({"error": "Job not found."}, 404)
+                    job["cancel_event"].set()
+                    if job["status"] == "running":
+                        job["status"] = "cancelled"
+                        job["error"] = "Compilation cancelled."
+                        job["finished_at"] = time.monotonic()
+                return self._send_json({"job_id": jid, "status": "cancelled"})
+
             if path == "/api/compile":
-                body = self._read_json()
+                body = self._read_json(max_bytes=64 * 1024)
                 url = str(body.get("url", "")).strip()
                 folder = str(body.get("vault_folder", "")).strip()
                 if not url:
@@ -244,7 +515,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                 return self._send_json(sanitize_lesson_for_client(lesson))
 
             if path == "/api/compile-rooms":
-                body = self._read_json()
+                body = self._read_json(max_bytes=30 * 1024 * 1024)
                 topic = str(body.get("topic", "")).strip()
                 source_text = str(body.get("source_text", "")).strip()
                 source_name = str(body.get("source_name", "")).strip()
@@ -271,6 +542,19 @@ class GraspHandler(BaseHTTPRequestHandler):
                     vault_folder=folder,
                 )
                 return self._send_json(sanitize_lesson_for_client(lesson))
+
+            m_reset_les = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/reset", path)
+            if m_reset_les:
+                lid = m_reset_les.group(1)
+                try:
+                    lesson = compiler.load_lesson(lid)
+                except FileNotFoundError:
+                    return self._send_json({"error": "Lesson not found."}, 404)
+                lesson = compiler.reset_lesson_state(lesson)
+                return self._send_json({
+                    "lesson": sanitize_lesson_for_client(lesson),
+                    "lessons": compiler.list_lessons(),
+                })
 
             m_del_les = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/delete", path)
             if m_del_les:
@@ -580,7 +864,7 @@ class GraspHandler(BaseHTTPRequestHandler):
             m_nb = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/notebook", path)
             if m_nb:
                 lesson = compiler.load_lesson(m_nb.group(1))
-                body = self._read_json()
+                body = self._read_json(max_bytes=30 * 1024 * 1024)
                 data_url = str(body.get("data_url", ""))
                 orig_name = str(body.get("filename", "page.jpg"))
                 m_b64 = re.match(r"^data:image/([a-zA-Z0-9+.-]+);base64,(.+)$", data_url, flags=re.DOTALL)
@@ -698,19 +982,41 @@ class GraspHandler(BaseHTTPRequestHandler):
                 return self._send_json({"committed": res, "state": st})
 
             self.send_error(404)
+        except PayloadTooLargeError as exc:
+            self._send_json({"error": str(exc)}, 413)
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, 400)
         except Exception as exc:
             self._send_json({"error": str(exc)}, 500)
 
 
 def main() -> None:
+    global PORT
+    parser = argparse.ArgumentParser(description="Grasp (Grasp of Knowledge) — Local active-recall learning server")
+    parser.add_argument("--port", type=int, default=PORT, help="Port to listen on (default: GRASP_PORT or 8765)")
+    parser.add_argument("--host", default="0.0.0.0", help="Bind host (default: 0.0.0.0 for LAN iPhone QR)")
+    parser.add_argument("--provider", default="", help="Override GRASP_PROVIDER (auto, claude-cli, openai, ollama, anthropic, gemini)")
+    parser.add_argument("--model", default="", help="Override GRASP_MODEL")
+    parser.add_argument("--open", action="store_true", help="Open Grasp in your default browser on startup")
+    args = parser.parse_args()
+
+    PORT = args.port
+    if args.provider:
+        os.environ["GRASP_PROVIDER"] = args.provider
+    if args.model:
+        os.environ["GRASP_MODEL"] = args.model
+
     seeded = compiler.seed_sample_lessons()
     info = compiler.get_provider_info()
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), GraspHandler)
+    server = ThreadingHTTPServer((args.host, PORT), GraspHandler)
     lan_ip = compiler.get_lan_ip()
-    print(f"Grasp running → http://127.0.0.1:{PORT}  (LAN/iPhone: http://{lan_ip}:{PORT})", flush=True)
+    local_url = f"http://127.0.0.1:{PORT}"
+    print(f"Grasp running → {local_url}  (LAN/iPhone: http://{lan_ip}:{PORT})", flush=True)
     print(f"LLM backend: {info['provider']}" + (f" ({info['model']})" if info["model"] else ""), flush=True)
     if seeded:
         print(f"Seeded sample lesson(s): {', '.join(seeded)}", flush=True)
+    if args.open:
+        threading.Timer(0.6, lambda: webbrowser.open(local_url)).start()
     server.serve_forever()
 
 

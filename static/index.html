@@ -38,6 +38,11 @@
           <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
           <span>Create new lesson</span>
         </button>
+        <button class="menu-cfg" id="openConfigBtn" type="button">
+          <span class="cfg-dot" id="menuCfgDot" aria-hidden="true"></span>
+          <span class="cfg-lbl" id="menuCfgLbl">LLM · Checking...</span>
+          <span class="cfg-act">Configure</span>
+        </button>
       </div>
     </div>
 
@@ -243,6 +248,11 @@
                       <span class="lab" id="rmVisTitle"></span>
                       <span class="rm-vis-num" id="rmVisNum"></span>
                     </div>
+                    <div class="rm-vis-predict" id="rmVisPredict" hidden>
+                      <span class="rm-vp-tag">PREDICT FIRST</span>
+                      <span class="rm-vp-txt" id="rmVisPredictTxt"></span>
+                    </div>
+                    <div class="rm-flow-stage" id="rmStageFlow" hidden></div>
                     <canvas id="rmCanvas" aria-label="Interactive concept visual"></canvas>
                     <div class="rm-vis-ctl">
                       <label class="lab" for="rmSlider" id="rmSliderLab"></label>
@@ -351,9 +361,15 @@
       <button class="qd-close" id="createClose" type="button" aria-label="Close">×</button>
     </div>
 
-    <div class="modal-tabs" id="createTabs" role="tablist" data-active="room">
-      <button type="button" class="mtab on" id="tabRoom" role="tab" aria-selected="true">Room Lesson (Topic / PDF)</button>
-      <button type="button" class="mtab" id="tabYt" role="tab" aria-selected="false">YouTube Lecture</button>
+    <div class="modal-tabs three" id="createTabs" role="tablist" data-active="room">
+      <button type="button" class="mtab on" id="tabRoom" role="tab" aria-selected="true">Room Lesson</button>
+      <button type="button" class="mtab" id="tabYt" role="tab" aria-selected="false">YouTube</button>
+      <button type="button" class="mtab" id="tabImport" role="tab" aria-selected="false">Import</button>
+    </div>
+
+    <div class="cfg-banner" id="createCfgBanner" hidden>
+      <span>No LLM backend configured yet.</span>
+      <button type="button" class="linkbtn inline" id="createCfgBtn">Configure LLM →</button>
     </div>
 
     <form id="roomCompileForm" class="mform" autocomplete="off">
@@ -386,6 +402,17 @@
         </div>
         <button class="pill" id="roomCompileGo" type="submit">Create Room Lesson</button>
       </div>
+      <div class="job-prog" id="roomJobProg" hidden>
+        <div class="job-top">
+          <span class="note busy" id="roomJobStage">Preparing...</span>
+          <span class="job-time" id="roomJobTime">0:00</span>
+        </div>
+        <div class="job-bar"><i id="roomJobBar"></i></div>
+        <div class="job-foot">
+          <span class="lab" id="roomJobStep">STEP 1/4</span>
+          <button type="button" class="ghost sm" id="roomJobCancel">Cancel</button>
+        </div>
+      </div>
       <p class="note" id="roomCompileNote" aria-live="polite"></p>
     </form>
 
@@ -398,10 +425,94 @@
       <div class="mform-foot right">
         <button class="pill" id="compileGo" type="submit">Compile YouTube Lecture</button>
       </div>
+      <div class="job-prog" id="ytJobProg" hidden>
+        <div class="job-top">
+          <span class="note busy" id="ytJobStage">Fetching transcript...</span>
+          <span class="job-time" id="ytJobTime">0:00</span>
+        </div>
+        <div class="job-bar"><i id="ytJobBar"></i></div>
+        <div class="job-foot">
+          <span class="lab" id="ytJobStep">STEP 1/3</span>
+          <button type="button" class="ghost sm" id="ytJobCancel">Cancel</button>
+        </div>
+      </div>
       <p class="note" id="compileNote" aria-live="polite"></p>
+    </form>
+
+    <form id="importForm" class="mform" hidden autocomplete="off">
+      <p class="quiet">Import a portable <code>.grasp.json</code> curriculum shared by a teammate or community pack. Imported lessons start with clean progress.</p>
+      <div class="mform-split">
+        <label class="mfile" id="importFileDrop">
+          <input id="importFile" type="file" accept=".json,.grasp.json,application/json">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 10.5V3.5M5.2 6L8 3.2 10.8 6M3 11v1.2A1.3 1.3 0 0 0 4.3 13.5h7.4a1.3 1.3 0 0 0 1.3-1.3V11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span id="importFileLbl">Choose or drop a .grasp.json file</span>
+        </label>
+        <button class="mfile-clr" id="importFileClear" type="button" hidden aria-label="Remove import file">×</button>
+      </div>
+      <div class="mform-foot right">
+        <button class="pill" id="importGo" type="submit" disabled>Import Lesson</button>
+      </div>
+      <p class="note" id="importNote" aria-live="polite"></p>
     </form>
   </div>
 </div>
+
+<!-- LLM Backend Configuration Modal -->
+<div class="modal" id="configModal" hidden role="dialog" aria-modal="true" aria-labelledby="configTitle">
+  <div class="modal-backdrop" id="configBackdrop"></div>
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2 class="modal-title" id="configTitle">LLM Backend</h2>
+      <button class="qd-close" id="configClose" type="button" aria-label="Close">×</button>
+    </div>
+
+    <div class="cfg-status-card" id="cfgStatusCard">
+      <div class="cfg-st-row">
+        <span class="lab">Active Backend</span>
+        <span class="cfg-st-val" id="cfgActiveVal">Checking...</span>
+      </div>
+      <p class="quiet" id="cfgReadOnlyMsg" hidden>Settings can only be edited from localhost (127.0.0.1).</p>
+    </div>
+
+    <form id="configForm" class="mform" autocomplete="off">
+      <div class="field">
+        <label for="cfgProvider">Provider</label>
+        <select id="cfgProvider">
+          <option value="auto">Auto-detect (Key → Claude CLI → Ollama)</option>
+          <option value="claude-cli">Claude Code CLI ($0 API cost)</option>
+          <option value="openai">OpenAI / OpenRouter / Groq / DeepSeek</option>
+          <option value="ollama">Local Ollama (Free &amp; Offline)</option>
+          <option value="anthropic">Anthropic API</option>
+          <option value="gemini">Google Gemini API</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="cfgModel">Model <span class="opt">(leave blank for default)</span></label>
+        <input id="cfgModel" type="text" placeholder="e.g. gpt-4o-mini, qwen2.5:14b, sonnet" autocomplete="off">
+      </div>
+      <div class="field" id="cfgBaseUrlWrap" hidden>
+        <label for="cfgBaseUrl">OpenAI-compatible Base URL <span class="opt">(optional)</span></label>
+        <input id="cfgBaseUrl" type="url" placeholder="https://api.openai.com/v1" autocomplete="off">
+      </div>
+      <div class="field" id="cfgOllamaWrap" hidden>
+        <label for="cfgOllamaHost">Ollama Host</label>
+        <input id="cfgOllamaHost" type="url" placeholder="http://127.0.0.1:11434" autocomplete="off">
+      </div>
+      <div class="field" id="cfgSecretWrap" hidden>
+        <label for="cfgSecret">API Key <span class="opt">(stored locally in .env, 0600)</span></label>
+        <input id="cfgSecret" type="password" placeholder="Paste key..." autocomplete="new-password">
+      </div>
+      <div class="mform-foot">
+        <button class="ghost" id="cfgTestBtn" type="button">Test Connection</button>
+        <button class="pill" id="cfgSaveBtn" type="submit">Save to .env</button>
+      </div>
+      <p class="note" id="cfgNote" aria-live="polite"></p>
+    </form>
+  </div>
+</div>
+
+<!-- Desktop Selection-to-Park Tooltip -->
+<button type="button" class="sel-park" id="selPark" hidden>Park selection <kbd>Q</kbd></button>
 
 <!-- Question Park & Discussion Drawer -->
 <div class="qd-backdrop" id="qdBackdrop" hidden></div>

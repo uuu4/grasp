@@ -6,7 +6,7 @@ Grasp is a local, zero-dependency, topic-agnostic **active-recall learning engin
 
 ![Grasp Demo — Closed-book gates, Manim animations, burned questions, fresh angles, interactive visuals, and 3-phase Bloom Boss](assets/demo.gif)
 
-Ships with a **built-in English sample lesson** (*MIT 6.S184 · Flow Matching & Diffusion*, complete with 3 reproducible Manim concept animations and interactive sliders) so you can run Grasp in **30 seconds** with zero setup. Works with **OpenAI, OpenRouter, Groq, DeepSeek, local Ollama, Claude Code CLI, Anthropic API, or Gemini API**.
+Ships with **two built-in English sample lessons** — *MIT 6.S184 · Flow Matching & Diffusion* (with 3 reproducible Manim animations + interactive labs) and *Operating Systems · Virtual Memory & Paging* (showcasing our topic-agnostic declarative lab engine) — so you can run Grasp in **30 seconds** with zero setup. Works with **OpenAI, OpenRouter, Groq, DeepSeek, local Ollama, Claude Code CLI, Anthropic API, or Gemini API**, with in-app diagnostics and `Test Connection`.
 
 ---
 
@@ -31,10 +31,10 @@ Ships with a **built-in English sample lesson** (*MIT 6.S184 · Flow Matching & 
 ```bash
 git clone https://github.com/uuu4/grasp.git
 cd grasp
-python3 server.py
+python3 server.py --open
 ```
 
-Open **http://127.0.0.1:8765**. On first launch, Grasp automatically seeds the built-in **Flow Matching & Diffusion** sample lesson (3 rooms with Manim animations, interactive labs, closed-book gates, and a 3-phase Bloom Boss) so you can explore immediately.
+Open **http://127.0.0.1:8765** *(optional CLI flags: `--port 8765`, `--provider ollama`, `--model ...`, `--open`)*. On first launch, Grasp automatically seeds both built-in English sample lessons (**Flow Matching & Diffusion** with Manim films, and **Virtual Memory & Paging** with declarative interactive labs). You can also inspect or configure your LLM backend directly inside the lesson menu (**Configure** → **Test Connection**, saved locally to `.env` with `0600` permissions, strictly restricted to localhost).
 
 ### Connect Any LLM Backend (`.env` or environment)
 
@@ -55,12 +55,14 @@ Override the model anytime with `GRASP_MODEL=...`. See [`.env.example`](.env.exa
 ## How It Works
 
 ### 1. Roguelike Room Mode (Any Topic, Notes, or PDF)
-- Enter any topic, paste lecture notes, or drop a `.pdf` / `.md` / `.txt` file to compile **3–6 progressive conceptual rooms** (works for CS, math, physics, biology, medicine, law, economics, history — in any language).
-- Each room teaches **intuition first, formalism second**, with KaTeX math, live interactive sliders, and optional Manim animations (`samples/manim_scenes.py`).
+- Enter any topic, paste lecture notes, or drop a `.pdf` / `.md` / `.txt` file to compile **3–6 progressive conceptual rooms** with live stage progress and real server-side cancellation (works for CS, math, physics, biology, medicine, law, economics, history — in any language).
+- Each room teaches **intuition first, formalism second**, with KaTeX math, live interactive labs (automatic declarative `stage_flow` pipelines and safe zero-`eval` `parametric_curve` plotters with mandatory **Predict First** prompts), and optional Manim animations (`samples/manim_scenes.py`).
+- Press `G` (or click **Hide →**) to collapse the Gate Exam panel for distraction-free reading, highlight any confusing sentence on desktop to **Park selection (`Q`)**, and type `$...$` in Gate/Boss answers for an automatic live KaTeX preview.
 - Click **Challenge Gate** to drop the closed-book frosted shutter over the lesson and defend the core mechanism in your own words.
 - A calibrated 10-point judge (**Intuition 4 + Domain Rigor Axis 4 + Clarity 2**, pass threshold `≥ 8/10`) scores mechanism over keyword parroting with strict single-axis penalties.
-- Score `< 8/10`? The question is **burned immediately**. Debrief your blind spot inline, then click **Draw Fresh Question (New Angle)** to face an unseen angle.
+- Score `< 8/10`? The question is **burned immediately**. Debrief your blind spot inline, then click **Draw Fresh Question →** to face an unseen angle.
 - Clear every room to unlock the **3-Phase Bloom Boss**.
+- Share any curriculum as a portable, clean **`.grasp.json`** (`format_version: 1`) from the lesson menu (**Export / Import / Reset / Delete**).
 
 ### 2. YouTube Lecture Mode
 - Paste any YouTube lecture URL *(requires `yt-dlp` and `ffmpeg`)* to compile **4 spoiler-audited Auto-Pause stops** + a **3-Phase Bloom Boss**.
@@ -77,11 +79,15 @@ Override the model anytime with `GRASP_MODEL=...`. See [`.env.example`](.env.exa
 
 Zero third-party Python dependencies. Pure stdlib server + vanilla JS frontend:
 
-- `server.py` — `ThreadingHTTPServer`, strict server-side room/stop/Boss gating, hidden rubric sanitization (never sent to DevTools), `/api/config`, and LAN mobile upload (`/m/<lesson_id>`).
-- `compiler.py` — Multi-provider stdlib LLM router (`claude-cli`, `openai`, `ollama`, `anthropic`, `gemini`), Room Mode & YouTube compilers, calibrated judge, fresh-angle generator, sample lesson seeder, and multimodal Markdown note synthesizer.
-- `samples/` — Bundled English sample lesson (`flow-matching-en/lesson.json`) and reproducible Manim Community script (`manim_scenes.py`) for the 3 concept films in `static/samples/flow-matching-en/`.
-- `static/` — Minimal Swiss dark architectural workspace (`Instrument Sans` + `IBM Plex Mono` + `Newsreader` + KaTeX + responsive mobile layout).
-- `tests/test_grasp.py` — Self-contained end-to-end backend, provider, and sample-asset test suite (no live LLM calls required).
+- `server.py` — `ThreadingHTTPServer`, strict server-side room/stop/Boss gating, hidden rubric sanitization, per-route body caps, localhost + Host + CSRF-guarded `/api/config` & `/api/config/test`, background compile jobs with real cancel (`/api/jobs/*`), portable `.grasp.json` export/import, and LAN mobile upload (`/m/<lesson_id>`).
+- `compiler.py` — Multi-provider stdlib LLM router (`claude-cli`, `openai`, `ollama`, `anthropic`, `gemini`), LaTeX-safe JSON extraction + fallback repair ladder, atomic locked `lesson.json` writes, declarative `visual_spec` validator + safe ASCII math parser, Room Mode & YouTube compilers, calibrated judge, sample seeder, and multimodal Markdown note synthesizer.
+- `samples/` — Two bundled English samples (`flow-matching-en` with reproducible Manim scripts in `manim_scenes.py`, and `virtual-memory-en` authored in the declarative `visual_spec` format as a golden systems fixture).
+- `static/` — Minimal Swiss dark architectural workspace (`Instrument Sans` + `IBM Plex Mono` + `Newsreader` + KaTeX + responsive desktop/tablet/mobile layout + unified Swiss `mobile.html`).
+- `tests/test_grasp.py` — Self-contained end-to-end backend, security, provider, visual-validator, job-cancel, and import/export test suite (no live LLM calls required).
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).
 
 ## Tests
 

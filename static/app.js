@@ -15,8 +15,15 @@ function fmt(sec) {
   var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
   return h ? h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') : m + ':' + String(s).padStart(2, '0');
 }
+var GRASP_TOKEN = (function () {
+  var m = document.querySelector('meta[name="grasp-token"]');
+  return m ? m.getAttribute('content') || '' : '';
+})();
 function api(path, body) {
-  var opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  var headers = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (GRASP_TOKEN && body !== undefined) headers['X-Grasp-Token'] = GRASP_TOKEN;
+  var opt = body === undefined ? {} : { method: 'POST', headers: headers, body: JSON.stringify(body) };
   return fetch(path, opt).then(function (r) {
     return r.json().catch(function () { return null; }).then(function (d) {
       if (!r.ok) throw new Error((d && d.error) || ('Error ' + r.status));
@@ -115,7 +122,10 @@ function flushMath() {
             { left: '\\(', right: '\\)', display: false },
             { left: '$', right: '$', display: false }
           ],
-          throwOnError: false
+          throwOnError: false,
+          trust: false,
+          maxExpand: 200,
+          maxSize: 100
         });
       } catch (e) { /* KaTeX hatası ham metni bozmaz */ }
     });
@@ -129,6 +139,37 @@ function setRich(el, md, opts) {
   el.innerHTML = mdToHtml(md, opts);
   renderMath(el);
 }
+function hasClosedMathExpr(txt) {
+  if (!txt) return false;
+  if (/\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)/.test(txt)) return true;
+  // Match $...$ only when content looks like math (avoids "$5 vs $10" currency false positives)
+  var re = /\$(?!\s)([^$\n]{1,180}?)(?<!\s)\$/g, m;
+  while ((m = re.exec(txt)) !== null) {
+    var inner = m[1];
+    if (/[\\^_=+\-*/<>(){}]/.test(inner) || /^[a-zA-Z]$/.test(inner.trim())) return true;
+  }
+  return false;
+}
+function attachMathPreview(ta) {
+  if (!ta || !ta.parentNode) return;
+  var box = document.createElement('div');
+  box.className = 'math-prev';
+  box.hidden = true;
+  box.innerHTML = '<span class="math-prev-tag">Math Preview</span><div class="rich math-prev-body"></div>';
+  var bodyEl = box.querySelector('.math-prev-body');
+  ta.parentNode.insertBefore(box, ta.nextSibling);
+  var timer = null;
+  function update() {
+    var v = ta.value || '';
+    if (!hasClosedMathExpr(v)) { box.hidden = true; return; }
+    box.hidden = false;
+    setRich(bodyEl, v);
+  }
+  ta.addEventListener('input', function () {
+    clearTimeout(timer);
+    timer = setTimeout(update, 150);
+  });
+}
 window.addEventListener('load', function () { setTimeout(flushMath, 50); });
 
 /* ---------- durum ---------- */
@@ -139,9 +180,10 @@ var ICONS = {
   check: '<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.6 7.3L5.6 10.3 11.4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   dot: '<svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><circle cx="5" cy="5" r="3.6" fill="currentColor"/></svg>'
 };
-var modalTriggerEl = null, qTriggerEl = null;
+var modalTriggerEl = null, qTriggerEl = null, cfgTriggerEl = null;
+var cfgState = { provider: 'auto', configured_provider: 'auto', model: '', configured: true, can_edit_config: false, has_key: false, base_url: '', ollama_host: 'http://127.0.0.1:11434' };
 var view = 'watch';
-var activeRoomId = null, selectedBurnedId = null, roomBusy = false, roomVisKind = null, roomAnimSrc = null, roomVisMode = 'anim';
+var activeRoomId = null, selectedBurnedId = null, roomBusy = false, roomVisKind = null, roomVisSpec = null, roomAnimSrc = null, roomVisMode = 'anim';
 var gateCollapsed = false;
 try { gateCollapsed = localStorage.getItem('grasp.gateCollapsed') === '1'; } catch (e) { /* yok */ }
 var lastRenderedRoomId = null, lastGateSig = '', justEvalRoom = null, justUnlockedRoomId = null;
@@ -243,7 +285,25 @@ function demoLesson() {
 }
 
 /* ---------- açılış ---------- */
+function loadConfig() {
+  return api('/api/config').then(function (d) {
+    if (d) cfgState = d;
+    renderConfigBadge();
+    return cfgState;
+  }).catch(function () { return cfgState; });
+}
+function renderConfigBadge() {
+  var dot = $('menuCfgDot'), lbl = $('menuCfgLbl'), ban = $('createCfgBanner');
+  if (dot) dot.classList.toggle('ok', !!cfgState.configured);
+  if (lbl) {
+    lbl.textContent = cfgState.configured
+      ? ('LLM · ' + cfgState.provider + (cfgState.model ? (' (' + cfgState.model + ')') : ''))
+      : 'LLM · Not configured';
+  }
+  if (ban) ban.hidden = !!cfgState.configured;
+}
 function init() {
+  loadConfig();
   api('/api/lessons').then(function (d) { return d.lessons || []; }, function () { return []; }).then(function (ls) {
     lessons = ls;
     renderMenu();
@@ -288,7 +348,7 @@ function setLesson(d) {
   selected = new Set(S.frames.map(function (f) { return f.filename; }));
   draft = S.vault_draft || null;
   pauseOpen = false; pauseStop = null; finishing = false; activeQid = null;
-  selectedBurnedId = null; roomBusy = false; roomVisKind = null; roomAnimSrc = null; roomVisMode = 'anim';
+  selectedBurnedId = null; roomBusy = false; roomVisKind = null; roomVisSpec = null; roomAnimSrc = null; roomVisMode = 'anim';
   lastRenderedRoomId = null; lastGateSig = ''; justEvalRoom = null; justUnlockedRoomId = null;
   if (roomVisRaf) { cancelAnimationFrame(roomVisRaf); roomVisRaf = null; }
   $('pausePanel').hidden = true;
@@ -325,13 +385,82 @@ function renderMenu() {
     var li = document.createElement('li');
     var b = document.createElement('button');
     b.type = 'button';
-    if (L && l.id === L.id) b.className = 'on';
+    b.className = 'menu-item' + (L && l.id === L.id ? ' on' : '');
     var badge = l.boss_defeated ? 'mastered'
       : l.mode === 'rooms' ? ((l.rooms_cleared || 0) + '/' + (l.rooms_total || 0) + ' rooms')
       : (l.stops_passed + '/' + l.stops_total);
-    b.innerHTML = '<span>' + esc(l.short_name || l.title) + '</span><small>' + esc(badge) + '</small>';
+    var gapHtml = '';
+    if (l.open_gaps_count > 0 && !l.boss_defeated) {
+      var tip = (l.open_gaps || []).join(' · ');
+      gapHtml = '<span class="mi-gap" title="' + esc(tip) + '">' + l.open_gaps_count + (l.open_gaps_count === 1 ? ' open gap' : ' open gaps') + '</span>';
+    }
+    b.innerHTML = '<span class="mi-left"><span class="mi-name">' + esc(l.short_name || l.title) + '</span>' + gapHtml + '</span><small>' + esc(badge) + '</small>';
     b.onclick = function () { closeMenu(); if (!L || l.id !== L.id) openLesson(l.id); };
     li.appendChild(b);
+
+    var acts = document.createElement('div');
+    acts.className = 'menu-acts';
+
+    var expBtn = document.createElement('button');
+    expBtn.type = 'button'; expBtn.className = 'menu-act'; expBtn.title = 'Export .grasp.json'; expBtn.setAttribute('aria-label', 'Export ' + (l.short_name || l.title));
+    expBtn.textContent = '↓';
+    expBtn.onclick = function (e) {
+      e.stopPropagation();
+      var a = document.createElement('a');
+      a.href = '/api/lessons/' + encodeURIComponent(l.id) + '/export';
+      a.download = l.id + '.grasp.json';
+      document.body.appendChild(a); a.click(); a.remove();
+      toast('Exporting ' + (l.short_name || l.title) + '.grasp.json');
+    };
+    acts.appendChild(expBtn);
+
+    var rstBtn = document.createElement('button');
+    rstBtn.type = 'button'; rstBtn.className = 'menu-act'; rstBtn.title = 'Reset progress'; rstBtn.setAttribute('aria-label', 'Reset progress for ' + (l.short_name || l.title));
+    rstBtn.textContent = '↺';
+    var rstArmed = false, rstT = null;
+    rstBtn.onclick = function (e) {
+      e.stopPropagation();
+      if (!rstArmed) {
+        rstArmed = true; rstBtn.classList.add('confirm'); rstBtn.textContent = 'Reset?';
+        rstT = setTimeout(function () { rstArmed = false; rstBtn.classList.remove('confirm'); rstBtn.textContent = '↺'; }, 2800);
+        return;
+      }
+      clearTimeout(rstT);
+      api('/api/lessons/' + encodeURIComponent(l.id) + '/reset', {}).then(function (res) {
+        lessons = res.lessons || lessons;
+        renderMenu();
+        if (L && L.id === l.id && res.lesson) setLesson(res.lesson);
+        toast('Progress reset');
+      }).catch(function (err) { toast(err.message); });
+    };
+    acts.appendChild(rstBtn);
+
+    var delBtn = document.createElement('button');
+    delBtn.type = 'button'; delBtn.className = 'menu-act'; delBtn.title = 'Delete lesson'; delBtn.setAttribute('aria-label', 'Delete ' + (l.short_name || l.title));
+    delBtn.textContent = '×';
+    var delArmed = false, delT = null;
+    delBtn.onclick = function (e) {
+      e.stopPropagation();
+      if (!delArmed) {
+        delArmed = true; delBtn.classList.add('confirm'); delBtn.textContent = 'Del?';
+        delT = setTimeout(function () { delArmed = false; delBtn.classList.remove('confirm'); delBtn.textContent = '×'; }, 2800);
+        return;
+      }
+      clearTimeout(delT);
+      api('/api/lessons/' + encodeURIComponent(l.id) + '/delete', {}).then(function (res) {
+        lessons = res.lessons || [];
+        renderMenu();
+        toast('Lesson deleted');
+        if (L && L.id === l.id) {
+          L = null;
+          if (lessons.length) openLesson(lessons[0].id);
+          else { closeMenu(); showEmpty(); }
+        }
+      }).catch(function (err) { toast(err.message); });
+    };
+    acts.appendChild(delBtn);
+
+    li.appendChild(acts);
     ul.appendChild(li);
   });
 }
@@ -368,15 +497,19 @@ function handleRoomFile(f) {
   }
 }
 function setCreateTab(which) {
-  var isRoom = which !== 'yt';
-  if ($('createTabs')) $('createTabs').setAttribute('data-active', isRoom ? 'room' : 'yt');
-  $('tabRoom').classList.toggle('on', isRoom);
-  $('tabRoom').setAttribute('aria-selected', String(isRoom));
-  $('tabYt').classList.toggle('on', !isRoom);
-  $('tabYt').setAttribute('aria-selected', String(!isRoom));
-  $('roomCompileForm').hidden = !isRoom;
-  $('compileForm').hidden = isRoom;
-  setTimeout(function () { (isRoom ? $('roomTopic') : $('compileUrl')).focus(); }, 20);
+  var tab = (which === 'yt' || which === 'import') ? which : 'room';
+  if ($('createTabs')) $('createTabs').setAttribute('data-active', tab);
+  if ($('tabRoom')) { $('tabRoom').classList.toggle('on', tab === 'room'); $('tabRoom').setAttribute('aria-selected', String(tab === 'room')); }
+  if ($('tabYt')) { $('tabYt').classList.toggle('on', tab === 'yt'); $('tabYt').setAttribute('aria-selected', String(tab === 'yt')); }
+  if ($('tabImport')) { $('tabImport').classList.toggle('on', tab === 'import'); $('tabImport').setAttribute('aria-selected', String(tab === 'import')); }
+  $('roomCompileForm').hidden = tab !== 'room';
+  $('compileForm').hidden = tab !== 'yt';
+  if ($('importForm')) $('importForm').hidden = tab !== 'import';
+  if ($('createCfgBanner')) $('createCfgBanner').hidden = !!cfgState.configured || tab === 'import';
+  setTimeout(function () {
+    var target = tab === 'room' ? $('roomTopic') : tab === 'yt' ? $('compileUrl') : $('importGo');
+    if (target && !target.disabled) target.focus();
+  }, 20);
 }
 function openCreateModal(which, triggerEl) {
   closeMenu();
@@ -401,6 +534,223 @@ if ($('createClose')) $('createClose').onclick = closeCreateModal;
 if ($('createBackdrop')) $('createBackdrop').onclick = closeCreateModal;
 if ($('tabRoom')) $('tabRoom').onclick = function () { setCreateTab('room'); };
 if ($('tabYt')) $('tabYt').onclick = function () { setCreateTab('yt'); };
+if ($('tabImport')) $('tabImport').onclick = function () { setCreateTab('import'); };
+if ($('createCfgBtn')) $('createCfgBtn').onclick = function () { closeCreateModal(); openConfigModal($('brandBtn')); };
+
+/* ---------- LLM Config Modal (C) ---------- */
+function syncConfigFields() {
+  var prov = $('cfgProvider') ? $('cfgProvider').value : 'auto';
+  if ($('cfgBaseUrlWrap')) $('cfgBaseUrlWrap').hidden = prov !== 'openai';
+  if ($('cfgOllamaWrap')) $('cfgOllamaWrap').hidden = prov !== 'ollama';
+  if ($('cfgSecretWrap')) $('cfgSecretWrap').hidden = (prov !== 'openai' && prov !== 'anthropic' && prov !== 'gemini');
+  if ($('cfgSecret')) {
+    $('cfgSecret').value = '';
+    $('cfgSecret').placeholder = (cfgState.has_key && cfgState.provider === prov)
+      ? 'Saved locally — paste new key to replace'
+      : 'Paste API key...';
+  }
+}
+function openConfigModal(triggerEl) {
+  closeMenu();
+  cfgTriggerEl = triggerEl || document.activeElement;
+  openSurface($('configModal'));
+  if ($('cfgNote')) { $('cfgNote').className = 'note'; $('cfgNote').textContent = ''; }
+  loadConfig().then(function () {
+    if ($('cfgActiveVal')) {
+      $('cfgActiveVal').textContent = cfgState.configured
+        ? (cfgState.provider + (cfgState.model ? (' · ' + cfgState.model) : ''))
+        : 'Not configured';
+    }
+    var canEdit = !!cfgState.can_edit_config;
+    if ($('cfgReadOnlyMsg')) $('cfgReadOnlyMsg').hidden = canEdit;
+    if ($('cfgProvider')) $('cfgProvider').value = cfgState.configured_provider || 'auto';
+    if ($('cfgModel')) $('cfgModel').value = cfgState.model && cfgState.configured_provider !== 'auto' ? cfgState.model : '';
+    if ($('cfgBaseUrl')) $('cfgBaseUrl').value = cfgState.base_url || '';
+    if ($('cfgOllamaHost')) $('cfgOllamaHost').value = cfgState.ollama_host || 'http://127.0.0.1:11434';
+    ['cfgProvider', 'cfgModel', 'cfgBaseUrl', 'cfgOllamaHost', 'cfgSecret', 'cfgSaveBtn', 'cfgTestBtn'].forEach(function (id) {
+      if ($(id)) $(id).disabled = !canEdit;
+    });
+    syncConfigFields();
+  });
+}
+function closeConfigModal() {
+  if (!$('configModal') || $('configModal').hidden) return;
+  closeSurface($('configModal'), 240);
+  var back = cfgTriggerEl;
+  cfgTriggerEl = null;
+  if (back && typeof back.focus === 'function') {
+    requestAnimationFrame(function () { try { back.focus(); } catch (e) { /* yok */ } });
+  }
+}
+if ($('openConfigBtn')) $('openConfigBtn').onclick = function () { openConfigModal($('brandBtn')); };
+if ($('configClose')) $('configClose').onclick = closeConfigModal;
+if ($('configBackdrop')) $('configBackdrop').onclick = closeConfigModal;
+if ($('cfgProvider')) $('cfgProvider').onchange = syncConfigFields;
+if ($('cfgTestBtn')) $('cfgTestBtn').onclick = function () {
+  var btn = this, note = $('cfgNote');
+  btn.disabled = true;
+  note.className = 'note busy'; note.textContent = 'Pinging LLM backend...';
+  api('/api/config/test', {}).then(function (r) {
+    note.className = 'note';
+    note.textContent = r.ok
+      ? ('OK · ' + r.provider + (r.model ? (' (' + r.model + ')') : '') + ' · ' + r.latency_ms + ' ms')
+      : ('Failed: ' + (r.error || 'Unknown error'));
+  }).catch(function (err) {
+    note.className = 'note'; note.textContent = err.message;
+  }).then(function () { btn.disabled = !cfgState.can_edit_config; });
+};
+if ($('configForm')) $('configForm').onsubmit = function (e) {
+  e.preventDefault();
+  var note = $('cfgNote'), saveBtn = $('cfgSaveBtn');
+  saveBtn.disabled = true;
+  note.className = 'note busy'; note.textContent = 'Saving to local .env (0600)...';
+  var payload = {
+    provider: $('cfgProvider').value,
+    model: $('cfgModel').value.trim(),
+    base_url: $('cfgBaseUrl').value.trim(),
+    ollama_host: $('cfgOllamaHost').value.trim(),
+    secret: $('cfgSecret').value.trim()
+  };
+  api('/api/config', payload).then(function (d) {
+    cfgState = d;
+    renderConfigBadge();
+    if ($('cfgActiveVal')) {
+      $('cfgActiveVal').textContent = cfgState.configured
+        ? (cfgState.provider + (cfgState.model ? (' · ' + cfgState.model) : ''))
+        : 'Not configured';
+    }
+    if ($('cfgSecret')) $('cfgSecret').value = '';
+    syncConfigFields();
+    note.className = 'note'; note.textContent = 'Saved locally. Active: ' + cfgState.provider + (cfgState.model ? (' · ' + cfgState.model) : '');
+    toast('LLM backend updated');
+    if (view === 'rooms' && L) renderRooms();
+  }).catch(function (err) {
+    note.className = 'note'; note.textContent = err.message;
+  }).then(function () { saveBtn.disabled = !cfgState.can_edit_config; });
+};
+
+/* ---------- Import .grasp.json (E) ---------- */
+var pendingImportObj = null;
+function resetImportFile() {
+  pendingImportObj = null;
+  if ($('importFile')) $('importFile').value = '';
+  if ($('importFileLbl')) $('importFileLbl').textContent = 'Choose or drop a .grasp.json file';
+  if ($('importFileClear')) $('importFileClear').hidden = true;
+  if ($('importGo')) $('importGo').disabled = true;
+  if ($('importNote')) $('importNote').textContent = '';
+}
+function handleImportFile(f) {
+  if (!f) { resetImportFile(); return; }
+  $('importFileLbl').textContent = f.name;
+  if ($('importFileClear')) $('importFileClear').hidden = false;
+  var fr = new FileReader();
+  fr.onload = function () {
+    try {
+      var obj = JSON.parse(String(fr.result || ''));
+      if (!obj || obj.format_version !== 1 || !obj.lesson) throw new Error('Expected a valid .grasp.json (format_version: 1).');
+      pendingImportObj = obj;
+      $('importGo').disabled = false;
+      $('importNote').textContent = 'Ready: ' + (obj.lesson.title || f.name);
+    } catch (err) {
+      pendingImportObj = null;
+      $('importGo').disabled = true;
+      $('importNote').textContent = err.message;
+    }
+  };
+  fr.readAsText(f);
+}
+if ($('importFile')) $('importFile').onchange = function () { handleImportFile(this.files && this.files[0]); };
+if ($('importFileClear')) $('importFileClear').onclick = resetImportFile;
+if ($('importFileDrop')) {
+  ['dragover', 'dragleave', 'drop'].forEach(function (ev) {
+    $('importFileDrop').addEventListener(ev, function (e) {
+      e.preventDefault();
+      this.classList.toggle('over', ev === 'dragover');
+      if (ev === 'drop' && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+        handleImportFile(e.dataTransfer.files[0]);
+      }
+    });
+  });
+}
+if ($('importForm')) $('importForm').onsubmit = function (e) {
+  e.preventDefault();
+  if (!pendingImportObj) return;
+  $('importGo').disabled = true;
+  $('importNote').className = 'note busy';
+  $('importNote').textContent = 'Validating & importing curriculum...';
+  api('/api/lessons/import', pendingImportObj).then(function (res) {
+    $('importNote').className = 'note';
+    resetImportFile();
+    closeCreateModal();
+    if (res.lessons) lessons = res.lessons;
+    if (res.lesson) setLesson(res.lesson);
+    toast('Lesson imported');
+  }).catch(function (err) {
+    $('importNote').className = 'note';
+    $('importNote').textContent = err.message;
+    $('importGo').disabled = false;
+  });
+};
+
+/* ---------- Background Compile Job Polling & Cancel (G-lite) ---------- */
+var activeJob = { id: null, timer: null };
+function stopJobPoll() {
+  if (activeJob.timer) { clearInterval(activeJob.timer); activeJob.timer = null; }
+  activeJob.id = null;
+}
+function runCompileJob(endpoint, payload, ui, onDone) {
+  stopJobPoll();
+  var goBtn = $(ui.go), prog = $(ui.prog), stageEl = $(ui.stage), timeEl = $(ui.time), barEl = $(ui.bar), stepEl = $(ui.step), cancelBtn = $(ui.cancel), noteEl = $(ui.note);
+  goBtn.disabled = true;
+  noteEl.className = 'note'; noteEl.textContent = '';
+  prog.hidden = false;
+  stageEl.textContent = 'Starting job...';
+  timeEl.textContent = '0:00';
+  barEl.style.transform = 'scaleX(0.08)';
+  cancelBtn.disabled = false;
+
+  api(endpoint, payload).then(function (startRes) {
+    var jid = startRes.job_id;
+    activeJob.id = jid;
+    cancelBtn.onclick = function () {
+      cancelBtn.disabled = true;
+      stageEl.textContent = 'Cancelling...';
+      api('/api/jobs/' + encodeURIComponent(jid) + '/cancel', {}).catch(function () {});
+    };
+    activeJob.timer = setInterval(function () {
+      api('/api/jobs/' + encodeURIComponent(jid)).then(function (st) {
+        var total = (st.stages && st.stages.length) || 3;
+        var idx = Math.min(total, st.stage_idx || 0);
+        stageEl.textContent = st.stage || 'Working...';
+        timeEl.textContent = fmt(st.elapsed_sec || 0);
+        stepEl.textContent = 'STEP ' + Math.min(total, idx + 1) + '/' + total;
+        var frac = st.status === 'done' ? 1 : Math.min(0.92, (idx + 0.35) / total);
+        barEl.style.transform = 'scaleX(' + frac.toFixed(3) + ')';
+
+        if (st.status === 'done' && st.lesson) {
+          stopJobPoll();
+          prog.hidden = true;
+          goBtn.disabled = false;
+          onDone(st.lesson);
+        } else if (st.status === 'cancelled' || st.status === 'error') {
+          stopJobPoll();
+          prog.hidden = true;
+          goBtn.disabled = false;
+          noteEl.textContent = st.error || (st.status === 'cancelled' ? 'Compilation cancelled.' : 'Compilation failed.');
+        }
+      }).catch(function (err) {
+        stopJobPoll();
+        prog.hidden = true;
+        goBtn.disabled = false;
+        noteEl.textContent = err.message;
+      });
+    }, 550);
+  }).catch(function (err) {
+    prog.hidden = true;
+    goBtn.disabled = false;
+    noteEl.textContent = err.message;
+  });
+}
 if ($('roomCountSeg')) {
   [].forEach.call($('roomCountSeg').children, function (b, idx) {
     b.onclick = function () {
@@ -433,41 +783,37 @@ if ($('roomCompileForm')) $('roomCompileForm').onsubmit = function (e) {
     $('roomTopic').focus();
     return;
   }
-  var note = $('roomCompileNote');
-  $('roomCompileGo').disabled = true;
-  note.className = 'note busy';
-  note.textContent = 'Compiling rooms and 3-phase Bloom Boss — this may take 1–2 minutes...';
-  api('/api/compile-rooms', {
+  runCompileJob('/api/jobs/compile-rooms', {
     topic: topic,
     source_text: srcText,
     source_name: roomPendingFile.name,
     source_pdf_b64: roomPendingFile.pdf_b64,
     num_rooms: parseInt($('roomCount').value, 10) || 4
-  }).then(function (d) {
-    note.className = 'note'; note.textContent = '';
+  }, {
+    go: 'roomCompileGo', prog: 'roomJobProg', stage: 'roomJobStage',
+    time: 'roomJobTime', bar: 'roomJobBar', step: 'roomJobStep',
+    cancel: 'roomJobCancel', note: 'roomCompileNote'
+  }, function (d) {
     $('roomTopic').value = ''; $('roomSource').value = ''; resetRoomFile();
     closeCreateModal();
-    return api('/api/lessons').then(function (r) { lessons = r.lessons || []; }, function () { }).then(function () { setLesson(d); });
-  }).catch(function (err) {
-    note.className = 'note'; note.textContent = err.message;
-  }).then(function () { $('roomCompileGo').disabled = false; });
+    api('/api/lessons').then(function (r) { lessons = r.lessons || []; }, function () { }).then(function () { setLesson(d); });
+    toast('Room lesson compiled');
+  });
 };
 $('compileForm').onsubmit = function (e) {
   e.preventDefault();
   var url = $('compileUrl').value.trim();
   if (!url) { $('compileNote').textContent = 'Paste a YouTube lecture URL.'; $('compileUrl').focus(); return; }
-  var note = $('compileNote');
-  $('compileGo').disabled = true;
-  note.className = 'note busy';
-  note.textContent = 'Fetching transcript, stops, and Bloom Boss...';
-  api('/api/compile', { url: url }).then(function (d) {
-    note.className = 'note'; note.textContent = '';
+  runCompileJob('/api/jobs/compile-youtube', { url: url }, {
+    go: 'compileGo', prog: 'ytJobProg', stage: 'ytJobStage',
+    time: 'ytJobTime', bar: 'ytJobBar', step: 'ytJobStep',
+    cancel: 'ytJobCancel', note: 'compileNote'
+  }, function (d) {
     $('compileUrl').value = '';
     closeCreateModal();
-    return api('/api/lessons').then(function (r) { lessons = r.lessons || []; }, function () { }).then(function () { setLesson(d); });
-  }).catch(function (err) {
-    note.className = 'note'; note.textContent = err.message;
-  }).then(function () { $('compileGo').disabled = false; });
+    api('/api/lessons').then(function (r) { lessons = r.lessons || []; }, function () { }).then(function () { setLesson(d); });
+    toast('YouTube lecture compiled');
+  });
 };
 
 /* ---------- görünüm ---------- */
@@ -1134,7 +1480,7 @@ function renderRooms() {
     if (gt) { gt.classList.remove('entering'); void gt.offsetWidth; gt.classList.add('entering'); }
   }
 
-  setupRoomVisual(room.visual || null, room.animation || null, blinded);
+  setupRoomVisual(room.visual || null, room.animation || null, blinded, room.visual_spec || null);
   renderRoomGate(room, rp, thr);
   justEvalRoom = null;
   justUnlockedRoomId = null;
@@ -1149,7 +1495,7 @@ function setGateCollapsed(collapsed) {
   var gridEl = document.querySelector('.rm-grid');
   if (gridEl) gridEl.classList.toggle('gate-collapsed', gateCollapsed);
   if ($('rmGateShow')) $('rmGateShow').hidden = !gateCollapsed;
-  if (roomVisMode === 'lab' && roomVisKind) {
+  if (roomVisMode === 'lab' && (roomVisKind || (roomVisSpec && roomVisSpec.kind === 'parametric_curve'))) {
     setTimeout(function () { drawRoomVisual(roomVisVal); }, 360);
     requestAnimationFrame(function () { drawRoomVisual(roomVisVal); });
   }
@@ -1295,6 +1641,7 @@ function renderRoomGate(room, rp, thr) {
     var subBtn = form.querySelector('button[type=submit]');
     var note = form.querySelector('.note');
     ta.placeholder = aq.placeholder || 'Explain the mechanism and reasoning in your own words...';
+    attachMathPreview(ta);
     ta.oninput = function () { subBtn.disabled = roomBusy || ta.value.trim().length < 10; };
     ta.onkeydown = function (e) {
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); form.requestSubmit(); }
@@ -1472,6 +1819,14 @@ function renderRoomGate(room, rp, thr) {
     '<li><em>/03</em><span>Misses <b>burn</b> the question; debrief your gap and draw a fresh angle.</span></li>';
   body.appendChild(rules);
 
+  if (!cfgState.configured) {
+    var warn = document.createElement('div');
+    warn.className = 'cfg-banner';
+    warn.innerHTML = '<span>No LLM backend configured for grading.</span><button type="button" class="linkbtn inline">Configure →</button>';
+    warn.querySelector('button').onclick = function () { openConfigModal(this); };
+    body.appendChild(warn);
+  }
+
   var startBtn = document.createElement('button');
   startBtn.type = 'button';
   startBtn.className = 'pill';
@@ -1533,9 +1888,268 @@ var KNOWN_VISUALS = {
   ou_equilibrium: true
 };
 
+/* Zero-eval safe ASCII math expression evaluator (mirrors compiler.eval_safe_math_expr) */
+var SAFE_MATH_FUNCS = {
+  sin: [1, Math.sin],
+  cos: [1, Math.cos],
+  tan: [1, Math.tan],
+  exp: [1, function (v) { return Math.exp(Math.max(-60, Math.min(60, v))); }],
+  log: [1, function (v) { return v > 0 ? Math.log(v) : NaN; }],
+  ln: [1, function (v) { return v > 0 ? Math.log(v) : NaN; }],
+  sqrt: [1, function (v) { return v >= 0 ? Math.sqrt(v) : NaN; }],
+  abs: [1, Math.abs],
+  min: [2, Math.min],
+  max: [2, Math.max],
+  pow: [2, function (a, b) { return Math.pow(a, Math.max(-50, Math.min(50, b))); }],
+  clamp: [3, function (v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }]
+};
+function tokenizeMathExpr(expr) {
+  if (typeof expr !== 'string' || !expr || expr.length > 120) return null;
+  var toks = [], pos = 0, re = /\s*(?:(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|([a-zA-Z_][a-zA-Z0-9_]*)|([+\-*/^(),]))/y;
+  while (pos < expr.length) {
+    re.lastIndex = pos;
+    var m = re.exec(expr);
+    if (!m) return null;
+    pos = re.lastIndex;
+    if (m[1] !== undefined) toks.push(['num', parseFloat(m[1])]);
+    else if (m[2] !== undefined) {
+      if (m[2] !== 'x' && m[2] !== 'p' && m[2] !== 'pi' && m[2] !== 'e' && !SAFE_MATH_FUNCS[m[2]]) return null;
+      toks.push(['id', m[2]]);
+    } else toks.push(['op', m[3]]);
+    if (toks.length > 64) return null;
+  }
+  return toks;
+}
+function evalSafeMathTokens(toks, xVal, pVal) {
+  if (!toks || !toks.length) return NaN;
+  var idx = 0, depth = 0;
+  function peek() { return idx < toks.length ? toks[idx] : null; }
+  function next() { return toks[idx++]; }
+  function parseExpr() {
+    var v = parseTerm();
+    while (peek() && peek()[0] === 'op' && (peek()[1] === '+' || peek()[1] === '-')) {
+      var op = next()[1], r = parseTerm();
+      v = op === '+' ? v + r : v - r;
+    }
+    return v;
+  }
+  function parseTerm() {
+    var v = parsePow();
+    while (peek() && peek()[0] === 'op' && (peek()[1] === '*' || peek()[1] === '/')) {
+      var op = next()[1], r = parsePow();
+      v = op === '*' ? v * r : (Math.abs(r) < 1e-12 ? NaN : v / r);
+    }
+    return v;
+  }
+  function parsePow() {
+    var base = parseUnary();
+    if (peek() && peek()[0] === 'op' && peek()[1] === '^') {
+      next();
+      var ex = parsePow();
+      if (!isFinite(ex) || Math.abs(ex) > 50) return NaN;
+      return Math.pow(base, ex);
+    }
+    return base;
+  }
+  function parseUnary() {
+    if (peek() && peek()[0] === 'op' && (peek()[1] === '+' || peek()[1] === '-')) {
+      var op = next()[1], v = parseUnary();
+      return op === '-' ? -v : v;
+    }
+    return parsePrimary();
+  }
+  function parsePrimary() {
+    var t = peek();
+    if (!t) return NaN;
+    if (t[0] === 'num') { next(); return t[1]; }
+    if (t[0] === 'id') {
+      var name = next()[1];
+      if (name === 'x') return xVal;
+      if (name === 'p') return pVal;
+      if (name === 'pi') return Math.PI;
+      if (name === 'e') return Math.E;
+      var fnDef = SAFE_MATH_FUNCS[name];
+      if (!fnDef || !peek() || peek()[0] !== 'op' || peek()[1] !== '(') return NaN;
+      next();
+      if (++depth > 6) return NaN;
+      var args = [parseExpr()];
+      while (peek() && peek()[0] === 'op' && peek()[1] === ',') { next(); args.push(parseExpr()); }
+      if (!peek() || peek()[0] !== 'op' || peek()[1] !== ')') return NaN;
+      next(); depth--;
+      if (args.length !== fnDef[0]) return NaN;
+      return fnDef[1].apply(null, args);
+    }
+    if (t[0] === 'op' && t[1] === '(') {
+      next();
+      if (++depth > 6) return NaN;
+      var val = parseExpr();
+      if (!peek() || peek()[0] !== 'op' || peek()[1] !== ')') return NaN;
+      next(); depth--;
+      return val;
+    }
+    return NaN;
+  }
+  var res = parseExpr();
+  return idx === toks.length ? res : NaN;
+}
+
+function renderStageFlow(spec, activeIdx) {
+  var box = $('rmStageFlow');
+  if (!box || !spec || !spec.stages || !spec.stages.length) return;
+  var stages = spec.stages;
+  var idx = Math.max(0, Math.min(stages.length - 1, Math.round(activeIdx || 0)));
+  var curSt = stages[idx];
+  box.textContent = '';
+
+  var nodes = document.createElement('div');
+  nodes.className = 'sf-nodes';
+  stages.forEach(function (st, i) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sf-node st-' + (st.status || 'normal') + (i === idx ? ' on' : i < idx ? ' past' : '');
+    b.innerHTML = '<span class="sf-n">/0' + (i + 1) + '</span><span class="sf-l">' + esc(st.label) + '</span>';
+    b.onclick = function () {
+      $('rmSlider').value = String(i);
+      roomVisTarget = i;
+      roomVisVal = i;
+      renderStageFlow(spec, i);
+    };
+    nodes.appendChild(b);
+  });
+  box.appendChild(nodes);
+
+  var card = document.createElement('div');
+  card.className = 'sf-card st-' + (curSt.status || 'normal');
+  card.innerHTML =
+    '<div class="sf-card-top"><span class="sf-card-title">' + esc(curSt.label) + '</span>' +
+    (curSt.metric ? '<span class="sf-card-metric">' + esc(curSt.metric) + '</span>' : '') +
+    '</div><p class="sf-card-detail">' + esc(curSt.detail) + '</p>';
+  box.appendChild(card);
+
+  $('rmVisNum').textContent = 'STEP ' + (idx + 1) + ' / ' + stages.length + (curSt.metric ? (' · ' + curSt.metric) : '');
+}
+
+function drawParametricCurve(spec, pVal) {
+  var c = $('rmCanvas');
+  var r = c.getBoundingClientRect();
+  if (!r.width) return;
+  var dpr = window.devicePixelRatio || 1;
+  c.width = Math.round(r.width * dpr);
+  c.height = Math.round(r.height * dpr);
+  var W = 540, H = 196;
+  var ctx = c.getContext('2d');
+  ctx.setTransform(c.width / W, 0, 0, c.height / H, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  var x0 = spec.x_range[0], x1 = spec.x_range[1];
+  var y0 = spec.y_range[0], y1 = spec.y_range[1];
+  var padL = 44, padR = 20, padT = 28, padB = 30;
+  var px = function (xv) { return padL + ((xv - x0) / (x1 - x0)) * (W - padL - padR); };
+  var py = function (yv) { return H - padB - ((yv - y0) / (y1 - y0)) * (H - padT - padB); };
+
+  // Subtle architectural grid
+  ctx.strokeStyle = 'rgba(244,243,239,.08)';
+  ctx.lineWidth = 1;
+  for (var gi = 0; gi <= 4; gi++) {
+    var gy = padT + (gi / 4) * (H - padT - padB);
+    ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(W - padR, gy); ctx.stroke();
+    var yTick = y1 - (gi / 4) * (y1 - y0);
+    ctx.fillStyle = 'rgba(174,171,163,.78)';
+    ctx.font = '10px "IBM Plex Mono", monospace';
+    ctx.fillText(Math.abs(yTick) >= 10 ? String(Math.round(yTick)) : yTick.toFixed(1), 6, gy + 3);
+  }
+  // Axes borders
+  ctx.strokeStyle = 'rgba(244,243,239,.2)';
+  ctx.beginPath(); ctx.moveTo(padL, padT); ctx.lineTo(padL, H - padB); ctx.lineTo(W - padR, H - padB); ctx.stroke();
+
+  // Optional threshold line
+  if (spec.threshold) {
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = 'rgba(226,85,80,.78)';
+    ctx.fillStyle = '#E25550';
+    ctx.lineWidth = 1.2;
+    ctx.font = '10px "IBM Plex Mono", monospace';
+    if (typeof spec.threshold.y === 'number' && spec.threshold.y >= y0 && spec.threshold.y <= y1) {
+      var ty = py(spec.threshold.y);
+      ctx.beginPath(); ctx.moveTo(padL, ty); ctx.lineTo(W - padR, ty); ctx.stroke();
+      if (spec.threshold.label) {
+        ctx.textAlign = 'right';
+        ctx.fillText(spec.threshold.label, W - padR - 4, ty - 5);
+        ctx.textAlign = 'left';
+      }
+    } else if (typeof spec.threshold.x === 'number' && spec.threshold.x >= x0 && spec.threshold.x <= x1) {
+      var tx = px(spec.threshold.x);
+      ctx.beginPath(); ctx.moveTo(tx, padT); ctx.lineTo(tx, H - padB); ctx.stroke();
+      if (spec.threshold.label) ctx.fillText(spec.threshold.label, tx + 6, padT + 12);
+    }
+    ctx.restore();
+  }
+
+  var colorMap = { fg: '#F4F3EF', amber: '#E5A83B', green: '#3EC283', red: '#E25550' };
+  var primaryValAtRef = null;
+  var refX = x0 + (x1 - x0) * (10 / 12);
+  if (x0 <= 10 && x1 >= 10) refX = 10;
+
+  var legX = padL;
+  (spec.curves || []).forEach(function (cv, cIdx) {
+    var toks = cv._toks || (cv._toks = tokenizeMathExpr(cv.expr));
+    if (!toks) return;
+    var col = colorMap[cv.color] || '#F4F3EF';
+    ctx.save();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = cIdx === 0 ? 2 : 1.3;
+    if (cv.dashed) ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    var drawing = false;
+    var N = 120;
+    for (var i = 0; i <= N; i++) {
+      var xv = x0 + (x1 - x0) * (i / N);
+      var yv = evalSafeMathTokens(toks, xv, pVal);
+      if (!isFinite(yv) || yv < y0 - (y1 - y0) * 2 || yv > y1 + (y1 - y0) * 2) {
+        drawing = false;
+        continue;
+      }
+      var cyv = Math.max(y0, Math.min(y1, yv));
+      if (!drawing) { ctx.moveTo(px(xv), py(cyv)); drawing = true; }
+      else ctx.lineTo(px(xv), py(cyv));
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    if (cIdx === 0) {
+      var ry = evalSafeMathTokens(toks, refX, pVal);
+      if (isFinite(ry)) {
+        primaryValAtRef = ry;
+        if (ry >= y0 && ry <= y1) {
+          ctx.fillStyle = col;
+          ctx.beginPath(); ctx.arc(px(refX), py(ry), 4.5, 0, 7); ctx.fill();
+        }
+      }
+    }
+    ctx.fillStyle = col;
+    ctx.font = '10px "IBM Plex Mono", monospace';
+    ctx.fillText(cv.label, legX, 15);
+    legX += Math.min(200, cv.label.length * 6.5 + 24);
+  });
+
+  // X-axis label
+  ctx.fillStyle = 'rgba(174,171,163,.85)';
+  ctx.font = '10px "IBM Plex Mono", monospace';
+  ctx.fillText(spec.x_label || 'x', padL, H - 8);
+  var pm = spec.param || {};
+  var pTxt = (pm.name || 'p') + ' = ' + (Math.abs(pVal) >= 10 ? pVal.toFixed(1) : pVal.toFixed(2)).replace(/\.00$/, '') + (pm.unit || '');
+  var refTxt = primaryValAtRef != null ? ('  ·  at x=' + (Number.isInteger(refX) ? refX : refX.toFixed(1)) + ': ' + primaryValAtRef.toFixed(1)) : '';
+  $('rmVisNum').textContent = pTxt + refTxt;
+}
+
+function hasLabVisual() {
+  return !!(roomVisSpec || (roomVisKind && KNOWN_VISUALS[roomVisKind]));
+}
+
 function setRoomVisMode(mode, blinded) {
   var hasAnim = !!roomAnimSrc;
-  var hasLab = !!(roomVisKind && KNOWN_VISUALS[roomVisKind]);
+  var hasLab = hasLabVisual();
   if (mode === 'anim' && !hasAnim) mode = 'lab';
   if (mode === 'lab' && !hasLab) mode = 'anim';
   roomVisMode = mode;
@@ -1591,13 +2205,15 @@ if ($('rmAnimReplay')) $('rmAnimReplay').onclick = function () {
   if ($('rmAnimToggle')) $('rmAnimToggle').textContent = 'Pause';
 };
 
-function setupRoomVisual(kind, anim, blinded) {
+function setupRoomVisual(kind, anim, blinded, spec) {
   var box = $('rmVis');
-  var hasLab = !!(kind && KNOWN_VISUALS[kind]);
+  var hasSpec = !!(spec && (spec.kind === 'stage_flow' || spec.kind === 'parametric_curve'));
+  var hasLab = hasSpec || !!(kind && KNOWN_VISUALS[kind]);
   var hasAnim = !!(anim && anim.src);
   if (!hasLab && !hasAnim) {
     box.hidden = true;
     roomVisKind = null;
+    roomVisSpec = null;
     roomAnimSrc = null;
     return;
   }
@@ -1632,7 +2248,41 @@ function setupRoomVisual(kind, anim, blinded) {
   }
 
   var sl = $('rmSlider');
-  if (hasLab) {
+  var predBox = $('rmVisPredict'), predTxt = $('rmVisPredictTxt');
+  var sfBox = $('rmStageFlow'), cvs = $('rmCanvas');
+  if (hasSpec) {
+    var specSig = JSON.stringify(spec);
+    if (!roomVisSpec || roomVisSpec._sig !== specSig) {
+      roomVisSpec = Object.assign({}, spec, { _sig: specSig });
+      roomVisKind = null;
+      roomSwitched = true;
+      $('rmVisTitle').textContent = spec.title || 'Interactive Lab';
+      if (predBox && predTxt) {
+        predTxt.textContent = spec.predict || '';
+        predBox.hidden = !spec.predict;
+      }
+      if (spec.kind === 'stage_flow') {
+        if (sfBox) sfBox.hidden = false;
+        if (cvs) cvs.hidden = true;
+        $('rmSliderLab').textContent = spec.slider_label || 'Stage';
+        sl.min = '0'; sl.max = String(Math.max(0, (spec.stages || []).length - 1)); sl.step = '1'; sl.value = '0';
+      } else {
+        if (sfBox) sfBox.hidden = true;
+        if (cvs) cvs.hidden = false;
+        var pm = spec.param || {};
+        $('rmSliderLab').textContent = pm.label || 'Parameter';
+        sl.min = String(pm.min); sl.max = String(pm.max); sl.step = String(pm.step || 0.1); sl.value = String(pm.default);
+      }
+      roomVisTarget = parseFloat(sl.value || '0');
+      roomVisVal = roomVisTarget;
+    } else {
+      roomVisTarget = parseFloat(sl.value || '0');
+    }
+  } else if (kind && KNOWN_VISUALS[kind]) {
+    roomVisSpec = null;
+    if (predBox) predBox.hidden = true;
+    if (sfBox) sfBox.hidden = true;
+    if (cvs) cvs.hidden = false;
     if (roomVisKind !== kind) {
       roomVisKind = kind;
       roomSwitched = true;
@@ -1664,6 +2314,8 @@ function setupRoomVisual(kind, anim, blinded) {
     }
   } else {
     roomVisKind = null;
+    roomVisSpec = null;
+    if (predBox) predBox.hidden = true;
   }
 
   var targetMode = roomSwitched ? (hasAnim ? 'anim' : 'lab') : roomVisMode;
@@ -1673,7 +2325,7 @@ function setupRoomVisual(kind, anim, blinded) {
 function stepRoomVis() {
   roomVisRaf = null;
   var diff = roomVisTarget - roomVisVal;
-  if (Math.abs(diff) < 0.08 || reducedMotion()) {
+  if (Math.abs(diff) < 0.02 || reducedMotion() || (roomVisSpec && roomVisSpec.kind === 'stage_flow')) {
     roomVisVal = roomVisTarget;
     drawRoomVisual(roomVisVal);
     return;
@@ -1685,7 +2337,7 @@ function stepRoomVis() {
 
 $('rmSlider').oninput = function () {
   roomVisTarget = parseFloat($('rmSlider').value || '0');
-  if (reducedMotion()) {
+  if (reducedMotion() || (roomVisSpec && roomVisSpec.kind === 'stage_flow')) {
     roomVisVal = roomVisTarget;
     drawRoomVisual(roomVisVal);
     return;
@@ -1693,11 +2345,17 @@ $('rmSlider').oninput = function () {
   if (!roomVisRaf) roomVisRaf = requestAnimationFrame(stepRoomVis);
 };
 window.addEventListener('resize', function () {
-  if (view === 'rooms' && roomVisKind) drawRoomVisual(roomVisVal);
+  if (view === 'rooms' && hasLabVisual()) drawRoomVisual(roomVisVal);
 });
 
 function drawRoomVisual(overrideVal) {
-  if (!roomVisKind || $('rmVis').hidden) return;
+  if (!hasLabVisual() || $('rmVis').hidden) return;
+  var val = overrideVal != null ? overrideVal : parseFloat($('rmSlider').value || '0');
+  if (roomVisSpec) {
+    if (roomVisSpec.kind === 'stage_flow') renderStageFlow(roomVisSpec, val);
+    else if (roomVisSpec.kind === 'parametric_curve') drawParametricCurve(roomVisSpec, val);
+    return;
+  }
   var c = $('rmCanvas');
   var r = c.getBoundingClientRect();
   if (!r.width) return;
@@ -1708,7 +2366,6 @@ function drawRoomVisual(overrideVal) {
   var ctx = c.getContext('2d');
   ctx.setTransform(c.width / W, 0, 0, c.height / H, 0, 0);
   ctx.clearRect(0, 0, W, H);
-  var val = overrideVal != null ? overrideVal : parseFloat($('rmSlider').value || '0');
 
   if (roomVisKind === 'sampling_space') {
     var t = val / 100;
@@ -2038,6 +2695,7 @@ function renderBoss() {
   form.innerHTML = '<textarea rows="4" aria-label="Your answer"></textarea><div class="actions"><span class="hintkey">⌘/Ctrl + Enter</span><button class="pill" type="submit" disabled>Strike</button></div>';
   var ta = form.querySelector('textarea'), btn = form.querySelector('button');
   ta.placeholder = ph.placeholder || 'Your answer...';
+  attachMathPreview(ta);
   var fb = document.createElement('div');
   fb.className = 'bfb'; fb.hidden = true;
   arena.appendChild(form);
@@ -2261,14 +2919,63 @@ function startVaultPoll() {
 }
 function stopVaultPoll() { if (vaultT) { clearInterval(vaultT); vaultT = null; } }
 
+/* ---------- Desktop Selection -> Park (D) ---------- */
+var pendingSelectionQuote = '';
+function hideSelPark() {
+  if ($('selPark')) $('selPark').hidden = true;
+  pendingSelectionQuote = '';
+}
+function checkProseSelection() {
+  var btn = $('selPark');
+  if (!btn) return;
+  var fine = window.matchMedia && window.matchMedia('(hover:hover) and (pointer:fine)').matches;
+  if (!fine || view !== 'rooms' || !L || ($('rmRead') && $('rmRead').classList.contains('blinded'))) {
+    hideSelPark(); return;
+  }
+  var sel = window.getSelection && window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) { hideSelPark(); return; }
+  var txt = sel.toString().replace(/\s+/g, ' ').trim();
+  if (txt.length < 8 || txt.length > 320) { hideSelPark(); return; }
+  var prose = $('rmProse');
+  var range = sel.getRangeAt(0);
+  if (!prose || !prose.contains(range.commonAncestorContainer)) { hideSelPark(); return; }
+  var rect = range.getBoundingClientRect();
+  if (!rect || rect.width < 4) { hideSelPark(); return; }
+  pendingSelectionQuote = txt;
+  btn.style.left = Math.max(96, Math.min(window.innerWidth - 96, rect.left + rect.width / 2)) + 'px';
+  btn.style.top = Math.max(68, rect.top - 10) + 'px';
+  btn.hidden = false;
+}
+document.addEventListener('mouseup', function (e) {
+  if (e.target && e.target.closest && e.target.closest('#selPark')) return;
+  setTimeout(checkProseSelection, 10);
+});
+if ($('rmReadScroll')) $('rmReadScroll').addEventListener('scroll', hideSelPark, { passive: true });
+if ($('selPark')) $('selPark').onclick = function (e) {
+  e.stopPropagation();
+  var quote = pendingSelectionQuote;
+  hideSelPark();
+  if (window.getSelection) { try { window.getSelection().removeAllRanges(); } catch (err) {} }
+  openQDrawer(null, $('rmQBtn'));
+  if (quote && $('qdAddInput')) {
+    $('qdAddInput').value = '"' + quote.slice(0, 180) + '" — ';
+    setTimeout(function () {
+      $('qdAddInput').focus();
+      $('qdAddInput').selectionStart = $('qdAddInput').selectionEnd = $('qdAddInput').value.length;
+    }, 60);
+  }
+};
+
 /* ---------- klavye ---------- */
 document.addEventListener('keydown', function (e) {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'Escape') {
+    hideSelPark();
+    if ($('configModal') && !$('configModal').hidden) { closeConfigModal(); return; }
     if ($('createModal') && !$('createModal').hidden) { closeCreateModal(); return; }
     closeMenu(); closePop(); closeQQuick(true); closeQDrawer(); return;
   }
-  if ($('createModal') && !$('createModal').hidden) return;
+  if (($('createModal') && !$('createModal').hidden) || ($('configModal') && !$('configModal').hidden)) return;
   var t = e.target, tag = (t.tagName || '').toLowerCase();
   if (tag === 'textarea' || (tag === 'input' && t.type !== 'range' && t.type !== 'file')) return;
   if (view === 'rooms' && L) {

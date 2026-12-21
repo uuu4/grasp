@@ -1,0 +1,245 @@
+{
+  "id": "virtual-memory-en",
+  "mode": "rooms",
+  "video_id": null,
+  "title": "Operating Systems · Virtual Memory & Paging",
+  "short_name": "Virtual Memory & Paging",
+  "subtitle": "How hardware illusions turn scarce physical RAM into private, protected address spaces — and why one fault per thousand accesses wrecks performance",
+  "source_ref": "Systems Foundations · OSTEP Ch. 18–22",
+  "vault_folder": "Operating-Systems",
+  "rigor_label": "Technical",
+  "pass_threshold": 8,
+  "duration_sec": 0,
+  "content_end_sec": 0,
+  "stops": [],
+  "rooms": [
+    {
+      "id": "room-1",
+      "index": 1,
+      "short_title": "Address Translation",
+      "title": "Virtual Addresses, Page Tables, and Isolation",
+      "subtitle": "Every process believes it owns contiguous RAM from 0 to N — the MMU secretly rewrites every pointer on the fly",
+      "visual": null,
+      "visual_spec": {
+        "kind": "stage_flow",
+        "title": "MMU Address Translation Pipeline (4 KB Pages)",
+        "predict": "Before stepping through: which bits of a virtual address change during translation, and which bits pass through untouched?",
+        "slider_label": "Pipeline step",
+        "stages": [
+          {
+            "label": "1. Virtual Addr",
+            "detail": "CPU issues a 32-bit virtual pointer split into a 20-bit Virtual Page Number (VPN) and a 12-bit Offset inside the 4 KB page.",
+            "metric": "VA = [VPN 20b | Offset 12b]",
+            "status": "active"
+          },
+          {
+            "label": "2. PTBR + Index",
+            "detail": "Hardware reads the process Page Table Base Register (CR3) and indexes into the page table using VPN to locate the Page Table Entry (PTE).",
+            "metric": "PTE addr = PTBR + VPN * 4B",
+            "status": "normal"
+          },
+          {
+            "label": "3. Guard Check",
+            "detail": "MMU checks the PTE Valid bit and R/W/X permission bits. Invalid triggers a Page Fault trap; illegal write triggers a protection fault (SIGSEGV).",
+            "metric": "Valid=1 · R/W=1 · User=1",
+            "status": "warn"
+          },
+          {
+            "label": "4. Frame Merge",
+            "detail": "Only the VPN is replaced by the Physical Frame Number (PFN) from the PTE. The 12-bit Offset is copied verbatim — byte position inside the page never shifts.",
+            "metric": "PA = [PFN | Offset 12b]",
+            "status": "ok"
+          },
+          {
+            "label": "5. RAM Access",
+            "detail": "Memory bus reads the exact physical byte. Two processes can both use virtual address 0x400010 yet land in completely isolated physical frames.",
+            "metric": "Isolation enforced in silicon",
+            "status": "ok"
+          }
+        ]
+      },
+      "rigor_label": "Technical",
+      "concept_core": "Paging divides virtual memory into fixed-size pages and physical RAM into equal-size frames. A virtual address splits into (VPN, Offset). The MMU translates ONLY VPN -> PFN via the per-process page table while keeping the Offset bits identical. Valid and permission bits enforce process isolation and protection.",
+      "lesson_md": "### Why not hand every process raw physical RAM?\n\nIf two programs both try to store data at physical address `0x1000`, they silently overwrite each other. Worse, if a program needs a contiguous 200 MB array when RAM is broken into scattered free chunks, allocation fails even when plenty of total bytes are free.\n\n**Paging** solves both problems by slicing virtual memory into fixed-size **pages** (typically `4 KB` = $2^{12}$ bytes) and physical RAM into identical-size **frames**. Each process gets its own private virtual address space, and the OS scatters its pages across whichever physical frames happen to be free.\n\n### Splitting the pointer: VPN vs. Offset\n\nWhenever the CPU reads a virtual address, the hardware **MMU** splits the bits into two pieces:\n\n$$\\text{Virtual Address} = \\underbrace{\\text{VPN}}_{\\text{which page?}} \\;\\|\\; \\underbrace{\\text{Offset}}_{\\text{which byte inside the page?}}$$\n\nFor a `4 KB` page, the bottom `12` bits are the **offset** ($2^{12} = 4096$). The MMU looks up the **VPN** in the process's **page table** to find the corresponding **Physical Frame Number (PFN)**, checks the valid and permission (`R/W/X`) bits, and glues the exact same 12-bit offset onto the end:\n\n$$\\text{Physical Address} = \\text{PFN} \\;\\|\\; \\text{Offset}$$\n\n### Why one flat page table fails on 64-bit machines\n\nThink about the table size: on a 32-bit machine with `4 KB` pages, there are $2^{20} \\approx 10^6$ virtual pages. At `4 bytes` per entry, every single process needs a `4 MB` page table — even a tiny process using only 3 pages. Real systems replace the flat array with a **multi-level page tree** (a sparse directory of tables), allocating sub-tables only for virtual regions the process actually touches.",
+      "seed_question": {
+        "id": "q-vm-r1-seed",
+        "attempt_num": 1,
+        "angle": "Offset invariance + why flat page tables waste memory",
+        "rigor_label": "Technical",
+        "prompt_md": "Suppose a 32-bit system uses `4 KB` pages.\n\n1. When the MMU translates virtual address `0x00003A4F` into a physical address, why do the bottom 12 bits (`0xA4F`) remain completely unchanged?\n2. Why does a single flat page table per process break down for mostly-empty virtual address spaces, and how does a multi-level page table fix it?",
+        "placeholder": "Explain offset invariance and why multi-level tables stay sparse...",
+        "rubric": {
+          "intuition": "4p: Pages and physical frames have identical size (4 KB), so a byte's relative position inside its page equals its position inside its physical frame; multi-level tables omit unallocated sub-tables for unused address ranges.",
+          "math": "4p: Correctly ties 4 KB = 2^12 bytes to 12 unchanged offset bits, and recognizes flat table allocates entries for all 2^20 pages (4 MB/process) regardless of actual memory used.",
+          "clarity": "2p: Clear and internally consistent."
+        }
+      }
+    },
+    {
+      "id": "room-2",
+      "index": 2,
+      "short_title": "TLB & Fault Cliff",
+      "title": "The TLB Cache and the Page-Fault Cliff",
+      "subtitle": "Translating through RAM doubles every memory read, while even one disk fault in a thousand accesses destroys throughput",
+      "visual": null,
+      "visual_spec": {
+        "kind": "parametric_curve",
+        "title": "Effective Access Time Slowdown vs. Page-Fault Rate",
+        "predict": "Set fault service time to 4 ms (fast NVMe + OS trap): predict how many times slower memory becomes if just 1 in 1,000 accesses (x = 10) hits a page fault.",
+        "x_label": "Faults per 10,000 accesses (x=10 is 0.1%)",
+        "y_label": "Slowdown (EAT / 100ns RAM)",
+        "x_range": [0, 12],
+        "y_range": [0, 100],
+        "param": {
+          "name": "p",
+          "label": "Fault service time",
+          "min": 1,
+          "max": 10,
+          "step": 0.5,
+          "default": 4,
+          "unit": " ms"
+        },
+        "curves": [
+          {
+            "label": "Effective Slowdown (1 + x*p)",
+            "expr": "1 + x * p",
+            "color": "amber",
+            "dashed": false
+          },
+          {
+            "label": "Ideal RAM (1x)",
+            "expr": "1 + 0 * x",
+            "color": "green",
+            "dashed": true
+          }
+        ],
+        "threshold": {
+          "y": 10,
+          "label": "10x latency budget"
+        }
+      },
+      "rigor_label": "Technical",
+      "concept_core": "A page table lives in RAM, so naive translation doubles every memory access. The TLB caches hot VPN->PFN mappings on-chip ( exploiting spatial and temporal locality). When a page is not in RAM (Valid=0), a page fault traps into the OS and reads from storage (~milliseconds vs ~100ns RAM — a 40,000x-80,000x gap), making Effective Access Time hypersensitive to tiny fault rates.",
+      "lesson_md": "### The hidden cost of paging: two RAM trips per read\n\nBecause the page table itself lives in physical RAM, a naive MMU has to fetch the PTE from RAM *before* fetching your actual data — instantly cutting memory speed in half (and 5× worse on a 4-level x86-64 page tree!).\n\nHardware fixes this with the **Translation Lookaside Buffer (TLB)**: a tiny, ultra-fast on-chip cache inside the MMU storing the most recently used `VPN -> PFN` translations. Because real programs loop over the same arrays and stack frames (**temporal and spatial locality**), TLB hit rates routinely exceed `99%`.\n\n### The 40,000× cliff: Effective Access Time (EAT)\n\nWhat if a PTE is marked `Valid = 0` because that page was paged out to SSD/disk? Hardware raises a **page fault** trap into the OS kernel, which suspends the process, fetches the 4 KB page from storage, updates the PTE, and restarts the exact instruction.\n\nWatch what happens to **Effective Access Time** when RAM takes $T_{\\text{ram}} = 100\\text{ ns}$ and a page fault takes $T_{\\text{fault}} = 4\\text{ ms} = 4{,}000{,}000\\text{ ns}$ ($40{,}000\\times$ slower!):\n\n$$\\text{EAT} = (1 - f)\\,T_{\\text{ram}} + f\\,T_{\\text{fault}} \\approx T_{\\text{ram}}\\,(1 + 40{,}000\\,f)$$\n\nPlug in a seemingly tiny fault rate of $f = 0.001$ (just **1 fault per 1,000 accesses**): memory slows down by **41×**! To keep slowdown under `10%`, you can tolerate at most **1 page fault every 400,000 accesses**.",
+      "seed_question": {
+        "id": "q-vm-r2-seed",
+        "attempt_num": 1,
+        "angle": "Why TLB locality works + EAT page-fault sensitivity",
+        "rigor_label": "Technical",
+        "prompt_md": "1. A `4 KB` page holds `1,024` 4-byte integers. If a loop scans an array of `10,000` integers sequentially, why does the TLB achieve roughly a `99.9%` hit rate despite holding only ~64 entries?\n2. Given RAM latency `100 ns` and page-fault service time `4 ms`, why does even a `0.1%` fault rate (`f = 0.001`) cripple system speed? Compute the approximate slowdown factor.",
+        "placeholder": "Explain spatial locality across 4KB pages and compute the EAT slowdown...",
+        "rubric": {
+          "intuition": "4p: All 1,024 consecutive ints share one VPN, so 1 TLB miss warms the next 1,023 accesses (spatial locality); the 40,000x latency gap between RAM and storage means even tiny fault rates dominate average latency.",
+          "math": "4p: 4ms / 100ns = 40,000x penalty; at f = 0.001, EAT ≈ 100ns + 0.001 * 4,000,000ns = 4,100ns (~41x slowdown).",
+          "clarity": "2p: Clear and internally consistent."
+        }
+      }
+    },
+    {
+      "id": "room-3",
+      "index": 3,
+      "short_title": "Thrashing & Working Sets",
+      "title": "Page Replacement, Working Sets, and Thrashing",
+      "subtitle": "When active memory exceeds physical frames, adding one more process causes CPU utilization to fall off a cliff",
+      "visual": null,
+      "visual_spec": {
+        "kind": "stage_flow",
+        "title": "How Thrashing Collapses CPU Utilization",
+        "predict": "Before dragging: if a system starts thrashing and CPU utilization drops to 5%, what happens if the OS scheduler sees an idle CPU and launches ANOTHER process?",
+        "slider_label": "Cascade step",
+        "stages": [
+          {
+            "label": "1. Healthy Fit",
+            "detail": "Sum of all active processes' working sets fits inside available physical frames. Page faults are rare and CPU stays busy doing useful work.",
+            "metric": "Sum(WS) <= RAM · CPU 85%",
+            "status": "ok"
+          },
+          {
+            "label": "2. Frame Pressure",
+            "detail": "Memory demand crosses RAM capacity. When Process A faults, the OS must evict a frame — often a hot page belonging to Process B.",
+            "metric": "Sum(WS) > RAM · Evictions begin",
+            "status": "warn"
+          },
+          {
+            "label": "3. Fault Cascade",
+            "detail": "Process B immediately faults trying to touch the evicted page, stealing a frame from Process C. Every process queues behind slow disk I/O.",
+            "metric": "Disk queue saturated",
+            "status": "fail"
+          },
+          {
+            "label": "4. Scheduler Trap",
+            "detail": "Because processes are blocked on disk, CPU utilization plunges. A naive scheduler sees idle CPU and admits MORE processes, shrinking frames per process further!",
+            "metric": "CPU < 8% · Thrashing loop",
+            "status": "fail"
+          },
+          {
+            "label": "5. Admission Fix",
+            "detail": "To break thrashing, the OS must REDUCE multiprogramming — suspend/swap out whole processes so the remaining working sets fit cleanly in RAM.",
+            "metric": "Pause excess jobs -> CPU recovers",
+            "status": "ok"
+          }
+        ]
+      },
+      "rigor_label": "Technical",
+      "concept_core": "When RAM is full, the OS evicts pages using approximations of LRU (like the Clock algorithm via hardware reference bits). A process's working set is the set of pages it actively touches in a time window. When the sum of working sets exceeds physical RAM, processes continuously evict each other's active pages (thrashing), collapsing CPU utilization. Fixing thrashing requires reducing active multiprogramming (admission control), not adding more processes.",
+      "lesson_md": "### Evicting the right page: why Clock approximates LRU\n\nWhen every physical frame is full and a page fault arrives, the OS must pick a victim frame to evict. The theoretical optimum (**Belady's MIN**) evicts the page needed farthest in the future — impossible without seeing the future.\n\nIn practice, **LRU (Least Recently Used)** works well because recently used pages tend to be reused soon. Tracking exact timestamps on every single memory load in hardware is too expensive, so real OSes run the **Clock (Second-Chance) algorithm**: hardware sets a single `Reference` bit (`R = 1`) whenever a page is touched. A clock hand sweeps frames; if `R = 1`, it clears `R = 0` and moves on; the first frame encountered with `R = 0` gets evicted.\n\n### Working sets and the thrashing death spiral\n\nEvery active process has a **working set**: the subset of pages it actively touches over a short window $\\Delta$. As long as the sum of working sets fits in RAM, faults stay near zero.\n\nOnce $\\sum \\text{WS}_i > \\text{Physical RAM}$, **thrashing** erupts: Process A evicts a hot page from Process B, B immediately faults and evicts a hot page from C, and every process spends `99%` of its time waiting on storage. Ironically, the CPU looks *idle*, so a naive scheduler adds *even more* jobs — making the collapse total. The only cure is **admission control**: suspend one or more processes completely so the remaining working sets fit back inside physical RAM.",
+      "seed_question": {
+        "id": "q-vm-r3-seed",
+        "attempt_num": 1,
+        "angle": "Why Clock approximates LRU + how to break a thrashing spiral",
+        "rigor_label": "Technical",
+        "prompt_md": "1. Why do real operating systems use the **Clock (second-chance)** algorithm with a single reference bit instead of maintaining an exact LRU timestamp on every memory instruction?\n2. During thrashing, CPU utilization drops below 10%. Why does admitting more runnable jobs make throughput *worse*, and what should the OS do instead?",
+        "placeholder": "Contrast Clock vs exact LRU overhead, then explain how to recover from thrashing...",
+        "rubric": {
+          "intuition": "4p: Updating an exact LRU list/timestamp on every memory load is prohibitively slow in hardware/OS, whereas setting 1 reference bit is cheap; thrashing stems from Sum(working sets) > RAM so adding jobs steals even more frames and deepens the I/O stall.",
+          "math": "4p: Accurately explains the Clock sweep clearing R=1->0 and evicting R=0, and identifies admission control / suspending processes to restore Sum(WS) <= RAM.",
+          "clarity": "2p: Clear and internally consistent."
+        }
+      }
+    }
+  ],
+  "boss": {
+    "title": "Virtual Memory · 3-Phase Bloom Boss",
+    "phases": [
+      {
+        "id": "phase-1",
+        "bloom_label": "Phase 1 · Apply",
+        "title": "TLB Flush & Working Set Boundary",
+        "prompt_md": "A program repeatedly loops over a `1 MB` array of integers (`256` pages of `4 KB`), while the CPU's TLB holds only `64` entries with strict LRU replacement.\n\n1. On every sequential pass over the `1 MB` array, what happens to the TLB hit rate on **page-boundary accesses** (first touch of each 4 KB page) vs **in-page accesses**?\n2. If the OS switches to `2 MB` **Huge Pages**, why does the TLB miss problem vanish for this loop, and what memory trade-off do Huge Pages introduce?",
+        "placeholder": "Analyze 256 pages vs 64 TLB slots, then explain Huge Pages...",
+        "rubric": "1. Because 256 pages > 64 TLB entries, strict LRU evicts page 0 long before the next loop iteration returns to it, causing a TLB miss on every single page boundary (100% miss at page start), while the remaining 1,023 accesses within each 4 KB page still hit in the TLB. 2. A single 2 MB huge page covers the entire 1 MB array in 1 TLB entry (0 misses after warmup), trading off higher internal fragmentation and coarser paging/copy-on-write granularity."
+      },
+      {
+        "id": "phase-2",
+        "bloom_label": "Phase 2 · Transfer",
+        "title": "Two-Tier Global Warehouse Routing",
+        "prompt_md": "A logistics company assigns every parcel a 10-digit tracking code (`[6-digit Region | 4-digit Bin]`). Instead of printing a single 1,000,000-row lookup wall chart at every depot, each depot keeps a tiny 20-slot whiteboard of the busiest regions next to the conveyor belt, plus a two-level filing cabinet only for regions that actually ship packages.\n\nMap the **whiteboard**, **two-level filing cabinet**, and **unchanged 4-digit Bin** to their exact virtual memory counterparts, and explain what happens when a sudden flash sale hits 40 regions simultaneously.",
+        "placeholder": "Map each component and diagnose the 40-region flash sale...",
+        "rubric": "Whiteboard = TLB (fast small cache of active mappings), two-level filing cabinet = multi-level sparse page table, unchanged 4-digit Bin = page offset. When 40 regions cycle simultaneously across a 20-slot whiteboard, TLB thrashing occurs: every lookup misses the whiteboard and falls back to slower multi-level cabinet lookups."
+      },
+      {
+        "id": "phase-3",
+        "bloom_label": "Phase 3 · Evaluate",
+        "title": "Peer Review · Two Flawed Systems Claims",
+        "prompt_md": "A junior systems engineer makes two claims in a design doc. Expose the exact technical flaw in both:\n\n1. *\"Doubling physical RAM is unnecessary when a server is thrashing; just switch the page replacement policy from Clock to exact LRU and CPU utilization will jump back to 90%.\"*\n2. *\"Because every process shares the same physical TLB hardware, context-switching from Process A to Process B is harmless without tagging or flushing the TLB — the OS page table will catch any stale entry.\"*",
+        "placeholder": "Expose the exact flaw in both claims...",
+        "rubric": "1. If the sum of active working sets exceeds physical RAM, even optimal replacement still suffers heavy faults (thrashing is a capacity/working-set problem, not merely a policy tweak — you must reduce multiprogramming or add RAM). 2. The hardware TLB is checked BEFORE the page table; if stale mappings from Process A remain without flushing or ASID/PCID tags, Process B's virtual address will silently translate to Process A's physical frame, breaking memory isolation."
+      }
+    ]
+  },
+  "state": {
+    "max_watched_sec": 0,
+    "video_completed": false,
+    "rooms_completed": false,
+    "passed_stops": {},
+    "room_progress": {},
+    "boss_phase_idx": 0,
+    "boss_defeated": false,
+    "boss_breaks": [],
+    "questions": [],
+    "frames": [],
+    "notebook_pages": [],
+    "vault_draft": null,
+    "vault_committed": false
+  }
+}

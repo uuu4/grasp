@@ -10,19 +10,22 @@ from __future__ import annotations
 import base64
 import glob
 import json
+import math
 import mimetypes
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 import unicodedata
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -246,18 +249,413 @@ def fetch_youtube_metadata_and_transcript(video_id: str) -> tuple[dict[str, Any]
     }, "\n".join(out)
 
 
+class CompileCancelledError(RuntimeError):
+    """Raised when a background compilation job is explicitly cancelled by the user."""
+
+
+_LOCKS_GUARD = threading.Lock()
+_LESSON_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _lesson_lock(lesson_id: str) -> threading.Lock:
+    with _LOCKS_GUARD:
+        lock = _LESSON_LOCKS.get(lesson_id)
+        if lock is None:
+            lock = threading.Lock()
+            _LESSON_LOCKS[lesson_id] = lock
+        return lock
+
+
+_LATEX_T_STEMS = re.compile(
+    r"\t(?=(?:heta|au|imes|ext|o\b|an\b|riangle|ilde|op\b|herefore|in\b|op\b|hick))"
+)
+_LATEX_N_STEMS = re.compile(
+    r"\n(?=(?:abla|eq\b|ot\b|u\b|i\b|orm|atural|eg\b|exists|otin|ewline|less|gtr|mid|sim))"
+)
+_LATEX_R_STEMS = re.compile(
+    r"\r(?=(?:ight|ho\b|angle|ceil|floor|m\b|ef\b|eal))"
+)
+_RAW_BAD_ESCAPE = re.compile(r'(?<!\\)\\(?!["\\/bfnrtu])')
+
+
+def _restore_latex_escapes_str(s: str) -> str:
+    """Restore valid JSON control characters that were actually unescaped LaTeX commands."""
+    if not s:
+        return s
+    # \f (formfeed) and \b (backspace) never occur legitimately in lesson prose — always \frac, \beta, etc.
+    if "\x0c" in s:
+        s = s.replace("\x0c", "\\f")
+    if "\x08" in s:
+        s = s.replace("\x08", "\\b")
+    if "\t" in s:
+        s = _LATEX_T_STEMS.sub("\\\\t", s)
+    if "\n" in s:
+        s = _LATEX_N_STEMS.sub("\\\\n", s)
+    if "\r" in s:
+        s = _LATEX_R_STEMS.sub("\\\\r", s)
+    return s
+
+
+def _restore_latex_escapes(obj: Any) -> Any:
+    if isinstance(obj, str):
+        return _restore_latex_escapes_str(obj)
+    if isinstance(obj, list):
+        return [_restore_latex_escapes(v) for v in obj]
+    if isinstance(obj, dict):
+        return {k: _restore_latex_escapes(v) for k, v in obj.items()}
+    return obj
+
+
+def _try_parse_json(candidate: str) -> Any:
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError:
+        # Step 2: escape raw non-JSON backslashes (\sqrt, \alpha, \cdot, \lambda, \{, \,, etc.)
+        fixed = _RAW_BAD_ESCAPE.sub(r"\\\\", candidate)
+        return json.loads(fixed)
+
+
 def _extract_json_block(text: str) -> Any:
     text = text.strip()
     text = re.sub(r"^```json\s*", "", text, flags=re.IGNORECASE)
     text = re.sub(r"^```\s*", "", text)
     text = re.sub(r"\s*```$", "", text)
     try:
-        return json.loads(text)
+        parsed = _try_parse_json(text)
     except json.JSONDecodeError:
         m = re.search(r"\{.*\}", text, flags=re.DOTALL)
         if m:
-            return json.loads(m.group(0))
-        raise
+            parsed = _try_parse_json(m.group(0))
+        else:
+            raise
+    return _restore_latex_escapes(parsed)
+
+
+def _extract_json_with_repair(
+    raw: str,
+    cancel_event: threading.Event | None = None,
+) -> Any:
+    """Parse LLM JSON with LaTeX escape repair, falling back to 1-shot LLM JSON syntax repair."""
+    try:
+        return _extract_json_block(raw)
+    except json.JSONDecodeError:
+        if cancel_event and cancel_event.is_set():
+            raise CompileCancelledError("Cancelled before JSON repair.")
+        repair_prompt = (
+            "Fix the JSON syntax errors in the payload below without altering or dropping its educational content. "
+            "Escape all LaTeX backslashes as \\\\. Return ONLY valid JSON (no markdown fences, no commentary):\n\n"
+            + raw[:60000]
+        )
+        repaired = call_claude_cli(repair_prompt, timeout=60, cancel_event=cancel_event)
+        return _extract_json_block(repaired)
+
+
+# ---------- Safe ASCII Math Expression Parser & Visual Spec Validator ----------
+_MATH_FUNCS: dict[str, tuple[int, Callable[..., float]]] = {
+    "sin": (1, math.sin),
+    "cos": (1, math.cos),
+    "tan": (1, math.tan),
+    "exp": (1, lambda v: math.exp(max(-60.0, min(60.0, v)))),
+    "log": (1, lambda v: math.log(v) if v > 0 else float("nan")),
+    "ln": (1, lambda v: math.log(v) if v > 0 else float("nan")),
+    "sqrt": (1, lambda v: math.sqrt(v) if v >= 0 else float("nan")),
+    "abs": (1, abs),
+    "min": (2, min),
+    "max": (2, max),
+    "pow": (2, lambda a, b: math.pow(a, max(-50.0, min(50.0, b)))),
+    "clamp": (3, lambda v, lo, hi: max(lo, min(hi, v))),
+}
+_EXPR_TOKEN_RE = re.compile(
+    r"\s*(?:(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|([a-zA-Z_][a-zA-Z0-9_]*)|([+\-*/^(),]))"
+)
+
+
+def _tokenize_math_expr(expr: str) -> list[tuple[str, str]]:
+    if not isinstance(expr, str):
+        raise ValueError("Expression must be a string.")
+    expr = expr.strip()
+    if not expr or len(expr) > 120:
+        raise ValueError("Expression length out of bounds.")
+    if not expr.isascii():
+        raise ValueError("Expression must be ASCII-only.")
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    while pos < len(expr):
+        m = _EXPR_TOKEN_RE.match(expr, pos)
+        if not m:
+            raise ValueError(f"Illegal token at position {pos}")
+        pos = m.end()
+        if m.group(1) is not None:
+            tokens.append(("num", m.group(1)))
+        elif m.group(2) is not None:
+            ident = m.group(2)
+            if ident not in ("x", "p", "pi", "e") and ident not in _MATH_FUNCS:
+                raise ValueError(f"Unknown identifier: {ident}")
+            tokens.append(("id", ident))
+        else:
+            tokens.append(("op", m.group(3)))
+    if len(tokens) > 64:
+        raise ValueError("Expression too complex.")
+    return tokens
+
+
+def eval_safe_math_expr(expr: str, x: float, p: float) -> float:
+    """Zero-eval bounded recursive-descent evaluator for declarative parametric_curve expressions."""
+    tokens = _tokenize_math_expr(expr)
+    idx = 0
+    depth = 0
+
+    def peek() -> tuple[str, str] | None:
+        return tokens[idx] if idx < len(tokens) else None
+
+    def consume() -> tuple[str, str]:
+        nonlocal idx
+        tok = tokens[idx]
+        idx += 1
+        return tok
+
+    def parse_expr() -> float:
+        val = parse_term()
+        while (t := peek()) and t[0] == "op" and t[1] in ("+", "-"):
+            op = consume()[1]
+            rhs = parse_term()
+            val = val + rhs if op == "+" else val - rhs
+        return val
+
+    def parse_term() -> float:
+        val = parse_power()
+        while (t := peek()) and t[0] == "op" and t[1] in ("*", "/"):
+            op = consume()[1]
+            rhs = parse_power()
+            if op == "*":
+                val = val * rhs
+            else:
+                val = float("nan") if abs(rhs) < 1e-12 else (val / rhs)
+        return val
+
+    def parse_power() -> float:
+        base = parse_unary()
+        if (t := peek()) and t[0] == "op" and t[1] == "^":
+            consume()
+            exp_v = parse_power()
+            if not math.isfinite(exp_v) or abs(exp_v) > 50:
+                return float("nan")
+            try:
+                return math.pow(base, exp_v)
+            except (ValueError, OverflowError):
+                return float("nan")
+        return base
+
+    def parse_unary() -> float:
+        if (t := peek()) and t[0] == "op" and t[1] in ("+", "-"):
+            op = consume()[1]
+            v = parse_unary()
+            return -v if op == "-" else v
+        return parse_primary()
+
+    def parse_primary() -> float:
+        nonlocal depth
+        t = peek()
+        if t is None:
+            raise ValueError("Unexpected end of expression")
+        if t[0] == "num":
+            consume()
+            return float(t[1])
+        if t[0] == "id":
+            name = consume()[1]
+            if name == "x":
+                return float(x)
+            if name == "p":
+                return float(p)
+            if name == "pi":
+                return math.pi
+            if name == "e":
+                return math.e
+            arity, fn = _MATH_FUNCS[name]
+            if peek() != ("op", "("):
+                raise ValueError(f"Expected '(' after {name}")
+            consume()
+            depth += 1
+            if depth > 6:
+                raise ValueError("Expression nesting too deep")
+            args = [parse_expr()]
+            while peek() == ("op", ","):
+                consume()
+                args.append(parse_expr())
+            if peek() != ("op", ")"):
+                raise ValueError("Unclosed function call")
+            consume()
+            depth -= 1
+            if len(args) != arity:
+                raise ValueError(f"{name} expects {arity} args")
+            try:
+                return float(fn(*args))
+            except (ValueError, OverflowError, ZeroDivisionError):
+                return float("nan")
+        if t == ("op", "("):
+            consume()
+            depth += 1
+            if depth > 6:
+                raise ValueError("Expression nesting too deep")
+            v = parse_expr()
+            if peek() != ("op", ")"):
+                raise ValueError("Unclosed parenthesis")
+            consume()
+            depth -= 1
+            return v
+        raise ValueError(f"Unexpected token {t}")
+
+    res = parse_expr()
+    if idx != len(tokens):
+        raise ValueError("Trailing tokens in expression")
+    return res
+
+
+def validate_visual_spec(spec: Any) -> dict[str, Any] | None:
+    """Strictly validate a declarative room visual_spec (stage_flow or parametric_curve).
+
+    Per Opus + Neon Council rules:
+    - `predict` prompt is REQUIRED (labs without prediction are dropped).
+    - Only 2 primitives are accepted: `stage_flow` and `parametric_curve`.
+    - Invalid specs return None cleanly so a bad visual never breaks a lesson.
+    """
+    if not isinstance(spec, dict):
+        return None
+    kind = str(spec.get("kind") or "").strip().lower()
+    title = str(spec.get("title") or "").strip()[:90]
+    predict = str(spec.get("predict") or "").strip()[:220]
+    if not title or len(predict) < 12:
+        return None
+
+    if kind == "stage_flow":
+        raw_stages = spec.get("stages")
+        if not isinstance(raw_stages, list) or not (3 <= len(raw_stages) <= 6):
+            return None
+        stages = []
+        allowed_st = {"normal", "active", "ok", "warn", "fail"}
+        for i, st in enumerate(raw_stages, 1):
+            if not isinstance(st, dict):
+                return None
+            lbl = str(st.get("label") or "").strip()[:36]
+            detail = str(st.get("detail") or "").strip()[:260]
+            if not lbl or not detail:
+                return None
+            metric = str(st.get("metric") or "").strip()[:44]
+            status = str(st.get("status") or "normal").strip().lower()
+            if status not in allowed_st:
+                status = "normal"
+            stages.append({
+                "id": f"s{i}",
+                "label": lbl,
+                "detail": detail,
+                "metric": metric,
+                "status": status,
+            })
+        return {
+            "kind": "stage_flow",
+            "title": title,
+            "predict": predict,
+            "slider_label": str(spec.get("slider_label") or "Stage").strip()[:28],
+            "stages": stages,
+        }
+
+    if kind == "parametric_curve":
+        try:
+            xr = spec.get("x_range")
+            yr = spec.get("y_range")
+            if not (isinstance(xr, list) and len(xr) == 2 and isinstance(yr, list) and len(yr) == 2):
+                return None
+            x0, x1 = float(xr[0]), float(xr[1])
+            y0, y1 = float(yr[0]), float(yr[1])
+            if not (math.isfinite(x0) and math.isfinite(x1) and x1 > x0):
+                return None
+            if not (math.isfinite(y0) and math.isfinite(y1) and y1 > y0):
+                return None
+            pm = spec.get("param")
+            if not isinstance(pm, dict):
+                return None
+            pmin, pmax = float(pm.get("min")), float(pm.get("max"))
+            pstep = float(pm.get("step", (pmax - pmin) / 20.0))
+            pdef = float(pm.get("default", (pmin + pmax) / 2.0))
+            if not (math.isfinite(pmin) and math.isfinite(pmax) and pmax > pmin and pstep > 0):
+                return None
+            pdef = max(pmin, min(pmax, pdef))
+        except (TypeError, ValueError):
+            return None
+
+        raw_curves = spec.get("curves")
+        if not isinstance(raw_curves, list) or not (1 <= len(raw_curves) <= 3):
+            return None
+        allowed_col = {"fg", "amber", "green", "red"}
+        curves = []
+        for cv in raw_curves:
+            if not isinstance(cv, dict):
+                return None
+            clbl = str(cv.get("label") or "").strip()[:40]
+            expr = str(cv.get("expr") or "").strip()
+            col = str(cv.get("color") or "fg").strip().lower()
+            if col not in allowed_col:
+                col = "fg"
+            if not clbl or not expr:
+                return None
+            # Verify expression parses cleanly and produces finite numbers
+            finite_hits = 0
+            try:
+                for k in range(5):
+                    xv = x0 + (x1 - x0) * (k / 4.0)
+                    yv = eval_safe_math_expr(expr, xv, pdef)
+                    if math.isfinite(yv):
+                        finite_hits += 1
+            except ValueError:
+                return None
+            if finite_hits < 2:
+                return None
+            curves.append({
+                "label": clbl,
+                "expr": expr,
+                "color": col,
+                "dashed": bool(cv.get("dashed", False)),
+            })
+
+        out_spec: dict[str, Any] = {
+            "kind": "parametric_curve",
+            "title": title,
+            "predict": predict,
+            "x_label": str(spec.get("x_label") or "x").strip()[:56],
+            "y_label": str(spec.get("y_label") or "y").strip()[:56],
+            "x_range": [x0, x1],
+            "y_range": [y0, y1],
+            "param": {
+                "name": str(pm.get("name") or "p").strip()[:16],
+                "label": str(pm.get("label") or "Parameter p").strip()[:32],
+                "min": pmin,
+                "max": pmax,
+                "step": pstep,
+                "default": pdef,
+                "unit": str(pm.get("unit") or "").strip()[:16],
+            },
+            "curves": curves,
+        }
+        thr = spec.get("threshold")
+        if isinstance(thr, dict):
+            tlbl = str(thr.get("label") or "").strip()[:40]
+            if "y" in thr and thr["y"] is not None:
+                try:
+                    ty = float(thr["y"])
+                    if math.isfinite(ty):
+                        out_spec["threshold"] = {"y": ty, "label": tlbl}
+                except (TypeError, ValueError):
+                    pass
+            elif "x" in thr and thr["x"] is not None:
+                try:
+                    tx = float(thr["x"])
+                    if math.isfinite(tx):
+                        out_spec["threshold"] = {"x": tx, "label": tlbl}
+                except (TypeError, ValueError):
+                    pass
+        return out_spec
+
+    return None
 
 
 def _ollama_host() -> str:
@@ -333,11 +731,144 @@ def resolve_model(provider: str, model: str | None = None) -> str:
 def get_provider_info() -> dict[str, Any]:
     """Return non-secret provider metadata for /api/config and startup diagnostics."""
     prov = resolve_provider()
+    explicit = (os.environ.get("GRASP_PROVIDER") or "auto").strip().lower()
+    has_key = False
+    if prov == "openai":
+        has_key = bool((os.environ.get("OPENAI_API_KEY") or "").strip())
+    elif prov == "anthropic":
+        has_key = bool((os.environ.get("ANTHROPIC_API_KEY") or "").strip())
+    elif prov == "gemini":
+        has_key = bool((os.environ.get("GEMINI_API_KEY") or "").strip())
+    elif prov in ("claude-cli", "ollama"):
+        has_key = True
     return {
         "provider": prov,
+        "configured_provider": explicit or "auto",
         "model": resolve_model(prov) if prov != "unconfigured" else "",
         "configured": prov != "unconfigured",
+        "has_key": has_key,
+        "base_url": (os.environ.get("OPENAI_BASE_URL") or "").strip(),
+        "ollama_host": _ollama_host(),
+        "cli_available": bool(shutil.which(CLAUDE_BIN)),
+        "ollama_reachable": _ollama_reachable(timeout=0.35),
     }
+
+
+_CONFIG_ALLOWED_PROVIDERS = {"auto", "claude-cli", "openai", "ollama", "anthropic", "gemini"}
+
+
+def save_provider_config(updates: dict[str, Any], env_path: Path | None = None) -> dict[str, Any]:
+    """Safely update LLM provider settings in memory and atomically persist to local .env (0600)."""
+    target_env = env_path or (BASE_DIR / ".env")
+    prov = str(updates.get("provider") or "auto").strip().lower()
+    if prov not in _CONFIG_ALLOWED_PROVIDERS:
+        raise ValueError(f"Unsupported provider '{prov}'.")
+
+    kv_updates: dict[str, str] = {"GRASP_PROVIDER": prov}
+    if "model" in updates:
+        model_val = str(updates.get("model") or "").strip()
+        if "\n" in model_val or "\r" in model_val:
+            raise ValueError("Invalid model name.")
+        kv_updates["GRASP_MODEL"] = model_val
+
+    if "base_url" in updates:
+        bu = str(updates.get("base_url") or "").strip()
+        if bu and not re.match(r"^https?://", bu):
+            raise ValueError("Base URL must start with http:// or https://")
+        kv_updates["OPENAI_BASE_URL"] = bu
+
+    if "ollama_host" in updates:
+        oh = str(updates.get("ollama_host") or "").strip()
+        if oh and not re.match(r"^https?://", oh):
+            raise ValueError("Ollama host must start with http:// or https://")
+        kv_updates["OLLAMA_HOST"] = oh
+
+    # Optional secret key (only overwrite if non-empty string supplied; never echo back!)
+    secret_val = str(updates.get("secret") or "").strip()
+    if secret_val:
+        if "\n" in secret_val or "\r" in secret_val:
+            raise ValueError("Invalid key format.")
+        key_var = {
+            "openai": "OPENAI_API_KEY",
+            "anthropic": "ANTHROPIC_API_KEY",
+            "gemini": "GEMINI_API_KEY",
+        }.get(prov)
+        if key_var:
+            kv_updates[key_var] = secret_val
+
+    # Apply to live process environment
+    for k, v in kv_updates.items():
+        if v:
+            os.environ[k] = v
+        elif k in ("GRASP_MODEL", "OPENAI_BASE_URL", "OLLAMA_HOST"):
+            os.environ.pop(k, None)
+
+    # Atomic 0600 write preserving unrelated .env lines (e.g. GRASP_NOTES_DIR)
+    existing_lines: list[str] = []
+    if target_env.exists() and target_env.is_file():
+        existing_lines = target_env.read_text(encoding="utf-8").splitlines()
+    handled: set[str] = set()
+    new_lines: list[str] = []
+    for ln in existing_lines:
+        stripped = ln.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            k = stripped.split("=", 1)[0].strip()
+            if k in kv_updates:
+                handled.add(k)
+                if kv_updates[k]:
+                    new_lines.append(f"{k}={kv_updates[k]}")
+                continue
+        new_lines.append(ln)
+    for k, v in kv_updates.items():
+        if k not in handled and v:
+            new_lines.append(f"{k}={v}")
+
+    target_env.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".env.tmp.", dir=str(target_env.parent))
+    try:
+        os.chmod(tmp_name, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(new_lines).rstrip() + "\n")
+        os.replace(tmp_name, target_env)
+        try:
+            os.chmod(target_env, 0o600)
+        except OSError:
+            pass
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+    return get_provider_info()
+
+
+def test_provider_connection() -> dict[str, Any]:
+    """Run a fast live connectivity check against the currently configured LLM backend."""
+    info = get_provider_info()
+    if not info["configured"]:
+        return {"ok": False, "provider": "unconfigured", "model": "", "error": "No LLM backend configured."}
+    t0 = time.monotonic()
+    try:
+        out = call_llm("Reply with the single word OK.", timeout=25)
+        ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "ok": True,
+            "provider": info["provider"],
+            "model": info["model"],
+            "latency_ms": ms,
+            "reply": (out or "").strip()[:48],
+        }
+    except Exception as exc:
+        ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "ok": False,
+            "provider": info["provider"],
+            "model": info["model"],
+            "latency_ms": ms,
+            "error": str(exc)[:300],
+        }
 
 
 def _http_post_json(url: str, payload: dict[str, Any], headers: dict[str, str], timeout: int) -> dict[str, Any]:
@@ -369,6 +900,7 @@ def _call_claude_cli_subprocess(
     tools: str = "",
     add_dirs: list[Path] | None = None,
     timeout: int = 120,
+    cancel_event: threading.Event | None = None,
 ) -> str:
     """Invoke local subscription Claude CLI from a clean isolated /tmp cwd (zero API cost)."""
     with tempfile.TemporaryDirectory(prefix="grasp-cli-") as td:
@@ -383,10 +915,29 @@ def _call_claude_cli_subprocess(
         for d in add_dirs or []:
             cmd.extend(["--add-dir", str(d)])
         cmd.extend(["--", prompt])
-        r = subprocess.run(cmd, cwd=td, capture_output=True, text=True, timeout=timeout)
-        if r.returncode != 0:
-            raise RuntimeError(f"Claude CLI error: {(r.stderr or r.stdout)[:400]}")
-        return r.stdout.strip()
+        if cancel_event is None:
+            r = subprocess.run(cmd, cwd=td, capture_output=True, text=True, timeout=timeout)
+            if r.returncode != 0:
+                raise RuntimeError(f"Claude CLI error: {(r.stderr or r.stdout)[:400]}")
+            return r.stdout.strip()
+        proc = subprocess.Popen(cmd, cwd=td, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.monotonic() + timeout
+        while proc.poll() is None:
+            if cancel_event.is_set():
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                raise CompileCancelledError("Compilation cancelled.")
+            if time.monotonic() > deadline:
+                proc.kill()
+                raise TimeoutError(f"Claude CLI timed out after {timeout}s.")
+            time.sleep(0.15)
+        out, err = proc.communicate()
+        if proc.returncode != 0:
+            raise RuntimeError(f"Claude CLI error: {(err or out)[:400]}")
+        return (out or "").strip()
 
 
 def _call_openai_api(prompt: str, model: str, images: list[Path] | None = None, timeout: int = 120) -> str:
@@ -427,7 +978,7 @@ def _call_ollama_api(prompt: str, model: str, images: list[Path] | None = None, 
             msg["images"] = enc
     data = _http_post_json(
         f"{_ollama_host()}/api/chat",
-        {"model": model, "messages": [msg], "stream": False, "options": {"temperature": 0.3}},
+        {"model": model, "messages": [msg], "stream": False, "options": {"temperature": 0.3, "num_ctx": 16384}},
         headers={},
         timeout=timeout,
     )
@@ -481,17 +1032,22 @@ def call_llm(
     add_dirs: list[Path] | None = None,
     images: list[Path] | None = None,
     timeout: int = 120,
+    cancel_event: threading.Event | None = None,
 ) -> str:
     """Route an LLM request to the configured provider (Claude CLI, OpenAI-compatible, Ollama, Anthropic, or Gemini)."""
+    if cancel_event and cancel_event.is_set():
+        raise CompileCancelledError("Compilation cancelled.")
     prov = resolve_provider()
     if prov == "unconfigured":
         raise RuntimeError(
-            "No LLM backend configured. Set OPENAI_API_KEY (works with OpenAI/OpenRouter/Groq/DeepSeek), "
+            "No LLM backend configured. Open Configure LLM in the lesson menu or set OPENAI_API_KEY, "
             "run Ollama locally (ollama serve), set ANTHROPIC_API_KEY / GEMINI_API_KEY, or install Claude Code CLI."
         )
     use_model = resolve_model(prov, model=model)
     if prov == "claude-cli":
-        return _call_claude_cli_subprocess(prompt, model=use_model, tools=tools, add_dirs=add_dirs, timeout=timeout)
+        return _call_claude_cli_subprocess(
+            prompt, model=use_model, tools=tools, add_dirs=add_dirs, timeout=timeout, cancel_event=cancel_event
+        )
     if prov == "openai":
         return _call_openai_api(prompt, model=use_model, images=images, timeout=timeout)
     if prov == "ollama":
@@ -510,9 +1066,12 @@ def call_claude_cli(
     add_dirs: list[Path] | None = None,
     images: list[Path] | None = None,
     timeout: int = 120,
+    cancel_event: threading.Event | None = None,
 ) -> str:
     """Backward-compatible entry point delegating to the multi-provider `call_llm` router."""
-    return call_llm(prompt, model=model, tools=tools, add_dirs=add_dirs, images=images, timeout=timeout)
+    return call_llm(
+        prompt, model=model, tools=tools, add_dirs=add_dirs, images=images, timeout=timeout, cancel_event=cancel_event
+    )
 
 
 def _extract_pdf_text(pdf_path: Path) -> str:
@@ -592,10 +1151,10 @@ EVALUATION RULES:
 - Use clean LaTeX ($...$ or $$...$$) when math is needed. Do not use em dashes (—).
 - When passed = false, record the actual misconception in 1 short sentence in `break_summary` (for post-lesson notes).
 
-Return ONLY valid JSON:
+Return ONLY valid JSON (escape all LaTeX backslashes as \\\\):
 {{"passed": true/false, "feedback_md": "...", "break_summary": "..."}}"""
     raw = call_claude_cli(prompt, timeout=60)
-    data = _extract_json_block(raw)
+    data = _extract_json_with_repair(raw)
     return {
         "passed": bool(data.get("passed", False)),
         "feedback_md": str(data.get("feedback_md") or ""),
@@ -756,11 +1315,11 @@ CALIBRATION & EVALUATION RULES:
 10. If total < {pass_threshold}: since this question is now burned, clearly explain in 2-4 intuitive sentences EXACTLY where the answer broke and the intuition behind the right reasoning. Summarize the real gap in 1 short sentence in `gap_summary`.
 11. Use clean LaTeX ($...$ or $$...$$) where math is needed. Do not use em dashes (—).
 
-Return ONLY valid JSON:
+Return ONLY valid JSON (escape all LaTeX backslashes as \\\\):
 {{"breakdown": {{"intuition": 0, "math": 0, "clarity": 0}}, "feedback_md": "...", "gap_summary": "..."}}"""
 
     raw = call_claude_cli(prompt, timeout=65)
-    data = _extract_json_block(raw)
+    data = _extract_json_with_repair(raw)
     bd = data.get("breakdown") or {}
     intuition = max(0, min(4, int(round(float(bd.get("intuition", 0))))))
     math_pt = max(0, min(4, int(round(float(bd.get("math", 0))))))
@@ -855,7 +1414,7 @@ CRITICAL RULES:
 6. LANGUAGE RULE: Write `angle`, `prompt_md`, `placeholder`, and `rubric` in the SAME language as the room text (`lesson_md`) above (Turkish if the room is in Turkish, English if in English). Use clean LaTeX ($...$ / $$...$$) when relevant and do not use em dashes (—).
 7. Build a concise, mechanism-focused hidden rubric (4 + 4 + 2 = 10 pts), never a literal keyword checklist.
 
-Return ONLY valid JSON:
+Return ONLY valid JSON (escape all LaTeX backslashes as \\\\):
 {{
   "angle": "Short label for the fresh angle",
   "rigor_label": "{rigor_label}",
@@ -869,7 +1428,7 @@ Return ONLY valid JSON:
 }}"""
 
     raw = call_claude_cli(prompt, timeout=75)
-    data = _extract_json_block(raw)
+    data = _extract_json_with_repair(raw)
     rub = data.get("rubric") or {}
     return {
         "id": f"q-roll-{int(time.time() * 1000)}",
@@ -899,55 +1458,27 @@ def _safe_folder_name(text: str, fallback: str = "General") -> str:
     return cleaned[:48].strip("-") or fallback
 
 
-def compile_room_lesson(
+def _build_room_compile_prompt(
     topic: str,
-    source_text: str = "",
-    source_name: str = "",
-    source_pdf_bytes: bytes | None = None,
-    num_rooms: int = 4,
-    level: str = "",
-    vault_folder: str = "",
-) -> dict[str, Any]:
-    """Compile any topic, pasted notes, or PDF into a topic-agnostic Roguelike Room Mode lesson."""
-    topic = (topic or "").strip()
-    source_text = (source_text or "").strip()
-    source_name = (source_name or "").strip()
-    if not topic and source_name:
-        topic = Path(source_name).stem.replace("-", " ").replace("_", " ").strip()
-    if not topic:
-        raise ValueError("Lesson topic cannot be empty.")
+    level_txt: str,
+    n_rooms: int,
+    source_name: str,
+    source_block: str,
+    include_visuals: bool = True,
+) -> str:
+    visual_rule = ""
+    visual_schema = ""
+    if include_visuals:
+        visual_rule = """
+7. OPTIONAL INTERACTIVE LAB (`visual_spec`, MUST BE THE LAST KEY IN EACH ROOM):
+   - Emit `null` unless an interactive visual genuinely illuminates a mechanism better than prose alone. Never force decoration.
+   - Allowed kinds ONLY:
+     a) `"stage_flow"`: step-by-step causal/system/biological/architectural pipeline (`3-6` stages). Fields: `kind`, `title`, `predict` (REQUIRED active prediction prompt before dragging), `slider_label`, `stages: [{label, detail, metric, status}]` where status is `"normal"|"active"|"ok"|"warn"|"fail"`.
+     b) `"parametric_curve"`: quantitative curve/threshold explorer (`1-3` curves). Fields: `kind`, `title`, `predict` (REQUIRED prediction prompt before dragging), `x_label`, `y_label`, `x_range: [x0, x1]`, `y_range: [y0, y1]`, `param: {name, label, min, max, step, default, unit}`, `curves: [{label, expr, color: "fg"|"amber"|"green"|"red", dashed}]`, optional `threshold: {y or x, label}`.
+   - STRICT ASCII ONLY inside `visual_spec` (plain-text labels, ZERO LaTeX backslashes!). `expr` may ONLY use `x`, `p`, `pi`, `e`, `+ - * / ^`, `sin cos tan exp log ln sqrt abs min max pow clamp`."""
+        visual_schema = ',\n      "visual_spec": null'
 
-    n_rooms = max(2, min(6, int(num_rooms or 4)))
-    slug = _slugify(topic, fallback="room-lesson")
-    lesson_id = f"rm-{slug}-{int(time.time()) % 10000:04d}"
-    lesson_dir = DATA_DIR / lesson_id
-    lesson_dir.mkdir(parents=True, exist_ok=True)
-
-    add_dirs: list[Path] = []
-    tools = ""
-    source_block = ""
-    if source_pdf_bytes:
-        pdf_path = lesson_dir / "source.pdf"
-        pdf_path.write_bytes(source_pdf_bytes)
-        extracted = _extract_pdf_text(pdf_path)
-        if extracted:
-            source_block += f"SOURCE PDF EXCERPT ({source_name or 'source.pdf'}):\n{extracted[:45000]}\n"
-        else:
-            add_dirs.append(lesson_dir)
-            tools = "Read"
-            source_block += (
-                f"SOURCE PDF: First read `{pdf_path}` using the Read tool and build the rooms faithfully from its content.\n"
-            )
-    if source_text:
-        (lesson_dir / "source.txt").write_text(source_text, encoding="utf-8")
-        source_block += f"SOURCE TEXT / NOTES:\n{source_text[:45000]}\n"
-    if not source_block:
-        source_block = "(No external source text provided; design a coherent, rigorous, intuition-first curriculum from the topic and target level.)"
-
-    level_txt = level.strip() or "university / deep intuitive"
-    folder = _safe_folder_name(vault_folder or topic, fallback="General")
-
-    prompt = f"""You are a world-class educator and cognitive learning designer across all disciplines.
+    return f"""You are a world-class educator and cognitive learning designer across all disciplines.
 Compile a complete **Roguelike Room Mode** lesson package (JSON) for Grasp from the topic and optional source material below.
 
 Topic: {topic}
@@ -966,7 +1497,7 @@ PEDAGOGY & DESIGN RULES:
    - Phase 1 (`Phase 1 · Apply`): Real application, boundary case, derivation, or bug/failure diagnosis.
    - Phase 2 (`Phase 2 · Analyze · Transfer`): A transfer problem in a fresh, self-contained domain introduced in 2 sentences (independent of prior personal notes).
    - Phase 3 (`Phase 3 · Evaluate`): Present 2 subtle, plausible-sounding flawed claims and ask the learner to expose the technical/logical flaw in both.
-6. LANGUAGE RULE: Match the language of the user's topic and source material (if English, write everything in crisp, natural English; if Turkish, write everything in crisp, natural Turkish; etc.). Use clean LaTeX ($...$ / $$...$$) where relevant. Do not use em dashes (—).
+6. LANGUAGE RULE: Match the language of the user's topic and source material (if English, write everything in crisp, natural English; if Turkish, write everything in crisp, natural Turkish; etc.). Use clean LaTeX ($...$ / $$...$$) where relevant, escape every LaTeX backslash as `\\\\` inside JSON strings, and do not use em dashes (—).{visual_rule}
 
 Return ONLY valid JSON matching this schema:
 {{
@@ -996,7 +1527,7 @@ Return ONLY valid JSON matching this schema:
           "math": "4-point criteria...",
           "clarity": "2-point criteria..."
         }}
-      }}
+      }}{visual_schema}
     }}
   ],
   "boss": {{
@@ -1014,8 +1545,87 @@ Return ONLY valid JSON matching this schema:
   }}
 }}"""
 
-    raw = call_claude_cli(prompt, tools=tools, add_dirs=add_dirs, timeout=240)
-    plan = _extract_json_block(raw)
+
+def compile_room_lesson(
+    topic: str,
+    source_text: str = "",
+    source_name: str = "",
+    source_pdf_bytes: bytes | None = None,
+    num_rooms: int = 4,
+    level: str = "",
+    vault_folder: str = "",
+    cancel_event: threading.Event | None = None,
+    on_stage: Callable[[str, int], None] | None = None,
+) -> dict[str, Any]:
+    """Compile any topic, pasted notes, or PDF into a topic-agnostic Roguelike Room Mode lesson."""
+    def _stage(msg: str, idx: int) -> None:
+        if cancel_event and cancel_event.is_set():
+            raise CompileCancelledError("Compilation cancelled.")
+        if on_stage:
+            on_stage(msg, idx)
+
+    topic = (topic or "").strip()
+    source_text = (source_text or "").strip()
+    source_name = (source_name or "").strip()
+    if not topic and source_name:
+        topic = Path(source_name).stem.replace("-", " ").replace("_", " ").strip()
+    if not topic:
+        raise ValueError("Lesson topic cannot be empty.")
+
+    _stage("Preparing source material", 0)
+    n_rooms = max(2, min(6, int(num_rooms or 4)))
+    slug = _slugify(topic, fallback="room-lesson")
+    lesson_id = f"rm-{slug}-{int(time.time()) % 10000:04d}"
+    lesson_dir = DATA_DIR / lesson_id
+    lesson_dir.mkdir(parents=True, exist_ok=True)
+
+    add_dirs: list[Path] = []
+    tools = ""
+    source_block = ""
+    if source_pdf_bytes:
+        pdf_path = lesson_dir / "source.pdf"
+        pdf_path.write_bytes(source_pdf_bytes)
+        extracted = _extract_pdf_text(pdf_path)
+        if extracted:
+            source_block += f"SOURCE PDF EXCERPT ({source_name or 'source.pdf'}):\n{extracted[:45000]}\n"
+        else:
+            add_dirs.append(lesson_dir)
+            tools = "Read"
+            source_block += (
+                f"SOURCE PDF: First read `{pdf_path}` using the Read tool and build the rooms faithfully from its content.\n"
+            )
+    if source_text:
+        (lesson_dir / "source.txt").write_text(source_text, encoding="utf-8")
+        source_block += f"SOURCE TEXT / NOTES:\n{source_text[:45000]}\n"
+    if not source_block:
+        source_block = "(No external source text provided; design a coherent, rigorous, intuition-first curriculum from the topic and target level.)"
+
+    level_txt = level.strip() or "university / deep intuitive"
+    folder = _safe_folder_name(vault_folder or topic, fallback="General")
+    visuals_mode = (os.environ.get("GRASP_VISUALS") or "auto").strip().lower()
+    want_visuals = visuals_mode != "off"
+
+    _stage(f"Compiling {n_rooms} rooms, interactive labs & Bloom Boss", 1)
+    prompt = _build_room_compile_prompt(topic, level_txt, n_rooms, source_name, source_block, include_visuals=want_visuals)
+    cli_kw: dict[str, Any] = {"tools": tools, "add_dirs": add_dirs, "timeout": 240}
+    if cancel_event is not None:
+        cli_kw["cancel_event"] = cancel_event
+
+    raw = call_claude_cli(prompt, **cli_kw)
+    _stage("Validating rooms, rubrics & visual schemas", 2)
+    try:
+        plan = _extract_json_with_repair(raw, cancel_event=cancel_event)
+    except json.JSONDecodeError:
+        if not want_visuals:
+            raise
+        # Council fallback ladder step 4: recompile once without visual_spec so the lesson always lands
+        _stage("Retrying cleanly without optional visual specs", 2)
+        fallback_prompt = _build_room_compile_prompt(
+            topic, level_txt, n_rooms, source_name, source_block, include_visuals=False
+        )
+        raw2 = call_claude_cli(fallback_prompt, **cli_kw)
+        plan = _extract_json_with_repair(raw2, cancel_event=cancel_event)
+
     raw_rooms = plan.get("rooms") or []
     if not raw_rooms:
         raise RuntimeError("Lesson compilation failed: no rooms were generated.")
@@ -1027,7 +1637,8 @@ Return ONLY valid JSON matching this schema:
         sq = rm.get("seed_question") or {}
         rub = sq.get("rubric") or {}
         rm_rigor = str(rm.get("rigor_label") or lesson_rigor).strip()
-        rooms_norm.append({
+        v_spec = validate_visual_spec(rm.get("visual_spec"))
+        room_obj: dict[str, Any] = {
             "id": rid,
             "index": i,
             "short_title": str(rm.get("short_title") or rm.get("title") or f"Room {i}")[:28],
@@ -1050,7 +1661,10 @@ Return ONLY valid JSON matching this schema:
                     "clarity": str(rub.get("clarity") or "Clear and internally consistent."),
                 },
             },
-        })
+        }
+        if v_spec is not None:
+            room_obj["visual_spec"] = v_spec
+        rooms_norm.append(room_obj)
 
     boss = plan.get("boss") or {}
     phases = boss.get("phases") or []
@@ -1084,34 +1698,35 @@ Return ONLY valid JSON matching this schema:
             "title": str(boss.get("title") or f"{topic} · Bloom Boss"),
             "phases": phases_norm,
         },
-        "state": {
-            "max_watched_sec": 0,
-            "video_completed": False,
-            "rooms_completed": False,
-            "passed_stops": {},
-            "room_progress": {},
-            "boss_phase_idx": 0,
-            "boss_defeated": False,
-            "boss_breaks": [],
-            "questions": [],
-            "frames": [],
-            "notebook_pages": [],
-            "vault_draft": None,
-            "vault_committed": False,
-        },
+        "state": _empty_lesson_state(),
     }
+    _stage("Saving compiled lesson", 3)
     save_lesson(lesson)
     return lesson
 
 
-def compile_youtube_lesson(video_url: str, vault_folder: str = "") -> dict[str, Any]:
+def compile_youtube_lesson(
+    video_url: str,
+    vault_folder: str = "",
+    cancel_event: threading.Event | None = None,
+    on_stage: Callable[[str, int], None] | None = None,
+) -> dict[str, Any]:
     """Compile any YouTube lecture URL into a strict Grasp lesson JSON with spoiler-audited stops + hard Boss."""
+    def _stage(msg: str, idx: int) -> None:
+        if cancel_event and cancel_event.is_set():
+            raise CompileCancelledError("Compilation cancelled.")
+        if on_stage:
+            on_stage(msg, idx)
+
+    _stage("Fetching YouTube metadata & transcript", 0)
     video_id = extract_video_id(video_url)
     meta, transcript = fetch_youtube_metadata_and_transcript(video_id)
     lesson_id = f"yt-{video_id}"
     lesson_dir = DATA_DIR / lesson_id
     lesson_dir.mkdir(parents=True, exist_ok=True)
     (lesson_dir / "transcript.txt").write_text(transcript, encoding="utf-8")
+
+    _stage("Compiling 4 Auto-Pause stops & Bloom Boss", 1)
 
     prompt = f"""You are a world-class educator and cognitive learning designer across all disciplines.
 Compile a rigorous, intuition-first Grasp lesson plan (JSON) from the timestamped YouTube lecture transcript below.
@@ -1165,8 +1780,12 @@ Return ONLY valid JSON matching this schema:
   }}
 }}"""
 
-    raw = call_claude_cli(prompt, timeout=180)
-    plan = _extract_json_block(raw)
+    cli_kw: dict[str, Any] = {"timeout": 180}
+    if cancel_event is not None:
+        cli_kw["cancel_event"] = cancel_event
+    raw = call_claude_cli(prompt, **cli_kw)
+    _stage("Auditing stop frames & saving lesson", 2)
+    plan = _extract_json_with_repair(raw, cancel_event=cancel_event)
     folder = _safe_folder_name(vault_folder or str(plan.get("folder_name") or meta["title"]), fallback="General")
 
     # Pull verification frames for the selected stops to catch obvious visual spoilers
@@ -1299,7 +1918,7 @@ Return ONLY valid JSON:
     add_dirs = [lesson_dir] if nb_existing else []
     tools = "Read" if nb_existing else ""
     raw = call_claude_cli(prompt, tools=tools, add_dirs=add_dirs, images=nb_existing or None, timeout=120)
-    draft = _extract_json_block(raw)
+    draft = _extract_json_with_repair(raw)
     draft["folder"] = folder
     draft["selected_frames"] = [f["filename"] for f in frames_meta]
     return draft
@@ -1350,17 +1969,264 @@ def commit_vault_note(lesson: dict[str, Any], draft: dict[str, Any]) -> dict[str
     }
 
 
+def _empty_lesson_state() -> dict[str, Any]:
+    return {
+        "max_watched_sec": 0,
+        "video_completed": False,
+        "rooms_completed": False,
+        "passed_stops": {},
+        "room_progress": {},
+        "boss_phase_idx": 0,
+        "boss_defeated": False,
+        "boss_breaks": [],
+        "questions": [],
+        "frames": [],
+        "notebook_pages": [],
+        "vault_draft": None,
+        "vault_committed": False,
+    }
+
+
 def load_lesson(lesson_id: str) -> dict[str, Any]:
     p = DATA_DIR / lesson_id / "lesson.json"
     if not p.exists():
         raise FileNotFoundError(lesson_id)
-    return json.loads(p.read_text(encoding="utf-8"))
+    with _lesson_lock(lesson_id):
+        return json.loads(p.read_text(encoding="utf-8"))
 
 
 def save_lesson(lesson: dict[str, Any]) -> None:
-    d = DATA_DIR / lesson["id"]
+    lid = str(lesson["id"])
+    d = DATA_DIR / lid
     d.mkdir(parents=True, exist_ok=True)
-    (d / "lesson.json").write_text(json.dumps(lesson, ensure_ascii=False, indent=2), encoding="utf-8")
+    payload = json.dumps(lesson, ensure_ascii=False, indent=2)
+    target = d / "lesson.json"
+    with _lesson_lock(lid):
+        fd, tmp_name = tempfile.mkstemp(prefix=".lesson.tmp.", dir=str(d))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+            last_err: OSError | None = None
+            for attempt in range(3):
+                try:
+                    os.replace(tmp_name, target)
+                    last_err = None
+                    break
+                except PermissionError as exc:
+                    last_err = exc
+                    time.sleep(0.04 * (attempt + 1))
+            if last_err is not None:
+                raise last_err
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+
+
+def reset_lesson_state(lesson: dict[str, Any]) -> dict[str, Any]:
+    """Reset learner progress cleanly while preserving the compiled curriculum."""
+    lesson["state"] = _empty_lesson_state()
+    save_lesson(lesson)
+    return lesson
+
+
+_SAFE_ANIM_PREFIX = "/static/samples/"
+
+
+def _sanitize_export_animation(anim: Any) -> dict[str, str] | None:
+    if not isinstance(anim, dict):
+        return None
+    src = str(anim.get("src") or "").strip()
+    if not src.startswith(_SAFE_ANIM_PREFIX) or ".." in src:
+        return None
+    out: dict[str, str] = {
+        "src": src,
+        "title": str(anim.get("title") or "Concept animation")[:120],
+        "caption": str(anim.get("caption") or "")[:300],
+    }
+    poster = str(anim.get("poster") or "").strip()
+    if poster.startswith(_SAFE_ANIM_PREFIX) and ".." not in poster:
+        out["poster"] = poster
+    return out
+
+
+def export_lesson_curriculum(lesson: dict[str, Any]) -> dict[str, Any]:
+    """Export a clean, portable curriculum-only .grasp.json package (format_version: 1)."""
+    mode = lesson.get("mode", "rooms")
+    rooms_out = []
+    for i, rm in enumerate(lesson.get("rooms") or [], 1):
+        entry: dict[str, Any] = {
+            "id": f"room-{i}",
+            "index": i,
+            "short_title": str(rm.get("short_title") or rm.get("title") or f"Room {i}")[:32],
+            "title": str(rm.get("title") or f"Room {i}"),
+            "subtitle": str(rm.get("subtitle") or ""),
+            "visual": rm.get("visual") if isinstance(rm.get("visual"), str) else None,
+            "rigor_label": str(rm.get("rigor_label") or lesson.get("rigor_label") or "Technical"),
+            "concept_core": str(rm.get("concept_core") or ""),
+            "lesson_md": str(rm.get("lesson_md") or ""),
+            "seed_question": rm.get("seed_question") or {},
+        }
+        v_spec = validate_visual_spec(rm.get("visual_spec"))
+        if v_spec is not None:
+            entry["visual_spec"] = v_spec
+        anim = _sanitize_export_animation(rm.get("animation"))
+        if anim is not None:
+            entry["animation"] = anim
+        rooms_out.append(entry)
+
+    return {
+        "format_version": 1,
+        "exported_at": _today_str(),
+        "lesson": {
+            "mode": mode,
+            "video_id": lesson.get("video_id") if mode == "video" else None,
+            "title": str(lesson.get("title") or "Untitled Lesson"),
+            "short_name": str(lesson.get("short_name") or lesson.get("title") or "Untitled")[:36],
+            "subtitle": str(lesson.get("subtitle") or ""),
+            "source_ref": str(lesson.get("source_ref") or ""),
+            "vault_folder": _safe_folder_name(str(lesson.get("vault_folder") or lesson.get("short_name") or "General")),
+            "rigor_label": str(lesson.get("rigor_label") or "Technical"),
+            "pass_threshold": max(5, min(10, int(lesson.get("pass_threshold", 8)))),
+            "duration_sec": int(lesson.get("duration_sec", 0) or 0),
+            "content_end_sec": int(lesson.get("content_end_sec", 0) or 0),
+            "stops": lesson.get("stops") or [] if mode == "video" else [],
+            "rooms": rooms_out,
+            "boss": lesson.get("boss") or {"title": "Bloom Boss", "phases": []},
+        },
+    }
+
+
+def import_lesson_curriculum(payload: Any) -> dict[str, Any]:
+    """Validate and import a portable .grasp.json package with fresh server-generated ID & clean state."""
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid .grasp.json file: root must be a JSON object.")
+    if payload.get("format_version") != 1:
+        raise ValueError("Unsupported .grasp.json format_version (expected 1).")
+    src = payload.get("lesson")
+    if not isinstance(src, dict):
+        raise ValueError("Missing 'lesson' object in .grasp.json file.")
+    mode = str(src.get("mode") or "rooms").strip().lower()
+    if mode not in ("rooms", "video"):
+        raise ValueError("Unsupported lesson mode (must be 'rooms' or 'video').")
+
+    title = str(src.get("title") or "").strip()[:140]
+    if not title:
+        raise ValueError("Lesson title cannot be empty.")
+
+    # Always regenerate server-side ID — never trust imported ID (blocks path traversal!)
+    slug = _slugify(title, fallback="imported")
+    lesson_id = f"imp-{slug}-{secrets.token_hex(2)}"
+
+    rooms_norm = []
+    if mode == "rooms":
+        raw_rooms = src.get("rooms")
+        if not isinstance(raw_rooms, list) or not (1 <= len(raw_rooms) <= 8):
+            raise ValueError("Room-mode imports must contain 1 to 8 rooms.")
+        for i, rm in enumerate(raw_rooms, 1):
+            if not isinstance(rm, dict):
+                raise ValueError(f"Room {i} must be an object.")
+            sq = rm.get("seed_question") if isinstance(rm.get("seed_question"), dict) else {}
+            rub = sq.get("rubric") if isinstance(sq.get("rubric"), dict) else {}
+            rm_rigor = str(rm.get("rigor_label") or src.get("rigor_label") or "Technical")[:36]
+            known_vis = rm.get("visual") if rm.get("visual") in (
+                "sampling_space", "flow_field", "euler_step", "brownian_scale", "ou_equilibrium"
+            ) else None
+            entry: dict[str, Any] = {
+                "id": f"room-{i}",
+                "index": i,
+                "short_title": str(rm.get("short_title") or rm.get("title") or f"Room {i}")[:32],
+                "title": str(rm.get("title") or f"Room {i}")[:140],
+                "subtitle": str(rm.get("subtitle") or "")[:240],
+                "visual": known_vis,
+                "rigor_label": rm_rigor,
+                "concept_core": str(rm.get("concept_core") or "")[:1200],
+                "lesson_md": str(rm.get("lesson_md") or "")[:25000],
+                "seed_question": {
+                    "id": f"q-{lesson_id}-r{i}-seed",
+                    "attempt_num": 1,
+                    "angle": str(sq.get("angle") or "Core understanding")[:140],
+                    "rigor_label": rm_rigor,
+                    "prompt_md": str(sq.get("prompt_md") or "Explain the core mechanism in your own words.")[:4000],
+                    "placeholder": str(sq.get("placeholder") or "Explain your reasoning...")[:180],
+                    "rubric": {
+                        "intuition": str(rub.get("intuition") or "Explains core mechanism accurately.")[:800],
+                        "math": str(rub.get("math") or "Handles technical details accurately.")[:800],
+                        "clarity": str(rub.get("clarity") or "Clear and internally consistent.")[:400],
+                    },
+                },
+            }
+            v_spec = validate_visual_spec(rm.get("visual_spec"))
+            if v_spec is not None:
+                entry["visual_spec"] = v_spec
+            anim = _sanitize_export_animation(rm.get("animation"))
+            if anim is not None:
+                entry["animation"] = anim
+            rooms_norm.append(entry)
+
+    stops_norm = []
+    video_id = None
+    if mode == "video":
+        vid = str(src.get("video_id") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{11}", vid):
+            raise ValueError("Video-mode imports require a valid 11-char YouTube video_id.")
+        video_id = vid
+        for i, st in enumerate(src.get("stops") or [], 1):
+            if not isinstance(st, dict):
+                continue
+            t_sec = max(0, int(st.get("time_sec", 0)))
+            stops_norm.append({
+                "id": f"stop-{i}",
+                "time_sec": t_sec,
+                "time_label": str(st.get("time_label") or format_ts(t_sec))[:16],
+                "short_title": str(st.get("short_title") or f"Stop {i}")[:40],
+                "kind": "pre-reveal",
+                "prompt_md": str(st.get("prompt_md") or "")[:3000],
+                "rubric": str(st.get("rubric") or "")[:1200],
+                "perde0_title": str(st.get("perde0_title") or "First intuition")[:80],
+                "perde0_md": str(st.get("perde0_md") or "")[:3000],
+            })
+
+    raw_boss = src.get("boss") if isinstance(src.get("boss"), dict) else {}
+    raw_phases = raw_boss.get("phases") if isinstance(raw_boss.get("phases"), list) else []
+    phases_norm = []
+    for i, ph in enumerate(raw_phases[:5], 1):
+        if not isinstance(ph, dict):
+            continue
+        phases_norm.append({
+            "id": f"phase-{i}",
+            "bloom_label": str(ph.get("bloom_label") or f"Phase {i}")[:48],
+            "title": str(ph.get("title") or f"Phase {i}")[:100],
+            "prompt_md": str(ph.get("prompt_md") or "")[:4000],
+            "placeholder": str(ph.get("placeholder") or "Write your answer...")[:180],
+            "rubric": str(ph.get("rubric") or "")[:2000],
+        })
+
+    lesson: dict[str, Any] = {
+        "id": lesson_id,
+        "mode": mode,
+        "video_id": video_id,
+        "title": title,
+        "short_name": str(src.get("short_name") or title)[:36],
+        "subtitle": str(src.get("subtitle") or "")[:220],
+        "source_ref": str(src.get("source_ref") or "Imported .grasp.json")[:120],
+        "vault_folder": _safe_folder_name(str(src.get("vault_folder") or title), fallback="General"),
+        "rigor_label": str(src.get("rigor_label") or "Technical")[:36],
+        "pass_threshold": max(5, min(10, int(src.get("pass_threshold", 8)))),
+        "duration_sec": max(0, int(src.get("duration_sec", 0) or 0)),
+        "content_end_sec": max(0, int(src.get("content_end_sec", 0) or 0)),
+        "stops": stops_norm,
+        "rooms": rooms_norm,
+        "boss": {
+            "title": str(raw_boss.get("title") or f"{title} · Bloom Boss")[:120],
+            "phases": phases_norm,
+        },
+        "state": _empty_lesson_state(),
+    }
+    save_lesson(lesson)
+    return lesson
 
 
 def seed_sample_lessons() -> list[str]:
@@ -1393,6 +2259,19 @@ def list_lessons() -> list[dict[str, Any]]:
         rooms = d.get("rooms") or []
         rp = st.get("room_progress") or {}
         rooms_cleared = sum(1 for r in rooms if rp.get(r["id"], {}).get("cleared", False))
+        # F-lite bridge: resurface burned gap_summary & boss_breaks as lightweight weak-spot telemetry
+        open_gaps: list[str] = []
+        for r in rooms:
+            rprog = rp.get(r["id"]) or {}
+            if not rprog.get("cleared", False):
+                for b in rprog.get("burned") or []:
+                    gs = str(b.get("gap_summary") or "").strip()
+                    if gs:
+                        open_gaps.append(f"R{r.get('index', '')}: {gs}")
+        if not st.get("boss_defeated", False):
+            for bb in st.get("boss_breaks") or []:
+                if str(bb).strip():
+                    open_gaps.append(str(bb).strip())
         out.append({
             "id": d["id"],
             "mode": mode,
@@ -1409,5 +2288,7 @@ def list_lessons() -> list[dict[str, Any]]:
             "video_completed": bool(st.get("video_completed", False)),
             "rooms_completed": bool(rooms) and rooms_cleared >= len(rooms),
             "boss_defeated": bool(st.get("boss_defeated", False)),
+            "open_gaps_count": len(open_gaps),
+            "open_gaps": open_gaps[-3:],
         })
     return out
