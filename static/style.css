@@ -631,6 +631,19 @@ input[type=range]::-moz-range-thumb{
   transition:border-color var(--t-hover) ease,background-color var(--t-hover) ease;
 }
 .rm-jump-gate:hover{border-color:var(--fg);background:var(--soft2)}
+.rm-manim-btn{
+  margin-left:auto;padding:6px 10px;min-height:28px;border:1px solid var(--line2);background:var(--bg-chamber);
+  font:500 10px/1 var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+  cursor:pointer;transition:border-color var(--t-hover) ease,color var(--t-hover) ease,opacity var(--t-hover) ease;
+}
+.rm-manim-btn:hover:not(:disabled){border-color:var(--amber);color:var(--amber)}
+.rm-manim-btn:disabled{opacity:.65;cursor:wait}
+.mcheck{
+  display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);background:var(--bg-chamber);
+  font:400 12.5px/1.4 var(--font-sans);color:var(--fg);cursor:pointer;user-select:none;
+}
+.mcheck input{accent-color:var(--amber);width:14px;height:14px;margin:0;cursor:pointer}
+.mcheck .opt{color:var(--dim);font:400 11px/1 var(--font-mono)}
 
 /* Left Reading Monograph Chamber */
 .rm-read{position:relative;height:100%;min-height:0;min-width:0;overflow:hidden;background:var(--bg)}

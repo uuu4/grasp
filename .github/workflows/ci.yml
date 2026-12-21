@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run Python unit & security tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Syntax-check frontend JavaScript
+        run: |
+          node --check static/app.js
+          node --check static/manim.js
+
+      - name: Validate bundled sample lessons & visual schemas
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, sys
+          sys.path.insert(0, '.')
+          import compiler
+
+          samples = sorted(pathlib.Path('samples').glob('*/lesson.json'))
+          assert len(samples) >= 4, f"Expected >= 4 bundled samples, got {len(samples)}"
+          for p in samples:
+              data = json.loads(p.read_text(encoding='utf-8'))
+              for r in data['rooms']:
+                  anim = r.get('animation')
+                  vs = r.get('visual_spec')
+                  if anim:
+                      mp4 = pathlib.Path(anim['src'].lstrip('/'))
+                      poster = pathlib.Path(anim['poster'].lstrip('/'))
+                      assert mp4.exists() and mp4.stat().st_size > 20_000, f"Missing MP4: {mp4}"
+                      assert poster.exists() and poster.stat().st_size > 5_000, f"Missing poster: {poster}"
+                  if vs and vs.get('kind') == 'schematic':
+                      norm, errs = compiler.validate_schematic_spec_detailed(vs)
+                      assert norm is not None and not errs, f"{p} {r['id']} schematic errors: {errs}"
+                  elif vs:
+                      assert compiler.validate_visual_spec(vs) is not None, f"{p} {r['id']} invalid visual_spec"
+          print(f"Validated {len(samples)} bundled sample lessons cleanly.")
+          PY

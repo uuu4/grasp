@@ -258,6 +258,7 @@
                   <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.2 6.2L4.8 8.8 9.8 3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/></svg>
                   CLEARED
                 </span>
+                <button type="button" class="rm-manim-btn" id="rmManimBtn" hidden title="Render a local Manim animation for this room">Render Manim</button>
                 <button type="button" class="rm-jump-gate" id="rmJumpGate">Gate Exam ↓</button>
               </div>
               <h1 class="rm-title" id="rmTitle"></h1>
@@ -498,6 +499,10 @@
         </label>
         <button class="mfile-clr" id="roomFileClear" type="button" hidden aria-label="Remove file">×</button>
       </div>
+      <label class="mcheck" id="roomManimWrap" hidden>
+        <input id="roomGenManim" type="checkbox">
+        <span>Generate local Manim animation <span class="opt">(1 key room · AST-checked)</span></span>
+      </label>
       <div class="mform-foot">
         <div class="seg-wrap">
           <span class="lab">Rooms</span>

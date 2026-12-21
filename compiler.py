@@ -7,6 +7,7 @@ Anthropic API, and Google Gemini API.
 """
 from __future__ import annotations
 
+import ast
 import base64
 import glob
 import importlib.util
@@ -697,6 +698,13 @@ def validate_schematic_spec_detailed(spec: Any) -> tuple[dict[str, Any] | None, 
         teaches = teaches[:220]
 
     raw_els = spec.get("elements")
+    if isinstance(raw_els, list) and 1 <= len(raw_els) <= 8:
+        coerced: dict[str, Any] = {}
+        for item in raw_els:
+            if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
+                coerced[item["id"].strip()] = {k: v for k, v in item.items() if k != "id"}
+        if len(coerced) == len(raw_els):
+            raw_els = coerced
     if not isinstance(raw_els, dict) or not (1 <= len(raw_els) <= 8):
         errors.append("elements: must be an object with 1..8 entries")
         return None, errors
@@ -1602,6 +1610,7 @@ def get_provider_info() -> dict[str, Any]:
         has_key = bool((os.environ.get("GEMINI_API_KEY") or "").strip())
     elif prov in ("claude-cli", "ollama"):
         has_key = True
+    runner = detect_manim_runner()
     return {
         "provider": prov,
         "configured_provider": explicit or "auto",
@@ -1612,6 +1621,9 @@ def get_provider_info() -> dict[str, Any]:
         "ollama_host": _ollama_host(),
         "cli_available": bool(shutil.which(CLAUDE_BIN)),
         "ollama_reachable": _ollama_reachable(timeout=0.35),
+        "manim_enabled": is_manim_enabled(),
+        "manim_available": runner is not None,
+        "manim_runner": ("uv" if runner and Path(runner[0]).name == "uv" else ("manim" if runner else "")),
     }
 
 
@@ -2398,7 +2410,7 @@ def _build_room_compile_prompt(
    - Allowed kinds:
      a) `"schematic"` (preferred for OS, systems, networking, DB, compilers, hardware, causal mechanisms — Tech with Nikola / BitLemon spatial model):
         LLM authors ONLY topology & state diffs (ZERO pixel coordinates, ZERO hex colors).
-        Fields: `kind: "schematic"`, `version: 1`, `title`, `predict` (REQUIRED active prediction prompt), `teaches` (1-sentence spatial invariant), `elements` (1..8 named entities of 4 types ONLY:
+        Fields: `kind: "schematic"`, `version: 1`, `title`, `predict` (REQUIRED active prediction prompt), `teaches` (1-sentence spatial invariant), `elements` (MUST be a JSON object/dict keyed by short ID, e.g. `{"addr": {...}, "cache": {...}}`, NOT an array; 1..8 entries of 4 types ONLY:
           - `strip`: `{type:"strip", title, segs:[{id, label(<=10ch), value(<=10ch), w(1..3), tone}]}` -> anchors `el.segId`
           - `table`: `{type:"table", title, cols:[2..4], rows:[1..8]}` -> anchors `el.r<i>`, `el.r<i>.c<j>`
           - `slots`: `{type:"slots", title, count(1..16), cols(1..8), index:true, prefix:"F", initial:[{slot,value,tone}]}` -> anchors `el.s<i>`
@@ -2494,6 +2506,7 @@ def compile_room_lesson(
     num_rooms: int = 4,
     level: str = "",
     vault_folder: str = "",
+    generate_manim: bool = False,
     cancel_event: threading.Event | None = None,
     on_stage: Callable[[str, int], None] | None = None,
 ) -> dict[str, Any]:
@@ -2611,6 +2624,8 @@ def compile_room_lesson(
             room_obj["visual_spec"] = v_spec
         elif want_visuals:
             _attach_manim(room_obj, rm.get("manim_scene"))
+        if rm.get("needs_custom"):
+            room_obj["_needs_custom"] = str(rm.get("needs_custom"))[:240]
         rooms_norm.append(room_obj)
 
     boss = plan.get("boss") or {}
@@ -2648,7 +2663,21 @@ def compile_room_lesson(
         },
         "state": _empty_lesson_state(),
     }
-    _stage("Saving compiled lesson", 3)
+    want_manim = bool(generate_manim) and is_manim_enabled() and (detect_manim_runner() is not None)
+    if want_manim and rooms_norm:
+        _stage("Rendering local Manim concept animation", 3)
+        target_rm = _pick_manim_candidate_room(rooms_norm)
+        try:
+            anim = render_room_manim_animation(lesson, target_rm, cancel_event=cancel_event)
+            if anim:
+                target_rm["animation"] = anim
+        except CompileCancelledError:
+            raise
+        except Exception as exc:
+            _log_visual_gap(lesson_id, target_rm["id"], topic, f"manim_render_failed: {str(exc)[:220]}")
+    for rm in rooms_norm:
+        rm.pop("_needs_custom", None)
+    _stage("Saving compiled lesson", 4 if want_manim else 3)
     save_lesson(lesson)
     return lesson
 
@@ -3323,3 +3352,325 @@ def list_lessons(*, samples: bool = False) -> list[dict[str, Any]]:
             "open_gaps": open_gaps[-3:],
         })
     return out
+
+
+# ---------- Opt-in Local Manim Concept Animation Hook (AST-Gated) ----------
+
+_MANIM_ALLOWED_IMPORTS = {"manim", "numpy", "math"}
+_MANIM_FORBIDDEN_NAMES = {
+    "__import__", "__builtins__", "__loader__", "__spec__", "__file__", "__cached__",
+    "eval", "exec", "compile", "open", "input", "breakpoint", "globals", "locals",
+    "vars", "getattr", "setattr", "delattr", "memoryview", "help", "exit", "quit",
+    "os", "sys", "subprocess", "shutil", "pathlib", "socket", "urllib", "http",
+    "ctypes", "importlib", "pickle", "marshal", "builtins", "io",
+}
+_MANIM_FORBIDDEN_CALL_ATTRS = {
+    "system", "popen", "spawn", "fork", "execv", "execve", "unlink", "remove",
+    "rmdir", "rmtree", "mkdir", "makedirs", "write_text", "write_bytes",
+    "read_text", "read_bytes", "expanduser", "resolve", "open", "load", "loads",
+}
+_MANIM_SCENE_BASES = {"Scene", "MovingCameraScene", "ThreeDScene", "ZoomedScene"}
+_SUBPROCESS_SECRET_PREFIXES = (
+    "OPENAI_", "ANTHROPIC_", "GEMINI_", "GOOGLE_", "CLAUDE_", "AWS_",
+    "GITHUB_", "GH_", "HF_", "HUGGINGFACE_", "GROQ_", "DEEPSEEK_", "OPENROUTER_",
+)
+
+
+def is_manim_enabled() -> bool:
+    """Return True only when user explicitly opted in via --manim or GRASP_MANIM=1."""
+    return (os.environ.get("GRASP_MANIM") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def detect_manim_runner() -> list[str] | None:
+    """Find a local Manim invocation (`GRASP_MANIM_BIN`, `manim`, or `uv run --with manim manim`)."""
+    custom = (os.environ.get("GRASP_MANIM_BIN") or "").strip()
+    if custom:
+        resolved = shutil.which(custom) or (custom if Path(custom).is_file() else None)
+        if resolved:
+            return [resolved]
+    m = shutil.which("manim")
+    if m:
+        return [m]
+    uv = shutil.which("uv")
+    if uv:
+        return [uv, "run", "--with", "manim", "manim"]
+    return None
+
+
+def _sanitized_subprocess_env() -> dict[str, str]:
+    """Strip API keys and tokens before spawning local Manim rendering subprocesses."""
+    out: dict[str, str] = {}
+    for k, v in os.environ.items():
+        ku = k.upper()
+        if any(ku.startswith(pref) for pref in _SUBPROCESS_SECRET_PREFIXES):
+            continue
+        if ku.endswith("_API_KEY") or ku.endswith("_SECRET") or ku.endswith("_TOKEN"):
+            continue
+        out[k] = v
+    return out
+
+
+def validate_manim_source(code: str) -> str:
+    """Static AST safety gate for LLM-generated Manim Python scenes.
+
+    Allows ONLY `manim`, `numpy`, and `math` imports, blocks dunder attribute traversal,
+    dynamic execution, filesystem/network access, and requires a Scene subclass with `construct`.
+    Returns the validated Scene class name or raises ValueError.
+    """
+    if not isinstance(code, str) or not code.strip():
+        raise ValueError("Manim source code is empty.")
+    if len(code) > 25_000:
+        raise ValueError("Manim source exceeds 25,000-character safety cap.")
+    try:
+        tree = ast.parse(code, filename="grasp_scene.py", mode="exec")
+    except SyntaxError as exc:
+        raise ValueError(f"Manim syntax error at line {exc.lineno}: {exc.msg}") from exc
+
+    scene_classes: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = (alias.name or "").split(".", 1)[0]
+                if root not in _MANIM_ALLOWED_IMPORTS:
+                    raise ValueError(f"Forbidden import in Manim scene: '{alias.name}'")
+        elif isinstance(node, ast.ImportFrom):
+            if node.level and node.level > 0:
+                raise ValueError("Relative imports are forbidden in Manim scenes.")
+            root = (node.module or "").split(".", 1)[0]
+            if root not in _MANIM_ALLOWED_IMPORTS:
+                raise ValueError(f"Forbidden import in Manim scene: 'from {node.module}'")
+        elif isinstance(node, ast.Attribute):
+            if node.attr.startswith("__"):
+                raise ValueError(f"Forbidden dunder attribute access: '.{node.attr}'")
+        elif isinstance(node, ast.Name):
+            if node.id in _MANIM_FORBIDDEN_NAMES:
+                raise ValueError(f"Forbidden symbol in Manim scene: '{node.id}'")
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute) and node.func.attr in _MANIM_FORBIDDEN_CALL_ATTRS:
+                raise ValueError(f"Forbidden method call in Manim scene: '.{node.func.attr}()'")
+            if isinstance(node.func, ast.Name) and node.func.id == "type" and len(node.args) >= 3:
+                raise ValueError("Dynamic class construction via type() is forbidden.")
+        elif isinstance(node, ast.ClassDef):
+            base_names = set()
+            for b in node.bases:
+                if isinstance(b, ast.Name):
+                    base_names.add(b.id)
+                elif isinstance(b, ast.Attribute):
+                    base_names.add(b.attr)
+            if base_names & _MANIM_SCENE_BASES:
+                has_construct = any(
+                    isinstance(item, ast.FunctionDef) and item.name == "construct"
+                    for item in node.body
+                )
+                if has_construct:
+                    scene_classes.append(node.name)
+
+    if not scene_classes:
+        raise ValueError("Manim source must define a Scene subclass with a construct(self) method.")
+    return scene_classes[0]
+
+
+def _extract_python_code(raw: str) -> str:
+    txt = (raw or "").strip()
+    m = re.search(r"```(?:python|py)?\s*\n(.*?)```", txt, flags=re.DOTALL | re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+    return txt
+
+
+def _pick_manim_candidate_room(rooms: list[dict[str, Any]]) -> dict[str, Any]:
+    """Choose the single highest-value room for automatic Manim rendering (continuous/3D concepts first)."""
+    unrendered = [rm for rm in rooms if not rm.get("animation")] or rooms
+    for rm in unrendered:
+        if rm.get("_needs_custom"):
+            return rm
+    for rm in unrendered:
+        if not rm.get("visual_spec"):
+            return rm
+    for rm in unrendered:
+        vs = rm.get("visual_spec") or {}
+        if vs.get("kind") != "schematic":
+            return rm
+    return unrendered[0]
+
+
+def _build_manim_scene_prompt(lesson: dict[str, Any], room: dict[str, Any], prev_error: str = "") -> str:
+    err_block = ""
+    if prev_error:
+        err_block = (
+            "\nPREVIOUS ATTEMPT FAILED WITH THIS ERROR — FIX IT COMPLETELY:\n"
+            f"```\n{prev_error[-1500:]}\n```\n"
+        )
+    return f"""Write a clean, self-contained **Manim Community v0.19+** Python scene (`1280x560`, 30 fps) that builds deep visual/geometric/spatial intuition for this Grasp room.
+
+Lesson: {lesson.get('title', '')}
+Room: {room.get('title', '')} — {room.get('subtitle', '')}
+Core concept: {room.get('concept_core', '')}
+Room excerpt:
+{(room.get('lesson_md') or '')[:2600]}
+{err_block}
+STRICT VISUAL & TECHNICAL RULES:
+1. Allowed imports ONLY: `from manim import *`, `import numpy as np`, `import math`. ZERO other imports (no os, sys, pathlib, subprocess, etc.) and ZERO dunder attributes (`__...__`).
+2. Define ONE `class GraspConceptScene(Scene):` (or `ThreeDScene`) with `def construct(self):`.
+3. Visual palette (Swiss dark editorial — match Grasp UI `#08090B` seamlessly):
+   - Set `self.camera.background_color = "#08090B"`
+   - Primary warm ivory `#ECE9E2`, dim slate `#8E8B83`, amber accent `#E0A43E`, cyan `#63B3ED`, emerald `#4ADE80`, crimson `#F87171`.
+4. **NO LaTeX / NO `MathTex` / NO `Tex`!** Use `Text(..., font="Monospace")` or `Text(...)` with clean Unicode math (`λ`, `ψ`, `Δ`, `→`, `e^(-κx)`, `²`) so rendering NEVER fails on machines without TeX Live installed!
+5. Keep total duration **6 to 9 seconds**, high visual signal, smooth continuous motion (waves, 3D projected helices/curves, vector fields, fields, geometric deformations — NOT boring boxed slide text!).
+6. Keep generous margins inside the 16:7 wide frame (`frame_width ~ 14.2`, `frame_height ~ 6.2`) so zero text overlaps or clips at the edges.
+7. Output ONLY the Python code inside a single ```python ... ``` block."""
+
+
+def _run_manim_render(
+    code: str,
+    scene_class: str,
+    out_mp4: Path,
+    out_poster: Path,
+    cancel_event: threading.Event | None = None,
+    timeout: int = 120,
+) -> tuple[Path, Path | None]:
+    runner = detect_manim_runner()
+    if not runner:
+        raise RuntimeError("Manim is not installed locally. Install `manim` or `uv` first.")
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="grasp-manim-") as td:
+        td_path = Path(td)
+        scene_py = td_path / "scene.py"
+        cfg_file = td_path / "manim.cfg"
+        media_dir = td_path / "media"
+        scene_py.write_text(code, encoding="utf-8")
+        cfg_file.write_text(
+            "[CLI]\nbackground_color = #08090B\npixel_width = 1280\npixel_height = 560\nframe_rate = 30\n",
+            encoding="utf-8",
+        )
+        cmd = [
+            *runner,
+            "-c", str(cfg_file),
+            "--format", "mp4",
+            "--disable_caching",
+            "--media_dir", str(media_dir),
+            str(scene_py),
+            scene_class,
+        ]
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(td_path),
+            env=_sanitized_subprocess_env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        t0 = time.monotonic()
+        while proc.poll() is None:
+            if cancel_event and cancel_event.is_set():
+                proc.kill()
+                proc.wait(timeout=5)
+                raise CompileCancelledError("Manim rendering cancelled.")
+            if time.monotonic() - t0 > timeout:
+                proc.kill()
+                proc.wait(timeout=5)
+                raise RuntimeError(f"Manim rendering timed out after {timeout}s.")
+            time.sleep(0.2)
+        stdout, stderr = proc.communicate(timeout=5)
+        if proc.returncode != 0:
+            err_tail = (stderr or stdout or "Manim exited with non-zero status").strip()[-1200:]
+            raise RuntimeError(f"Manim render error: {err_tail}")
+
+        mp4s = [p for p in media_dir.rglob("*.mp4") if "partial_movie_files" not in p.parts]
+        if not mp4s:
+            raise RuntimeError("Manim finished without producing an MP4 file.")
+        raw_mp4 = sorted(mp4s, key=lambda p: p.stat().st_mtime)[-1]
+
+        ffmpeg_bin = shutil.which("ffmpeg")
+        poster_out: Path | None = None
+        if ffmpeg_bin:
+            tmp_mp4 = out_mp4.with_suffix(".tmp.mp4")
+            r_enc = subprocess.run(
+                [
+                    ffmpeg_bin, "-y", "-v", "error", "-i", str(raw_mp4),
+                    "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+                    "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp_mp4),
+                ],
+                capture_output=True, text=True, timeout=40,
+            )
+            if r_enc.returncode == 0 and tmp_mp4.exists() and tmp_mp4.stat().st_size > 2000:
+                os.replace(tmp_mp4, out_mp4)
+            else:
+                tmp_mp4.unlink(missing_ok=True)
+                shutil.copy2(raw_mp4, out_mp4)
+
+            tmp_png = out_poster.with_suffix(".tmp.png")
+            r_png = subprocess.run(
+                [
+                    ffmpeg_bin, "-y", "-v", "error", "-ss", "2.0", "-i", str(out_mp4),
+                    "-frames:v", "1", str(tmp_png),
+                ],
+                capture_output=True, text=True, timeout=20,
+            )
+            if r_png.returncode != 0 or not tmp_png.exists() or tmp_png.stat().st_size < 1000:
+                r_png = subprocess.run(
+                    [
+                        ffmpeg_bin, "-y", "-v", "error", "-i", str(out_mp4),
+                        "-frames:v", "1", str(tmp_png),
+                    ],
+                    capture_output=True, text=True, timeout=20,
+                )
+            if r_png.returncode == 0 and tmp_png.exists() and tmp_png.stat().st_size > 1000:
+                os.replace(tmp_png, out_poster)
+                poster_out = out_poster
+            else:
+                tmp_png.unlink(missing_ok=True)
+        else:
+            shutil.copy2(raw_mp4, out_mp4)
+        return out_mp4, poster_out
+
+
+def render_room_manim_animation(
+    lesson: dict[str, Any],
+    room: dict[str, Any],
+    cancel_event: threading.Event | None = None,
+) -> dict[str, Any]:
+    """Generate, AST-verify, and locally render a Manim animation for any Grasp room (1-shot auto-repair)."""
+    if not is_manim_enabled():
+        raise PermissionError("Local Manim rendering is disabled. Start Grasp with `--manim` or set GRASP_MANIM=1.")
+    if detect_manim_runner() is None:
+        raise RuntimeError("No local Manim runner found. Install `manim` or `uv` first.")
+
+    lid = lesson["id"]
+    rid = room["id"]
+    manim_dir = DATA_DIR / lid / "manim"
+    out_mp4 = manim_dir / f"{rid}.mp4"
+    out_poster = manim_dir / f"{rid}.png"
+    out_src = manim_dir / f"{rid}.py"
+
+    last_err = ""
+    for attempt in range(2):
+        if cancel_event and cancel_event.is_set():
+            raise CompileCancelledError("Manim rendering cancelled.")
+        prompt = _build_manim_scene_prompt(lesson, room, prev_error=last_err)
+        raw = call_claude_cli(prompt, timeout=120, cancel_event=cancel_event)
+        code = _extract_python_code(raw)
+        try:
+            scene_cls = validate_manim_source(code)
+            mp4_path, poster_path = _run_manim_render(
+                code, scene_cls, out_mp4, out_poster, cancel_event=cancel_event
+            )
+            out_src.parent.mkdir(parents=True, exist_ok=True)
+            out_src.write_text(code, encoding="utf-8")
+            ver = int(time.time())
+            anim: dict[str, Any] = {
+                "src": f"/media/{lid}/manim/{mp4_path.name}?v={ver}",
+                "title": str(room.get("title") or "Concept Animation")[:80],
+                "caption": f"Local Manim animation generated for {room.get('short_title') or room.get('title')}.",
+                "generated": True,
+            }
+            if poster_path is not None and poster_path.exists():
+                anim["poster"] = f"/media/{lid}/manim/{poster_path.name}?v={ver}"
+            return anim
+        except CompileCancelledError:
+            raise
+        except Exception as exc:
+            last_err = str(exc)
+            if attempt >= 1:
+                raise RuntimeError(f"Manim scene generation failed after repair retry: {last_err}") from exc
+    raise RuntimeError(f"Manim scene generation failed: {last_err}")

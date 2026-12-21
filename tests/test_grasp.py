@@ -1385,6 +1385,14 @@ class TestCouncilReleaseFeatures(unittest.TestCase):
             self.assertIsNotNone(norm)
             self.assertEqual(norm["kind"], "schematic")
 
+        # 1b) Coerce elements array with explicit ids into dict (common LLM shape)
+        as_list = copy.deepcopy(vm["rooms"][0]["visual_spec"])
+        as_list["elements"] = [{"id": k, **v} for k, v in as_list["elements"].items()]
+        norm_l, errs_l = compiler.validate_schematic_spec_detailed(as_list)
+        self.assertEqual(errs_l, [])
+        self.assertIsNotNone(norm_l)
+        self.assertIsInstance(norm_l["elements"], dict)
+
         # 2) Reject unknown key at root / op level
         bad_key = copy.deepcopy(vm["rooms"][0]["visual_spec"])
         bad_key["pixel_width"] = 900
@@ -1435,6 +1443,185 @@ class TestCouncilReleaseFeatures(unittest.TestCase):
                 rec = json.loads(gap_file.read_text(encoding="utf-8").strip())
                 self.assertEqual(rec["topic"], "Fluid Dynamics")
                 self.assertIn("Navier-Stokes", rec["reason"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestLocalManimHook(unittest.TestCase):
+    """Tests for opt-in local --manim hook: AST safety gate, env stripping, HTTP CSRF/403, and graceful fallback."""
+
+    def test_ast_safety_gate_accepts_clean_scene_and_blocks_escapes(self):
+        good = (
+            "from manim import *\n"
+            "import numpy as np\n"
+            "import math\n\n"
+            "class WaveDemo(Scene):\n"
+            "    def construct(self):\n"
+            "        self.camera.background_color = '#08090B'\n"
+            "        dot = Dot(np.array([math.sin(0.5), 0.0, 0.0]))\n"
+            "        self.play(FadeIn(dot))\n"
+        )
+        self.assertEqual(compiler.validate_manim_source(good), "WaveDemo")
+
+        bad_cases = [
+            "import os\nfrom manim import *\nclass S(Scene):\n    def construct(self): os.system('id')\n",
+            "from subprocess import Popen\nfrom manim import *\nclass S(Scene):\n    def construct(self): pass\n",
+            "from manim import *\nclass S(Scene):\n    def construct(self): open('/etc/passwd').read()\n",
+            "from manim import *\nclass S(Scene):\n    def construct(self): eval('1+1')\n",
+            "from manim import *\nclass S(Scene):\n    def construct(self): ().__class__.__bases__\n",
+            "from manim import *\nclass S(Scene):\n    def construct(self): type('X', (), {})\n",
+            "from manim import *\ndef helper(): return 1\n",
+        ]
+        for bad in bad_cases:
+            with self.assertRaises(ValueError, msg=f"AST gate failed to reject: {bad!r}"):
+                compiler.validate_manim_source(bad)
+
+    def test_sanitized_subprocess_env_strips_secrets(self):
+        with mock.patch.dict("os.environ", {
+            "OPENAI_API_KEY": "sk-secret",
+            "ANTHROPIC_API_KEY": "sk-ant-secret",
+            "GEMINI_API_KEY": "gm-secret",
+            "GITHUB_TOKEN": "ghp_secret",
+            "CUSTOM_SECRET": "topsecret",
+            "PATH": "/usr/bin:/bin",
+        }, clear=True):
+            env = compiler._sanitized_subprocess_env()
+        self.assertEqual(env.get("PATH"), "/usr/bin:/bin")
+        for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GITHUB_TOKEN", "CUSTOM_SECRET"):
+            self.assertNotIn(k, env)
+
+    def test_manim_endpoint_opt_in_csrf_render_media_and_export_isolation(self):
+        tmp = Path(tempfile.mkdtemp(prefix="grasp-manim-http-"))
+        data_dir = tmp / "data"
+        (data_dir / ROOMS_LESSON_ID).mkdir(parents=True)
+        (data_dir / ROOMS_LESSON_ID / "lesson.json").write_text(
+            json.dumps(_sample_rooms_lesson(), ensure_ascii=False), encoding="utf-8"
+        )
+        patches = [
+            mock.patch.object(compiler, "DATA_DIR", data_dir),
+            mock.patch.object(compiler, "BASE_DIR", tmp),
+        ]
+        for p in patches:
+            p.start()
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.GraspHandler)
+        port = httpd.server_address[1]
+        th = threading.Thread(target=httpd.serve_forever, daemon=True)
+        th.start()
+
+        def req(method, path, body=None, extra_headers=None):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            try:
+                data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
+                hdrs = {}
+                if data is not None:
+                    hdrs["Content-Type"] = "application/json"
+                if extra_headers:
+                    hdrs.update(extra_headers)
+                conn.request(method, path, body=data, headers=hdrs)
+                r = conn.getresponse()
+                raw = r.read()
+                try:
+                    return r.status, json.loads(raw.decode("utf-8"))
+                except ValueError:
+                    return r.status, raw
+            finally:
+                conn.close()
+
+        good_code = (
+            "```python\n"
+            "from manim import *\n"
+            "class GraspConceptScene(Scene):\n"
+            "    def construct(self):\n"
+            "        self.wait(1)\n"
+            "```"
+        )
+
+        def fake_render(code, scene_cls, out_mp4, out_poster, cancel_event=None, timeout=120):
+            out_mp4.parent.mkdir(parents=True, exist_ok=True)
+            out_mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 1024)
+            out_poster.write_bytes(PNG_1x1)
+            return out_mp4, out_poster
+
+        try:
+            url = f"/api/lessons/{ROOMS_LESSON_ID}/rooms/room-1/manim"
+            # 1) Missing CSRF token -> 403
+            with mock.patch.dict("os.environ", {"GRASP_MANIM": "1"}, clear=False):
+                st, _ = req("POST", url, {})
+                self.assertEqual(st, 403)
+
+            # 2) Opt-in disabled -> 403 even with CSRF token
+            with mock.patch.dict("os.environ", {"GRASP_MANIM": "0"}, clear=False):
+                st, _ = req("POST", url, {}, extra_headers={"X-Grasp-Token": server.CSRF_TOKEN})
+                self.assertEqual(st, 403)
+
+            # 3) Enabled + CSRF + mocked Manim runner -> 200, serves /media/<id>/manim/room-1.mp4, stripped on export
+            with mock.patch.dict("os.environ", {"GRASP_MANIM": "1"}, clear=False), \
+                 mock.patch.object(compiler, "detect_manim_runner", return_value=["manim"]), \
+                 mock.patch.object(compiler, "call_claude_cli", return_value=good_code), \
+                 mock.patch.object(compiler, "_run_manim_render", side_effect=fake_render):
+                st, cfg = req("GET", "/api/config")
+                self.assertEqual(st, 200)
+                self.assertTrue(cfg["manim_enabled"])
+                self.assertTrue(cfg["manim_available"])
+
+                st, res = req("POST", url, {}, extra_headers={"X-Grasp-Token": server.CSRF_TOKEN})
+                self.assertEqual(st, 200, res)
+                anim = res["animation"]
+                self.assertTrue(anim["src"].startswith(f"/media/{ROOMS_LESSON_ID}/manim/room-1.mp4"))
+                self.assertTrue((data_dir / ROOMS_LESSON_ID / "manim" / "room-1.py").exists())
+
+                # Serve rendered MP4 over HTTP
+                mp4_url = anim["src"].split("?", 1)[0]
+                st_m, raw_mp4 = req("GET", mp4_url)
+                self.assertEqual(st_m, 200)
+                self.assertTrue(raw_mp4.startswith(b"\x00\x00\x00\x18ftypmp42"))
+
+                # Portable export strips local /media/ animation links so shared files stay valid
+                st_e, pkg = req("GET", f"/api/lessons/{ROOMS_LESSON_ID}/export")
+                self.assertEqual(st_e, 200)
+                self.assertNotIn("animation", pkg["lesson"]["rooms"][0])
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            th.join(5)
+            for p in reversed(patches):
+                p.stop()
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_compile_room_lesson_manim_failure_never_breaks_lesson(self):
+        tmp = Path(tempfile.mkdtemp(prefix="grasp-manim-fb-"))
+        valid_plan = {
+            "title": "Wave Mechanics",
+            "short_name": "Waves",
+            "rigor_label": "Math",
+            "rooms": [
+                {
+                    "id": "room-1", "index": 1, "short_title": "Wave",
+                    "title": "Standing Waves", "subtitle": "Nodes", "concept_core": "Standing waves",
+                    "lesson_md": "### Nodes\n\nWave interference.",
+                    "seed_question": {"prompt_md": "Why nodes?", "rubric": {"intuition": "i", "math": "m", "clarity": "c"}},
+                },
+                {
+                    "id": "room-2", "index": 2, "short_title": "Harmonics",
+                    "title": "Harmonics", "subtitle": "Modes", "concept_core": "Discrete modes",
+                    "lesson_md": "### Harmonics\n\nQuantized modes.",
+                    "seed_question": {"prompt_md": "Why discrete?", "rubric": {"intuition": "i", "math": "m", "clarity": "c"}},
+                },
+            ],
+            "boss": {"title": "Boss", "phases": [{"id": "p1", "bloom_label": "Phase 1 · Apply", "title": "T", "prompt_md": "P", "rubric": "R"}]},
+        }
+        try:
+            with mock.patch.object(compiler, "DATA_DIR", tmp / "lessons"), \
+                 mock.patch.dict("os.environ", {"GRASP_MANIM": "1"}, clear=False), \
+                 mock.patch.object(compiler, "detect_manim_runner", return_value=["manim"]), \
+                 mock.patch.object(compiler, "call_claude_cli", return_value=json.dumps(valid_plan)), \
+                 mock.patch.object(compiler, "render_room_manim_animation", side_effect=RuntimeError("manim boom")):
+                les = compiler.compile_room_lesson("Wave Mechanics", num_rooms=2, generate_manim=True)
+            self.assertEqual(len(les["rooms"]), 2)
+            self.assertNotIn("animation", les["rooms"][0])
+            gap_file = tmp / "lessons" / "_visual_gaps.jsonl"
+            self.assertTrue(gap_file.exists())
+            self.assertIn("manim_render_failed", gap_file.read_text(encoding="utf-8"))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

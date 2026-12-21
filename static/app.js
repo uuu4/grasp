@@ -302,6 +302,14 @@ function renderConfigBadge() {
       : 'LLM · Not configured';
   }
   if (ban) ban.hidden = !!cfgState.configured;
+  var manimOk = !!(cfgState.manim_enabled && cfgState.manim_available && cfgState.can_edit_config);
+  if ($('roomManimWrap')) {
+    $('roomManimWrap').hidden = !manimOk;
+    if ($('roomGenManim') && !$('roomGenManim').dataset.touched) {
+      $('roomGenManim').checked = manimOk;
+    }
+  }
+  syncRoomManimButton();
 }
 function updateIndex(data) {
   lessons = data.lessons || [];
@@ -309,6 +317,15 @@ function updateIndex(data) {
 }
 function libraryItems() { return browsingSamples ? samples : lessons; }
 function lastLessonKey() { return browsingSamples ? 'grasp.sample' : 'grasp.lesson'; }
+function syncRoomManimButton() {
+  var btn = $('rmManimBtn');
+  if (!btn) return;
+  var room = L && L.mode === 'rooms' ? activeRoom() : null;
+  var blinded = $('rmRead') && $('rmRead').classList.contains('blinded');
+  var canRender = !!(room && !room.locked && !room.animation && !blinded && cfgState.manim_enabled && cfgState.manim_available && cfgState.can_edit_config);
+  btn.hidden = !canRender;
+}
+if ($('roomGenManim')) $('roomGenManim').onchange = function () { this.dataset.touched = '1'; };
 function init() {
   loadConfig();
   api('/api/lessons').then(function (d) {
@@ -972,7 +989,8 @@ if ($('roomCompileForm')) $('roomCompileForm').onsubmit = function (e) {
     source_text: srcText,
     source_name: roomPendingFile.name,
     source_pdf_b64: roomPendingFile.pdf_b64,
-    num_rooms: parseInt($('roomCount').value, 10) || 4
+    num_rooms: parseInt($('roomCount').value, 10) || 4,
+    generate_manim: !!($('roomGenManim') && !$('roomManimWrap').hidden && $('roomGenManim').checked)
   }, {
     go: 'roomCompileGo', prog: 'roomJobProg', stage: 'roomJobStage',
     time: 'roomJobTime', bar: 'roomJobBar', step: 'roomJobStep',
@@ -1666,6 +1684,7 @@ function renderRooms() {
   }
 
   setupRoomVisual(room.visual || null, room.animation || null, blinded, room.visual_spec || null);
+  syncRoomManimButton();
   renderRoomGate(room, rp, thr);
   justEvalRoom = null;
   justUnlockedRoomId = null;
@@ -1690,6 +1709,27 @@ if ($('rmGateShow')) $('rmGateShow').onclick = function () { setGateCollapsed(fa
 if ($('rmJumpGate')) $('rmJumpGate').onclick = function () {
   var g = $('rmGate');
   if (g && g.scrollIntoView) g.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' });
+};
+if ($('rmManimBtn')) $('rmManimBtn').onclick = function () {
+  var room = activeRoom();
+  if (!L || !room || this.disabled) return;
+  var btn = this;
+  var orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Rendering Manim…';
+  api('/api/lessons/' + encodeURIComponent(L.id) + '/rooms/' + encodeURIComponent(room.id) + '/manim', {}).then(function (d) {
+    if (d && d.lesson) {
+      L = d.lesson;
+      renderRooms();
+      toast('Manim animation rendered');
+    }
+  }, function (err) {
+    toast(err && err.message ? err.message : 'Manim render failed');
+  }).finally(function () {
+    btn.disabled = false;
+    btn.textContent = orig;
+    syncRoomManimButton();
+  });
 };
 
 $('rmBossBtn').onclick = function () {

@@ -1,5 +1,7 @@
 # Grasp (Grasp of Knowledge)
 
+[![CI](https://github.com/uuu4/grasp/actions/workflows/ci.yml/badge.svg)](https://github.com/uuu4/grasp/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-e0a43e.svg)](LICENSE)
+
 **Don't consume lectures. Beat them.**
 
 Grasp is a local, zero-dependency, topic-agnostic **active-recall learning engine** that refuses to let you fake understanding. Instead of passive summaries, podcasts, or multiple-choice quizzes, Grasp turns any topic, PDF, notes, or YouTube lecture into **roguelike closed-book mastery rooms**, **Manim & interactive concept labs**, **3-phase Bloom's Taxonomy Boss fights**, and **atomic Markdown study notes**.
@@ -31,7 +33,7 @@ Grasp is a local, zero-dependency, topic-agnostic **active-recall learning engin
   </tr>
 </table>
 
-Ships with **four built-in English sample lessons** spanning Math/ML, Physics, Molecular Biology, and Computer Systems — *MIT 6.S184 · Flow Matching & Diffusion* (3 reproducible Manim animations + interactive labs), *Quantum Mechanics · Quantum Tunneling & Potential Barriers* (continuous Manim Schrödinger wave + exponential STM curve + STM feedback `schematic`), *Molecular Biology · CRISPR-Cas9 Gene Editing* (3D DNA double-helix Manim animations for PAM/R-loop cleavage & NHEJ vs. HDR + off-target cliff curve), and *Operating Systems · Virtual Memory & Paging* (2D vector `schematic` MMU translation & thrashing simulations + EAT `parametric_curve`) — so you can run Grasp in **30 seconds** with zero setup. Works with **OpenAI, OpenRouter, Groq, DeepSeek, local Ollama, Claude Code CLI, Anthropic API, or Gemini API**, with in-app diagnostics and `Test Connection`.
+Ships with **four built-in English sample lessons** spanning Math/ML, Physics, Molecular Biology, and Computer Systems — *MIT 6.S184 · Flow Matching & Diffusion* (3 reproducible Manim animations + interactive labs), *Quantum Mechanics · Quantum Tunneling & Potential Barriers* (continuous Manim Schrödinger wave + exponential STM curve + STM feedback `schematic`), *Molecular Biology · CRISPR-Cas9 Gene Editing* (3D DNA double-helix Manim animations for PAM/R-loop cleavage & NHEJ vs. HDR + off-target cliff curve), and *Operating Systems · Virtual Memory & Paging* (2D vector `schematic` MMU translation & thrashing simulations + EAT `parametric_curve`) — so you can run Grasp in **30 seconds** with zero setup. Custom topics you compile automatically generate interactive 2D `schematic` and `parametric_curve` labs; start with `python3 server.py --manim` to also render on-demand local Manim animations for your own rooms. Works with **OpenAI, OpenRouter, Groq, DeepSeek, local Ollama, Claude Code CLI, Anthropic API, or Gemini API**, with in-app diagnostics and `Test Connection`.
 
 ---
 
@@ -73,7 +75,19 @@ python3 server.py --open
 python server.py --open
 ```
 
-Open **http://127.0.0.1:8765** *(optional CLI flags: `--port 8765`, `--provider ollama`, `--model ...`, `--open`)*. On first launch, Grasp automatically seeds all four built-in English sample lessons (**Flow Matching & Diffusion**, **Quantum Tunneling & Potential Barriers**, **CRISPR-Cas9 Gene Editing**, and **Virtual Memory & Paging**). You can also inspect or configure your LLM backend directly inside the lesson menu (**Configure** → **Test Connection**, saved locally to `.env` with `0600` permissions, strictly restricted to localhost).
+Open **http://127.0.0.1:8765** *(optional CLI flags: `--port 8765`, `--provider ollama`, `--model ...`, `--manim`, `--open`)*. All four built-in English sample lessons (**Flow Matching & Diffusion**, **Quantum Tunneling & Potential Barriers**, **CRISPR-Cas9 Gene Editing**, and **Virtual Memory & Paging**) are ready to open from the sample library. You can also inspect or configure your LLM backend directly inside the lesson menu (**Configure** → **Test Connection**, saved locally to `.env` with `0600` permissions, strictly restricted to localhost).
+
+### Optional: Local Manim Hook for Custom Topics (`--manim`)
+
+The four bundled samples ship with pre-rendered Manim MP4s and interactive labs out of the box (zero extra installs). When you compile **your own** topics, Grasp automatically builds interactive 2D `schematic` and `parametric_curve` labs. If you also want locally rendered Manim animations for custom rooms (e.g., waves, 3D molecules, geometric flows), launch Grasp with `--manim` (or set `GRASP_MANIM=1` in `.env`):
+
+```bash
+python3 server.py --manim --open
+```
+
+- Automatically detects a local `manim` binary or `uv` (`uv run --with manim manim`) — still zero `pip install` inside Grasp.
+- Adds a **Render Manim** button inside unlocked rooms plus an opt-in checkbox when compiling a new Room Lesson (with 1-shot automatic error repair).
+- **Safety-gated by default:** opt-in only, localhost + CSRF token required, strict Python AST gate (allows only `manim`, `numpy`, `math`; blocks filesystem, network, subprocess, `eval`/`exec`, and dunder escapes), and strips API keys from the render subprocess environment.
 
 ### Connect Any LLM Backend (`.env` or environment)
 
