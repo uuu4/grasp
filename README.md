@@ -112,8 +112,8 @@ Override the model anytime with `GRASP_MODEL=...`. See [`.env.example`](.env.exa
 - Each room teaches **intuition first, formalism second**, with KaTeX math, live interactive labs (automatic declarative `schematic` 2D vector mechanism animations with bit-strips, tables, memory/slot grids, live sparkline meters, animated data rails, and click-to-predict spatial checks — plus safe zero-`eval` `parametric_curve` plotters with mandatory **Predict First** prompts), and optional Manim animations (`samples/manim_scenes.py`).
 - Press `G` (or click **Hide →**) to collapse the Gate Exam panel for distraction-free reading, highlight any confusing sentence on desktop to **Park selection (`Q`)**, and type `$...$` in Gate/Boss answers for an automatic live KaTeX preview.
 - Click **Challenge Gate** to drop the closed-book frosted shutter over the lesson and defend the core mechanism in your own words.
-- A calibrated 10-point judge (**Intuition 4 + Domain Rigor Axis 4 + Clarity 2**, pass threshold `≥ 8/10`) scores mechanism over keyword parroting with strict single-axis penalties.
-- Score `< 8/10`? The question is **burned immediately**. Debrief your blind spot inline, then click **Draw Fresh Question →** to face an unseen angle.
+- A calibrated 10-point judge (**Intuition 4 + Domain Rigor Axis 4 + Clarity 2**, pass threshold `≥ 8/10` with at least `3/4` on both 4-point axes) scores mechanism over keyword parroting with strict single-axis penalties.
+- Below that? The question is **burned immediately**. Debrief your blind spot inline, then click **Draw Fresh Question →** to face an unseen angle.
 - Clear every room to unlock the **3-Phase Bloom Boss**.
 - Open **Review mistakes** in the lesson menu to revisit burned questions from cleared rooms across all your lessons. Try the prompt from memory, then reveal the original feedback and compare it with your old answer. Practice never changes gate scores or Boss progress.
   - **Again** brings the card back in 10 minutes and restarts its schedule. **Remembered** spaces reviews by 1, 3, 7, 14 and then 30 days.

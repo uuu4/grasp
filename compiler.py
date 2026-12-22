@@ -2182,6 +2182,10 @@ Return ONLY the response as Markdown + LaTeX (no JSON wrapper)."""
     return call_claude_cli(prompt, timeout=75)
 
 
+# A gate needs the total AND this much on both 4-point axes, so 2+4+2 with the core idea missing does not clear.
+GATE_AXIS_MIN = 3
+
+
 def evaluate_room_answer(
     room: dict[str, Any],
     question: dict[str, Any],
@@ -2209,7 +2213,7 @@ def evaluate_room_answer(
     else:
         rubric_txt = str(rubric)
 
-    prompt = f"""You are the Roguelike Room Gate evaluator in Grasp. The learner must score at least {pass_threshold}/10 to unlock the next room; below {pass_threshold}, this question is BURNED (disqualified), followed by a debrief and a brand-new angle.
+    prompt = f"""You are the Roguelike Room Gate evaluator in Grasp. The learner must score at least {pass_threshold}/10 in total, with at least {GATE_AXIS_MIN}/4 on both `intuition` and `math`, to unlock the next room; otherwise this question is BURNED (disqualified), followed by a debrief and a brand-new angle.
 
 Room: {room['title']}
 Concept core: {room.get('concept_core', '')}
@@ -2230,14 +2234,14 @@ CALIBRATION & EVALUATION RULES:
    - Genuine conceptual misconception (inverted mechanism) or missing the core point -> deduct heavily from `intuition`.
 4. CLARITY (`clarity`, 0-2) RULE: Default is 2/2. Typos, informal spoken style, brevity, or skipping LaTeX syntax NEVER cost clarity points. Only give 1/2 or 0/2 for an actual contradiction, conflating two core concepts, or unreadable ambiguity.
 5. EVIDENCE REQUIREMENT (NO HALLUCINATIONS): Never accuse the learner of missing or believing the opposite of something they explicitly got right. Ground every deduction in their actual text or a genuinely unanswered sub-question.
-6. RIGOR BALANCE: Do not be lenient on real conceptual errors, hand-waving, or skipped core sub-questions — score < {pass_threshold} and burn it. Conversely, when the core mechanism is solid with just one minor slip, do NOT shave 3+3+1=7 to burn it; pass at 8-9/10 with a crisp one-sentence correction.
+6. RIGOR BALANCE: Do not be lenient on real conceptual errors, hand-waving, or skipped core sub-questions — score < {pass_threshold} and burn it. Conversely, when the core mechanism is solid with just one minor slip, do NOT shave 3+3+1=7 to burn it; pass at 8-9/10 with a crisp one-sentence correction. Score each axis on its own evidence; never raise or lower an axis to reach a pass or a burn.
 7. Score each axis as an integer:
    - intuition: 0..4 (Intuition & Mechanism)
    - math: 0..4 ({rigor_label})
    - clarity: 0..2 (Clarity & Consistency)
 8. LANGUAGE RULE: Write `feedback_md` and `gap_summary` in the same language as the gate question and the learner's answer (Turkish if Turkish, English if English).
-9. If total >= {pass_threshold}: in 2 short sentences confirm what they nailed; if there was a minor slip, fix it in one crisp sentence, otherwise leave one subtle deepening note. Set `gap_summary` to empty string.
-10. If total < {pass_threshold}: since this question is now burned, clearly explain in 2-4 intuitive sentences EXACTLY where the answer broke and the intuition behind the right reasoning. Summarize the real gap in 1 short sentence in `gap_summary`.
+9. If the answer passes (total >= {pass_threshold} and both 4-point axes >= {GATE_AXIS_MIN}): in 2 short sentences confirm what they nailed; if there was a minor slip, fix it in one crisp sentence, otherwise leave one subtle deepening note. Set `gap_summary` to empty string.
+10. If it does not pass (total < {pass_threshold}, or either 4-point axis < {GATE_AXIS_MIN}): since this question is now burned, clearly explain in 2-4 intuitive sentences EXACTLY where the answer broke and the intuition behind the right reasoning. Summarize the real gap in 1 short sentence in `gap_summary`.
 11. Use clean LaTeX ($...$ or $$...$$) where math is needed. Do not use em dashes (—).
 
 Return ONLY valid JSON (escape all LaTeX backslashes as \\\\):
@@ -2250,7 +2254,7 @@ Return ONLY valid JSON (escape all LaTeX backslashes as \\\\):
     math_pt = max(0, min(4, int(round(float(bd.get("math", 0))))))
     clarity = max(0, min(2, int(round(float(bd.get("clarity", 0))))))
     score = intuition + math_pt + clarity
-    passed = score >= pass_threshold
+    passed = score >= pass_threshold and min(intuition, math_pt) >= GATE_AXIS_MIN
     return {
         "score": score,
         "pass_threshold": pass_threshold,

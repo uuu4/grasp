@@ -1783,6 +1783,15 @@ function renderAxes(bd, room) {
   }).join('') + '</div>';
 }
 
+// The total can reach the threshold while one 4-point axis is still under 3; say so, or an 8/10 burn looks like a bug.
+function axisShortfall(ev, thr, room) {
+  var bd = (ev && ev.breakdown) || {};
+  if (!ev || Number(ev.score) < thr) return '';
+  var low = [];
+  if (Number(bd.intuition) < 3) low.push('Intuition');
+  if (Number(bd.math) < 3) low.push((room && room.rigor_label) || 'Rigor');
+  return low.length ? low.join(' and ') + ' needs at least 3/4 to clear.' : '';
+}
 function renderRoomGate(room, rp, thr) {
   var body = $('rmGBody');
   var burned = rp.burned || [];
@@ -1913,7 +1922,8 @@ function renderRoomGate(room, rp, thr) {
           toast('Room ' + room.index + ' cleared (' + d.evaluation.score + '/10)');
         } else if (d.evaluation) {
           justEvalRoom = { roomId: room.id, passed: false };
-          toast('Question burned (' + d.evaluation.score + '/10) · Debrief and draw a new angle');
+          var short = axisShortfall(d.evaluation, thr, room);
+          toast('Question burned (' + d.evaluation.score + '/10) · ' + (short || 'Debrief and draw a new angle'));
         }
         roomBusy = false;
         renderRooms();
@@ -1954,6 +1964,13 @@ function renderRoomGate(room, rp, thr) {
       '<div class="rm-sc-top"><span class="rm-badge burn">Burned · Disqualified</span><span class="rm-sc-num"><em class="sc-val" style="font-style:normal">' + esc(bRec.score) + '</em><small> / 10</small></span></div>' +
       renderAxes(bRec.breakdown, room);
     if (freshBurn) animateNumber(bCard.querySelector('.sc-val'), Number(bRec.score) || 0, 380);
+    var shortTxt = axisShortfall(bRec, thr, room);
+    if (shortTxt) {
+      var shortEl = document.createElement('p');
+      shortEl.className = 'note';
+      shortEl.textContent = shortTxt;
+      bCard.appendChild(shortEl);
+    }
 
     var fbEl = document.createElement('div');
     fbEl.className = 'rich';

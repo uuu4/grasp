@@ -1713,6 +1713,30 @@ class CustomTopicRobustnessTest(unittest.TestCase):
             _, cli = self._compile(json.dumps(self._plan(None)))
         self.assertEqual(cli.call_count, 1)
 
+    def test_gate_needs_three_on_both_main_axes(self):
+        room = {"title": "R", "concept_core": "c"}
+        q = {"prompt_md": "q", "rubric": {}}
+        cases = {(4, 4, 2): True, (3, 4, 2): True, (4, 3, 1): True, (3, 3, 2): True,
+                 (2, 4, 2): False, (4, 2, 2): False, (3, 3, 1): False}
+        for (i, m, c), expected in cases.items():
+            raw = json.dumps({"breakdown": {"intuition": i, "math": m, "clarity": c},
+                              "feedback_md": "f", "gap_summary": "the gap"})
+            with mock.patch.object(compiler, "call_claude_cli", return_value=raw):
+                res = compiler.evaluate_room_answer(room, q, "an answer")
+            self.assertEqual(res["passed"], expected, (i, m, c))
+            self.assertEqual(res["gap_summary"], "" if expected else "the gap")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_burn_card_explains_an_axis_shortfall(self):
+        src = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+        fn = re.search(r"^function axisShortfall\(.*?^}", src, re.M | re.S).group(0)
+        js = fn + """
+const ev = (i, m, c) => ({score: i + m + c, breakdown: {intuition: i, math: m, clarity: c}});
+console.log(JSON.stringify([axisShortfall(ev(2,4,2), 8, {}), axisShortfall(ev(4,2,2), 8, {rigor_label: 'Yapı'}),
+  axisShortfall(ev(2,3,2), 8, {}), axisShortfall(ev(3,3,2), 8, {}), axisShortfall(null, 8, {})]));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ["Intuition needs at least 3/4 to clear.", "Yapı needs at least 3/4 to clear.", "", "", ""])
+
     def test_damped_oscillation_expression_fits_and_limits_match_js(self):
         # A second-order step response, the standard PID picture, is 121 characters and 96 tokens.
         expr = ("1-exp(-((0.4+p)/2)*x)*(cos(2*sqrt(1-((0.4+p)/4)^2)*x)+(((0.4+p)/4)/sqrt(1-((0.4+p)/4)^2))"
