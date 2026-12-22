@@ -1409,6 +1409,15 @@ def _log_visual_gap(lesson_id: str, room_id: str, topic: str, reason: str) -> No
         pass
 
 
+def _clip_words(text: Any, limit: int) -> str:
+    """Trim to `limit` characters at a word boundary."""
+    text = str(text or "").strip()
+    if len(text) <= limit:
+        return text
+    head = text[: limit + 1].rsplit(" ", 1)[0]
+    return head if len(head) >= limit // 2 and len(head) <= limit else text[:limit]
+
+
 def validate_visual_spec(spec: Any) -> dict[str, Any] | None:
     """Strictly validate a declarative room visual_spec (schematic, parametric_curve, or legacy stage_flow).
 
@@ -1493,7 +1502,7 @@ def validate_visual_spec(spec: Any) -> dict[str, Any] | None:
         for cv in raw_curves:
             if not isinstance(cv, dict):
                 return None
-            clbl = str(cv.get("label") or "").strip()[:40]
+            clbl = _clip_words(cv.get("label"), 40)
             expr = str(cv.get("expr") or "").strip()
             col = str(cv.get("color") or "fg").strip().lower()
             if col not in allowed_col:
@@ -1529,12 +1538,12 @@ def validate_visual_spec(spec: Any) -> dict[str, Any] | None:
             "y_range": [y0, y1],
             "param": {
                 "name": str(pm.get("name") or "p").strip()[:16],
-                "label": str(pm.get("label") or "Parameter p").strip()[:32],
+                "label": _clip_words(pm.get("label") or "Parameter p", 40),
                 "min": pmin,
                 "max": pmax,
                 "step": pstep,
                 "default": pdef,
-                "unit": str(pm.get("unit") or "").strip()[:16],
+                "unit": re.sub(r"^1\s*/", "/", str(pm.get("unit") or "").strip())[:16],
             },
             "curves": curves,
         }
@@ -2459,7 +2468,7 @@ def _build_room_compile_prompt(
         Allowed semantic tones ONLY: `"neutral"|"accent"|"ok"|"warn"|"bad"|"muted"|"p1"|"p2"|"p3"|"p4"`.
         Use `ask: {pick: "<elId>", answer: "<childAnchor>", hint: "..."}` (1 per schematic) to pause and ask the learner to click the predicted slot/cell before revealing! `answer` must be a `el.segId`, `el.s<i>` or `el.r<i>` anchor inside `pick`. The ops of an ask step play only AFTER the learner answers, so put any setup in the step before it, and never state the answer in that step's `caption` or in `predict`.
         HARD LIMIT: values over 10 characters are rejected. Shorten to a real word or abbreviation, never cut a word in half.
-     b) `"parametric_curve"`: quantitative curve/threshold explorer (`1-3` curves). Fields: `kind`, `title`, `predict` (REQUIRED), `x_label`, `y_label`, `x_range: [x0, x1]`, `y_range: [y0, y1]`, `param: {name, label, min, max, step, default, unit}`, `curves: [{label, expr, color: "fg"|"amber"|"green"|"red", dashed}]`, optional `threshold: {y or x, label}`.
+     b) `"parametric_curve"`: quantitative curve/threshold explorer (`1-3` curves). Fields: `kind`, `title`, `predict` (REQUIRED), `x_label`, `y_label`, `x_range: [x0, x1]`, `y_range: [y0, y1]`, `param: {name, label(<=32ch), min, max, step, default, unit}` (`unit` is printed right after the number: "kg", "%", "/h", never "1/h"), `curves: [{label(<=24ch), expr, color: "fg"|"amber"|"green"|"red", dashed}]`, optional `threshold: {y or x, label}`.
    - Write every learner-facing string in `visual_spec` in the lesson's language with its normal letters (Turkish: ç ğ ı İ ö ş ü, never "dusunce" for "düşünce"). ZERO LaTeX or backslashes inside `visual_spec`; ids and `expr` are ASCII only. `expr` may ONLY use `x`, `p`, `pi`, `e`, `+ - * / ^`, `sin cos tan exp log ln sqrt abs min max pow clamp`."""
         visual_schema = ',\n      "manim_scene": null,\n      "visual_spec": null'
 

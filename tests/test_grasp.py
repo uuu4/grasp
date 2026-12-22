@@ -1713,6 +1713,31 @@ class CustomTopicRobustnessTest(unittest.TestCase):
             _, cli = self._compile(json.dumps(self._plan(None)))
         self.assertEqual(cli.call_count, 1)
 
+    def test_curve_labels_and_units_stay_readable(self):
+        curve = {
+            "kind": "parametric_curve", "title": "Direnç", "predict": "Hangi eğri önce yükselir?",
+            "x_range": [0, 1], "y_range": [0, 1],
+            "param": {"min": 0, "max": 2, "unit": "1/saat", "label": "Duyarlılar üzerindeki ilaç baskısı"},
+            "curves": [{"label": "Göreli mikrodurum sayısı (büyük N yaklaşımı)", "expr": "x*p"}],
+        }
+        spec = compiler.validate_visual_spec(curve)
+        self.assertEqual(spec["param"]["unit"], "/saat")
+        self.assertEqual(spec["param"]["label"], "Duyarlılar üzerindeki ilaç baskısı")
+        self.assertEqual(spec["curves"][0]["label"], "Göreli mikrodurum sayısı (büyük N")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_markdown_tables_and_spaced_superscripts_render(self):
+        src = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+        fns = "\n".join(re.search(rf"^function {n}\(.*?^}}", src, re.M | re.S).group(0)
+                        for n in ("esc", "inline", "mdToHtml", "formatSchUnit"))
+        md = "Önce\n| Ad | **Değer** |\n|---|:--:|\n| $|x|$ | $-10\\,^\\circ$ |\nSonra"
+        js = f"var L = null, S = {{}};\n{fns}\nconsole.log(JSON.stringify([mdToHtml({json.dumps(md)}), formatSchUnit('kg'), formatSchUnit('şok'), formatSchUnit('%')]));"
+        html, kg, sok, pct = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertIn("<th>Ad</th><th><b>Değer</b></th>", html)
+        self.assertIn("<td>$|x|$</td><td>$-10\\,{}^\\circ$</td>", html)
+        self.assertTrue(html.startswith("<p>Önce</p>") and html.endswith("<p>Sonra</p>"))
+        self.assertEqual((kg, sok, pct), (" kg", " şok", "%"))
+
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_ask_step_hides_the_answer_until_it_is_given(self):
         src = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")

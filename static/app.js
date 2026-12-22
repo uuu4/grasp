@@ -72,10 +72,23 @@ function mdToHtml(md, opts) {
   if (opts.frontmatter) md = md.replace(/^\s*---\n[\s\S]*?\n---\s*\n?/, '');
   var math = [];
   md = md.replace(/\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$[^$\n]+?\$/g, function (m) {
-    math.push(m);
+    // KaTeX rejects a superscript straight after a spacing command: "10\,^\circ".
+    math.push(m.replace(/(\\(?:[,;:!]|quad|qquad))\s*\^/g, '$1{}^'));
     return '\u0000' + (math.length - 1) + '\u0000';
   });
-  var lines = md.split('\n'), out = [], para = [], list = null, code = null;
+  var lines = md.split('\n'), out = [], para = [], list = null, code = null, table = null;
+  function flushT() {
+    if (!table) return;
+    var rows = table.map(function (ln) {
+      return ln.trim().replace(/^\||\|$/g, '').split('|').map(function (c) { return inline(c.trim()); });
+    });
+    table = null;
+    var hasHead = rows.length > 1 && rows[1].every(function (c) { return /^:?-+:?$/.test(c); });
+    var body = hasHead ? rows.slice(2) : rows;
+    out.push('<div class="md-table"><table>' +
+      (hasHead ? '<thead><tr><th>' + rows[0].join('</th><th>') + '</th></tr></thead>' : '') +
+      '<tbody>' + body.map(function (r) { return '<tr><td>' + r.join('</td><td>') + '</td></tr>'; }).join('') + '</tbody></table></div>');
+  }
   function flushP() { if (para.length) { out.push('<p>' + inline(para.join(' ')) + '</p>'); para = []; } }
   function flushL() { if (list) { out.push('</' + list + '>'); list = null; } }
   lines.forEach(function (ln) {
@@ -83,6 +96,8 @@ function mdToHtml(md, opts) {
       if (/^```/.test(ln)) { out.push('<pre>' + esc(code.join('\n')) + '</pre>'); code = null; } else code.push(ln);
       return;
     }
+    if (/^\s*\|.*\|\s*$/.test(ln)) { flushP(); flushL(); (table = table || []).push(ln); return; }
+    flushT();
     if (/^```/.test(ln)) { flushP(); flushL(); code = []; return; }
     var h = ln.match(/^(#{1,4})\s+(.*)$/);
     var li = ln.match(/^\s*([-*+]|\d+\.)\s+(.*)$/);
@@ -101,7 +116,7 @@ function mdToHtml(md, opts) {
     para.push(ln.trim());
   });
   if (code !== null) out.push('<pre>' + esc(code.join('\n')) + '</pre>');
-  flushP(); flushL();
+  flushP(); flushL(); flushT();
   return out.join('\n').replace(/\u0000(\d+)\u0000/g, function (m, i) { return esc(math[+i]); });
 }
 var mathQueue = [], mathTries = 0, mathTimer = null;
@@ -2575,7 +2590,7 @@ function updateSchematicRowStacking() {
 
 function formatSchUnit(u) {
   if (!u) return '';
-  return /^[A-Za-z]/.test(u) ? (' ' + u) : u;
+  return /^[\d\p{L}]/u.test(u) ? (' ' + u) : u;
 }
 function setToneClass(node, tone) {
   if (!node) return;
@@ -2654,7 +2669,7 @@ function applySchematicStateToDOM(st, landTargets) {
         var valEl = mb.querySelector('.sch-m-val');
         var fill = mb.querySelector('.sch-m-fill');
         var pct = el.max > 0 ? Math.max(0, Math.min(100, (el.value / el.max) * 100)) : 0;
-        var vStr = Math.abs(el.value - Math.round(el.value)) < 0.05 ? String(Math.round(el.value)) : el.value.toFixed(1);
+        var vStr = String(Number(el.value.toFixed(2)));
         if (valEl) valEl.textContent = vStr + formatSchUnit(el.unit);
         if (fill) fill.style.width = pct.toFixed(1) + '%';
         var spark = mb.querySelector('.sch-spark');
@@ -3439,7 +3454,7 @@ function drawParametricCurve(spec, pVal) {
   var primaryIdx = Math.max(0, moving);
   var legendMax = (W - padL - padR) / Math.max(1, (spec.curves || []).length) - 14;
   var refX = x0 + (x1 - x0) * (10 / 12);
-  if (x0 <= 10 && x1 >= 10) refX = 10;
+  if (10 >= x0 + (x1 - x0) * 0.1 && 10 <= x0 + (x1 - x0) * 0.9) refX = 10;
 
   var legX = padL;
   (spec.curves || []).forEach(function (cv, cIdx) {
@@ -3493,8 +3508,8 @@ function drawParametricCurve(spec, pVal) {
   ctx.fillText('↑ ' + fitLabText(ctx, spec.y_label || 'y', axisMax - 12), W - padR, H - 8);
   ctx.textAlign = 'left';
   var pm = spec.param || {};
-  var pTxt = (pm.name || 'p') + ' = ' + (Math.abs(pVal) >= 10 ? pVal.toFixed(1) : pVal.toFixed(2)).replace(/\.00$/, '') + (pm.unit || '');
-  var refTxt = primaryValAtRef != null ? ('  ·  at x=' + (Number.isInteger(refX) ? refX : refX.toFixed(1)) + ': ' + formatLabTick(primaryValAtRef, (y1 - y0) / 40)) : '';
+  var pTxt = (pm.name || 'p') + ' = ' + String(Number(pVal.toFixed((pm.step || 0.1) >= 1 ? 0 : 2))) + formatSchUnit(pm.unit);
+  var refTxt = primaryValAtRef != null ? ('  ·  at x=' + formatLabTick(refX, Number.isInteger(refX) ? 1 : (x1 - x0) / 100) + ': ' + formatLabTick(primaryValAtRef, (y1 - y0) / 40)) : '';
   $('rmVisNum').textContent = pTxt + refTxt;
 }
 
