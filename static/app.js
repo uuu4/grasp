@@ -2158,7 +2158,7 @@ var SAFE_MATH_FUNCS = {
   clamp: [3, function (v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }]
 };
 function tokenizeMathExpr(expr) {
-  if (typeof expr !== 'string' || !expr || expr.length > 120) return null;
+  if (typeof expr !== 'string' || !expr || expr.length > 240) return null;
   var toks = [], pos = 0, re = /\s*(?:(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|([a-zA-Z_][a-zA-Z0-9_]*)|([+\-*/^(),]))/y;
   while (pos < expr.length) {
     re.lastIndex = pos;
@@ -2170,7 +2170,7 @@ function tokenizeMathExpr(expr) {
       if (m[2] !== 'x' && m[2] !== 'p' && m[2] !== 'pi' && m[2] !== 'e' && !SAFE_MATH_FUNCS[m[2]]) return null;
       toks.push(['id', m[2]]);
     } else toks.push(['op', m[3]]);
-    if (toks.length > 64) return null;
+    if (toks.length > 160) return null;
   }
   return toks;
 }

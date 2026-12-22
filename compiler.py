@@ -421,11 +421,16 @@ _EXPR_TOKEN_RE = re.compile(
 )
 
 
+# Keep in step with the same limits in static/app.js (tokenizeMathExpr).
+MAX_EXPR_CHARS = 240
+MAX_EXPR_TOKENS = 160
+
+
 def _tokenize_math_expr(expr: str) -> list[tuple[str, str]]:
     if not isinstance(expr, str):
         raise ValueError("Expression must be a string.")
     expr = expr.strip()
-    if not expr or len(expr) > 120:
+    if not expr or len(expr) > MAX_EXPR_CHARS:
         raise ValueError("Expression length out of bounds.")
     if not expr.isascii():
         raise ValueError("Expression must be ASCII-only.")
@@ -445,7 +450,7 @@ def _tokenize_math_expr(expr: str) -> list[tuple[str, str]]:
             tokens.append(("id", ident))
         else:
             tokens.append(("op", m.group(3)))
-    if len(tokens) > 64:
+    if len(tokens) > MAX_EXPR_TOKENS:
         raise ValueError("Expression too complex.")
     return tokens
 
@@ -2469,7 +2474,7 @@ def _build_room_compile_prompt(
         Use `ask: {pick: "<elId>", answer: "<childAnchor>", hint: "..."}` (1 per schematic) to pause and ask the learner to click the predicted slot/cell before revealing! `answer` must be a `el.segId`, `el.s<i>` or `el.r<i>` anchor inside `pick`. The ops of an ask step play only AFTER the learner answers, so put any setup in the step before it, and never state the answer in that step's `caption` or in `predict`.
         HARD LIMIT: values over 10 characters are rejected. Shorten to a real word or abbreviation, never cut a word in half.
      b) `"parametric_curve"`: quantitative curve/threshold explorer (`1-3` curves). Fields: `kind`, `title`, `predict` (REQUIRED), `x_label`, `y_label`, `x_range: [x0, x1]`, `y_range: [y0, y1]`, `param: {name, label(<=32ch), min, max, step, default, unit}` (`unit` is printed right after the number: "kg", "%", "/h", never "1/h"), `curves: [{label(<=24ch), expr, color: "fg"|"amber"|"green"|"red", dashed}]`, optional `threshold: {y or x, label}`.
-   - Write every learner-facing string in `visual_spec` in the lesson's language with its normal letters (Turkish: ç ğ ı İ ö ş ü, never "dusunce" for "düşünce"). ZERO LaTeX or backslashes inside `visual_spec`; ids and `expr` are ASCII only. `expr` may ONLY use `x`, `p`, `pi`, `e`, `+ - * / ^`, `sin cos tan exp log ln sqrt abs min max pow clamp`."""
+   - Write every learner-facing string in `visual_spec` in the lesson's language with its normal letters (Turkish: ç ğ ı İ ö ş ü, never "dusunce" for "düşünce"). ZERO LaTeX or backslashes inside `visual_spec`; ids and `expr` are ASCII only. `expr` may ONLY use `x`, `p`, `pi`, `e`, `+ - * / ^`, `sin cos tan exp log ln sqrt abs min max pow clamp`, at most 240 characters and 6 nested parentheses."""
         visual_schema = ',\n      "manim_scene": null,\n      "visual_spec": null'
 
     return f"""You are a world-class educator and cognitive learning designer across all disciplines.
@@ -2728,6 +2733,8 @@ def compile_room_lesson(
             if v_spec is None:
                 _log_visual_gap(lesson_id, rid, topic, "schematic_rejected: " + "; ".join(vs_errors[:3]))
                 v_spec = _degrade_schematic_to_stage_flow(raw_vs)
+        elif v_spec is None and isinstance(raw_vs, dict):
+            _log_visual_gap(lesson_id, rid, topic, f"{raw_vs.get('kind') or 'visual'}_rejected")
         if v_spec is None and rm.get("needs_custom"):
             _log_visual_gap(lesson_id, rid, topic, str(rm.get("needs_custom")))
         room_obj: dict[str, Any] = {

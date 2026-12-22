@@ -1713,6 +1713,21 @@ class CustomTopicRobustnessTest(unittest.TestCase):
             _, cli = self._compile(json.dumps(self._plan(None)))
         self.assertEqual(cli.call_count, 1)
 
+    def test_damped_oscillation_expression_fits_and_limits_match_js(self):
+        # A second-order step response, the standard PID picture, is 121 characters and 96 tokens.
+        expr = ("1-exp(-((0.4+p)/2)*x)*(cos(2*sqrt(1-((0.4+p)/4)^2)*x)+(((0.4+p)/4)/sqrt(1-((0.4+p)/4)^2))"
+                "*sin(2*sqrt(1-((0.4+p)/4)^2)*x))")
+        self.assertGreater(len(expr), 120)
+        self.assertAlmostEqual(compiler.eval_safe_math_expr(expr, 0, 0.6), 0.0)
+        self.assertAlmostEqual(compiler.eval_safe_math_expr(expr, 40, 0.6), 1.0, places=3)
+        with self.assertRaises(ValueError):
+            compiler.eval_safe_math_expr("x+" * 119 + "x+x+x", 1, 1)
+        with self.assertRaises(ValueError):
+            compiler.eval_safe_math_expr("+".join(["x"] * 81), 1, 1)
+        js = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn(f"expr.length > {compiler.MAX_EXPR_CHARS})", js)
+        self.assertIn(f"toks.length > {compiler.MAX_EXPR_TOKENS})", js)
+
     def test_curve_labels_and_units_stay_readable(self):
         curve = {
             "kind": "parametric_curve", "title": "Direnç", "predict": "Hangi eğri önce yükselir?",

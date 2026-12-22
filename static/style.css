@@ -1485,6 +1485,8 @@ input[type=range]::-moz-range-thumb{
   .sch-slots{gap:4px;padding:6px}
   .sch-slot{min-height:40px}
   .sch-seg{padding:6px 7px}
+  .sch-segs{flex-wrap:wrap}
+  .sch-seg{min-width:72px}
   .sch-seg-v{font-size:12.5px}
   .sch-tbl td,.sch-tbl th{padding:4px 4px;font-size:10.5px}
   .rm-prose{font-size:15.5px;line-height:1.74}
