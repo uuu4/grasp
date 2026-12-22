@@ -1718,7 +1718,7 @@ class CustomTopicRobustnessTest(unittest.TestCase):
         src = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
         names = ("cloneSchState", "buildSchematicBaseState", "resolveSchAnchorRef", "clearTransientStates",
                  "applySchOp", "computeSchematicSnapshots", "schematicAskState", "schematicStepReveals", "schematicBusyElements",
-                 "schematicAnchorLabel", "formatLabTick")
+                 "schematicAnchorLabel", "formatLabTick", "niceLabStep")
         fns = "\n".join(re.search(rf"^function {n}\(.*?^}}", src, re.M | re.S).group(0) for n in names)
         spec = compiler.validate_visual_spec(_tiny_schematic())
         js = fns + f"""
@@ -1728,9 +1728,10 @@ class CustomTopicRobustnessTest(unittest.TestCase):
         console.log(JSON.stringify([cell(asked).value, cell(asked).tone, cell(snaps.after[1]).value, asked.focus,
           schematicStepReveals(spec.steps[0]), schematicStepReveals(spec.steps[1]),
           schematicAnchorLabel(spec, 't.r1'), formatLabTick(0.25, 0.25), formatLabTick(75, 25), formatLabTick(-0.001, 0.1),
+          [75 / 4, 0.625, 10, 0.25, 160 / 4].map(niceLabStep),
           schematicBusyElements({{ask: {{pick: 'a'}}, ops: [{{op: 'send', from: 'b.x', to: 'c.y'}}, {{op: 'focus', targets: ['d']}}]}})]));"""
         out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
-        self.assertEqual(json.loads(out), ["2", "neutral", "9", ["t"], False, True, "Yük", "0.25", "75", "0.0",
+        self.assertEqual(json.loads(out), ["2", "neutral", "9", ["t"], False, True, "Yük", "0.25", "75", "0.0", [20, 0.5, 10, 0.25, 50],
                                            {"a": True, "b": True, "c": True}])
 
 

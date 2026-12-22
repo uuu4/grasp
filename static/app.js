@@ -3369,6 +3369,12 @@ function formatLabTick(v, step) {
   return /^-0(\.0+)?$/.test(out) ? out.slice(1) : out;
 }
 
+// Round gridlines (0, 20, 40) instead of quarters of an arbitrary range (3, 21, 40).
+function niceLabStep(raw) {
+  var mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag;
+  return (f < 1.5 ? 1 : f < 2.25 ? 2 : f < 3.5 ? 2.5 : f < 7.5 ? 5 : 10) * mag;
+}
+
 function fitLabText(ctx, text, maxWidth) {
   text = String(text || '');
   if (ctx.measureText(text).width <= maxWidth) return text;
@@ -3390,13 +3396,13 @@ function drawParametricCurve(spec, pVal) {
   // Subtle architectural grid
   ctx.strokeStyle = 'rgba(244,243,239,.08)';
   ctx.lineWidth = 1;
-  for (var gi = 0; gi <= 4; gi++) {
-    var gy = padT + (gi / 4) * (H - padT - padB);
+  var yStep = niceLabStep((y1 - y0) / 4);
+  for (var yTick = Math.ceil(y0 / yStep - 1e-9) * yStep; yTick <= y1 + yStep * 1e-6; yTick += yStep) {
+    var gy = py(yTick);
     ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(W - padR, gy); ctx.stroke();
-    var yTick = y1 - (gi / 4) * (y1 - y0);
     ctx.fillStyle = 'rgba(174,171,163,.78)';
     ctx.font = '10px "IBM Plex Mono", monospace';
-    ctx.fillText(formatLabTick(yTick, (y1 - y0) / 4), 6, gy + 3);
+    ctx.fillText(formatLabTick(yTick, yStep), 6, gy + 3);
   }
   // Axes borders
   ctx.strokeStyle = 'rgba(244,243,239,.2)';

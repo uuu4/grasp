@@ -856,7 +856,7 @@ input[type=range]::-moz-range-thumb{
 }
 .sch-el-title{
   font:500 9.5px/1.15 var(--font-mono);letter-spacing:.12em;text-transform:uppercase;
-  color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--mute);min-width:0;overflow-wrap:anywhere;
 }
 .sch-el-tag{font:500 9px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
 

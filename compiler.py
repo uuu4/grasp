@@ -2482,6 +2482,7 @@ PEDAGOGY & DESIGN RULES:
    - Phase 1 (`Phase 1 · Apply`): Real application, boundary case, derivation, or bug/failure diagnosis.
    - Phase 2 (`Phase 2 · Analyze · Transfer`): A transfer problem in a fresh, self-contained domain introduced in 2 sentences (independent of prior personal notes).
    - Phase 3 (`Phase 3 · Evaluate`): Present 2 subtle, plausible-sounding flawed claims and ask the learner to expose the technical/logical flaw in both.
+   - Everything a full-marks answer needs must be taught in the rooms or stated in the prompt itself. Never let a rubric require a term, fact or mechanism the lesson does not contain.
 6. LANGUAGE RULE: Match the language of the user's topic and source material (if English, write everything in crisp, natural English; if Turkish, write everything in crisp, natural Turkish; etc.). Use clean LaTeX ($...$ / $$...$$) where relevant, escape every LaTeX backslash as `\\\\` inside JSON strings, and do not use em dashes (—).{visual_rule}
 
 Return ONLY valid JSON matching this schema:
