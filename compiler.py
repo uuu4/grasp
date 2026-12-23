@@ -2228,7 +2228,7 @@ Learner's answer:
 {answer}
 
 FIRST, BEFORE ANY SCORE, FILL `parts`: list every separate thing the gate question itself explicitly asks for. "What happens and why?" is two parts: the outcome and the reason. Never list something only the rubric mentions. For each part copy the words of the answer that settle it into `quote`, then set `status`:
-- "ok": answered; where the question asks why/how, the answer gives an actual cause or mechanism, in any wording, however short or informal.
+- "ok": answered; where the question asks why/how, the answer gives an actual cause or mechanism, in any wording, however short or informal. A plain description of what something does or turns into counts as its role or name; a missing technical term, symbol or number the question did not demand never makes a part open.
 - "restated": the question asks why/how, but the answer only repeats the outcome in other words, names a term, or appeals to the lesson ("as we saw").
 - "missing": the answer never addresses it. Do not fill the gap from your own knowledge or from what the learner probably meant.
   A sentence that settles another part counts here only if it also states THIS answer outright. If the reader has to draw the conclusion, compare two facts or say "so that is why" for the learner, the part is missing.
@@ -2617,7 +2617,9 @@ LOOK FOR:
 - Recompute every number, worked example and formula, including those in `visual_spec`.
 - Reversed directions or mechanisms (faster/slower, upper/lower bound, cause/effect).
 - Disagreement between lesson text and lab (`visual_spec` captions, values, hints).
-Deliberate simplification, style and missing detail are NOT errors. The two claims in the boss's evaluate phase are flawed on purpose: leave them alone. If the lesson is sound, return an empty list."""
+Deliberate simplification, style and missing detail are NOT errors. The two claims in the boss's evaluate phase are flawed on purpose: leave them alone.
+
+Before `fixes`, fill `checked` with the 12-16 claims most likely to be false, spread over every room, the labs and the boss. Take them from: every superlative or "only/none/all" sentence, every statement about a named work, law, study or product, every technical term applied to an example, every direction or bound, every computed value, and the roles in every analogy. In `test`, write what you know or recompute independently of the lesson's wording (max 25 words), then the verdict. Every false verdict needs a fix. If the lesson is sound, `fixes` is empty."""
     rubric_job = """You are an exam moderator. A learner who answers exactly what is asked, using only what the lesson taught, must get full marks. Find where these questions and rubrics break that promise.
 
 For every `seed_question` and every boss phase, silently list what the prompt explicitly asks, then test each rubric criterion:
@@ -2626,7 +2628,9 @@ For every `seed_question` and every boss phase, silently list what the prompt ex
 - It contradicts the prompt's setup, the lesson, another criterion or another phase, or would mark a correct answer wrong.
 - Its worked solution, number or code is wrong. Recompute it; run code in your head line by line.
 Then test the prompt itself: do its numbers and labels describe the situation it claims, in every sub-question?
-Prefer trimming the rubric to changing the question. Do not touch wording, difficulty or style. The two claims in the boss's evaluate phase are flawed on purpose. If everything lines up, return an empty list."""
+The two claims in the boss's evaluate phase are flawed on purpose.
+
+Before `fixes`, fill `checked` with one entry per question and boss phase: `claim` is its most doubtful criterion or premise, `test` is a complete correct answer in at most 25 words, `verdict` is false only if that answer would lose 2 or more points, or if the premise, number or code is wrong. Fix only false verdicts, by removing the unasked demand or stating the missing piece in the prompt. Never relax a criterion the question does ask for, never add "optional" notes, and leave wording, difficulty and style alone. Usually 0-2 fixes."""
     prompt_tail = f"""
 
 Topic: {topic}
@@ -2638,7 +2642,7 @@ LESSON:
 For each error give the smallest replacement. `old` must be copied character for character from one string of the lesson and be long enough to be unique; `new` keeps the language, tone, Markdown and LaTeX. If the same error appears in several places, give one entry per place. In `visual_spec`, values and cells stay within 10 characters.
 
 Return ONLY valid JSON (escape LaTeX backslashes as \\\\):
-{{"fixes": [{{"id": "room-1", "old": "...", "new": "...", "why": "..."}}]}}"""
+{{"checked": [{{"id": "room-1", "claim": "...", "test": "...", "verdict": "true"}}], "fixes": [{{"id": "room-1", "old": "...", "new": "...", "why": "..."}}]}}"""
 
     def _read(job: str) -> list[Any]:
         try:
