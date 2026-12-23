@@ -1726,6 +1726,32 @@ class CustomTopicRobustnessTest(unittest.TestCase):
             self.assertEqual(res["passed"], expected, (i, m, c))
             self.assertEqual(res["gap_summary"], "" if expected else "the gap")
 
+    def test_gate_never_passes_an_open_part(self):
+        room = {"title": "R", "concept_core": "c"}
+        q = {"prompt_md": "q", "rubric": {}}
+        for status, expected in {"ok": True, "wrong": True, "missing": False, "Restated ": False}.items():
+            raw = json.dumps({"parts": [{"ask": "a", "quote": "x", "status": "ok"}, {"ask": "b", "status": status}],
+                              "breakdown": {"intuition": 4, "math": 4, "clarity": 2},
+                              "feedback_md": "f", "gap_summary": "the gap"})
+            with mock.patch.object(compiler, "call_claude_cli", return_value=raw):
+                res = compiler.evaluate_room_answer(room, q, "an answer")
+            self.assertEqual(res["passed"], expected, status)
+            self.assertEqual(res["score"], 10 if expected else 8)
+
+    def test_fact_check_runs_two_readers_and_survives_one_failing(self):
+        rooms = [{"id": "room-1", "lesson_md": "The tab is the bar's debt."}]
+        phases = [{"id": "phase-1", "prompt_md": "Why?", "rubric": "Why, and proposes a fix."}]
+
+        def reader(prompt, **kw):
+            if "exam moderator" in prompt:
+                return '{"fixes": [{"id": "phase-1", "old": "Why, and proposes a fix.", "new": "Explains why."}]}'
+            raise RuntimeError("down")
+
+        with mock.patch.object(compiler, "call_claude_cli", side_effect=reader) as cli:
+            self.assertEqual(compiler._fact_check_rooms("t", rooms, phases, ""), 1)
+        self.assertEqual(cli.call_count, 2)
+        self.assertEqual(phases[0]["rubric"], "Explains why.")
+
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_burn_card_explains_an_axis_shortfall(self):
         src = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")

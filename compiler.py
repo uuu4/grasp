@@ -27,6 +27,7 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
@@ -2195,7 +2196,8 @@ def evaluate_room_answer(
     """Calibrated 10-point (4+4+2) roguelike room gate evaluator.
 
     Scoring is computed server-side from the 3 breakdown integers so arithmetic drift cannot occur.
-    Enforces strict single-axis penalty (no triple-counting one slip), rewards mechanism over
+    The judge first marks each thing the question asks as answered or open; an open part caps the
+    second axis below the pass mark. Enforces strict single-axis penalty (no triple-counting one slip), rewards mechanism over
     keyword parroting, and requires evidence from the learner's actual text before deducting.
     """
     rigor_label = (
@@ -2225,34 +2227,48 @@ Hidden 10-point rubric (conceptual guide, NOT a literal keyword checklist):
 Learner's answer:
 {answer}
 
+FIRST, BEFORE ANY SCORE, FILL `parts`: list every separate thing the gate question itself explicitly asks for. "What happens and why?" is two parts: the outcome and the reason. Never list something only the rubric mentions. For each part copy the words of the answer that settle it into `quote`, then set `status`:
+- "ok": answered; where the question asks why/how, the answer gives an actual cause or mechanism, in any wording, however short or informal.
+- "restated": the question asks why/how, but the answer only repeats the outcome in other words, names a term, or appeals to the lesson ("as we saw").
+- "missing": the answer never addresses it. Do not fill the gap from your own knowledge or from what the learner probably meant.
+  A sentence that settles another part counts here only if it also states THIS answer outright. If the reader has to draw the conclusion, compare two facts or say "so that is why" for the learner, the part is missing.
+- "wrong": addressed, but incorrect.
+A part that is "restated" or "missing" is OPEN. With any open part the answer does not pass, however good the rest is.
+
 CALIBRATION & EVALUATION RULES:
 1. FULL-MARKS STANDARD: 4/4 and 2/2 mean "this learner genuinely understands the core mechanism", NOT "polished textbook prose". Award full marks when the learner nails the reasoning in casual everyday words, metaphors, or plain text without LaTeX.
-2. NO RUBRIC KEYWORD PARROTING: If the learner clearly explains the right idea in their own words, NEVER deduct points solely because they omitted a specific rubric symbol, term, or sub-clause verbatim.
+2. NO RUBRIC KEYWORD PARROTING: The rubric can never demand more than the question asks; ignore any rubric item the question did not request. If the learner clearly explains the right idea in their own words, NEVER deduct points solely because they omitted a specific rubric symbol, term, or sub-clause verbatim.
 3. SINGLE-AXIS PENALTY (NO DOUBLE/TRIPLE COUNTING): Deduct a single mistake or omission from ONE axis only, never across multiple axes at once!
-   - Skipped an explicitly requested calculation/derivation or made an arithmetic slip -> deduct from `math` ({rigor_label}) only (`intuition` and `clarity` stay intact).
+   - An OPEN part (skipped sub-question, or a requested why/how left unexplained) -> `math` ({rigor_label}) is at most {GATE_AXIS_MIN - 1}; the other axes stay intact.
+   - An arithmetic slip -> deduct from `math` only.
    - One fast-typing terminology/symbol slip where the rest of the answer proves conceptual understanding -> deduct 1 pt from `clarity` only (`intuition` and `math` stay intact).
    - Genuine conceptual misconception (inverted mechanism) or missing the core point -> deduct heavily from `intuition`.
 4. CLARITY (`clarity`, 0-2) RULE: Default is 2/2. Typos, informal spoken style, brevity, or skipping LaTeX syntax NEVER cost clarity points. Only give 1/2 or 0/2 for an actual contradiction, conflating two core concepts, or unreadable ambiguity.
 5. EVIDENCE REQUIREMENT (NO HALLUCINATIONS): Never accuse the learner of missing or believing the opposite of something they explicitly got right. Ground every deduction in their actual text or a genuinely unanswered sub-question.
-6. RIGOR BALANCE: Do not be lenient on real conceptual errors, hand-waving, or skipped core sub-questions — score < {pass_threshold} and burn it. Conversely, when the core mechanism is solid with just one minor slip, do NOT shave 3+3+1=7 to burn it; pass at 8-9/10 with a crisp one-sentence correction. Score each axis on its own evidence; never raise or lower an axis to reach a pass or a burn.
+6. RIGOR BALANCE: Do not be lenient on real conceptual errors, hand-waving, or skipped core sub-questions — score < {pass_threshold} and burn it. Conversely, when every part is answered and the core mechanism is solid with just one minor slip, do NOT shave 3+3+1=7 to burn it; pass at 8-9/10 with a crisp one-sentence correction. Score each axis on its own evidence; never raise or lower an axis to reach a pass or a burn.
 7. Score each axis as an integer:
    - intuition: 0..4 (Intuition & Mechanism)
    - math: 0..4 ({rigor_label})
    - clarity: 0..2 (Clarity & Consistency)
 8. LANGUAGE RULE: Write `feedback_md` and `gap_summary` in the same language as the gate question and the learner's answer (Turkish if Turkish, English if English).
-9. If the answer passes (total >= {pass_threshold} and both 4-point axes >= {GATE_AXIS_MIN}): in 2 short sentences confirm what they nailed; if there was a minor slip, fix it in one crisp sentence, otherwise leave one subtle deepening note. Set `gap_summary` to empty string.
-10. If it does not pass (total < {pass_threshold}, or either 4-point axis < {GATE_AXIS_MIN}): since this question is now burned, clearly explain in 2-4 intuitive sentences EXACTLY where the answer broke and the intuition behind the right reasoning. Summarize the real gap in 1 short sentence in `gap_summary`.
+9. If the answer passes (no open part, total >= {pass_threshold} and both 4-point axes >= {GATE_AXIS_MIN}): in 2 short sentences confirm what they nailed; if there was a minor slip, fix it in one crisp sentence, otherwise leave one subtle deepening note. Set `gap_summary` to empty string.
+10. If it does not pass (an open part, total < {pass_threshold}, or either 4-point axis < {GATE_AXIS_MIN}): since this question is now burned, clearly explain in 2-4 intuitive sentences EXACTLY where the answer broke (name the open part if there is one) and the intuition behind the right reasoning. Summarize the real gap in 1 short sentence in `gap_summary`.
 11. Use clean LaTeX ($...$ or $$...$$) where math is needed. Do not use em dashes (—).
 
 Return ONLY valid JSON (escape all LaTeX backslashes as \\\\):
-{{"breakdown": {{"intuition": 0, "math": 0, "clarity": 0}}, "feedback_md": "...", "gap_summary": "..."}}"""
+{{"parts": [{{"ask": "...", "quote": "...", "status": "ok"}}], "breakdown": {{"intuition": 0, "math": 0, "clarity": 0}}, "feedback_md": "...", "gap_summary": "..."}}"""
 
     raw = call_claude_cli(prompt, timeout=65)
     data = _extract_json_with_repair(raw)
     bd = data.get("breakdown") or {}
+    parts = [p for p in data.get("parts") or [] if isinstance(p, dict)] if isinstance(data.get("parts"), list) else []
+    has_open_part = any(str(p.get("status") or "").strip().lower() in ("restated", "missing") for p in parts)
     intuition = max(0, min(4, int(round(float(bd.get("intuition", 0))))))
     math_pt = max(0, min(4, int(round(float(bd.get("math", 0))))))
     clarity = max(0, min(2, int(round(float(bd.get("clarity", 0))))))
+    if has_open_part:
+        # An unanswered sub-question never passes, whatever the judge's arithmetic says.
+        math_pt = min(math_pt, GATE_AXIS_MIN - 1)
     score = intuition + math_pt + clarity
     passed = score >= pass_threshold and min(intuition, math_pt) >= GATE_AXIS_MIN
     return {
@@ -2454,7 +2470,7 @@ def _build_room_compile_prompt(
     visual_schema = ""
     if include_visuals:
         visual_rule = """
-7. OPTIONAL INTERACTIVE LAB (`visual_spec`, MUST BE THE LAST KEY IN EACH ROOM):
+8. OPTIONAL INTERACTIVE LAB (`visual_spec`, MUST BE THE LAST KEY IN EACH ROOM):
    - For an exact concept match, use one existing Manim scene by setting `manim_scene` to "flow_transport" (ODE flow matching), "euler_decay" (Euler stability for x' = -2x), "brownian_scaling" (random walk step scaling), or "quantum_barrier" (finite-barrier tunneling). Set visual_spec to null in that case. Otherwise leave manim_scene null.
    - Emit `null` unless a genuine spatial or quantitative visual illuminates the mechanism better than prose alone. Never emit boxes-of-text.
    - If a room genuinely needs a custom geometry (e.g. 3D field, fluid/biology motion) that neither primitive below expresses well, set `"visual_spec": null` and add `"needs_custom": "<one-line reason>"`.
@@ -2496,12 +2512,15 @@ PEDAGOGY & DESIGN RULES:
 2. PROGRESSIVE CHAIN: Each room unpacks one foundational threshold deeply (~350-650 words, clear `### ...` subheadings, concrete examples) and ends by naturally motivating the next room's question.
 3. DOMAIN-FIT SECOND AXIS (`rigor_label`): Pick a short label suited to the domain (e.g., `"Math"` for math/physics/ML, `"Technical"` for CS/systems, `"Mechanism"` for biology/medicine, `"Evidence"` for history/law/social science). Never invent fake arithmetic for conceptual rooms!
 4. GATE QUESTION (`seed_question`): NO multiple choice. At most 2 focused sub-questions cleanly answerable in 3-5 sentences. Test genuine comprehension and application, not recall. The 3-part hidden rubric (`intuition`: 4 pts, `math`: 4 pts, `clarity`: 2 pts) must judge mechanism, not verbatim keywords.
+   - First list in `asks` every separate thing `prompt_md` explicitly asks for ("what and why" is two). Then write the rubric so that every criterion scores one of those `asks` and rests on something taught in this room or an earlier one. A criterion for something the question does not ask is a defect: drop it, or ask for it in `prompt_md`.
+   - Check the question's own premise: its numbers and labels must describe the situation it claims, in every sub-question.
 5. 3-PHASE BLOOM BOSS (zero multiple choice):
    - Phase 1 (`Phase 1 · Apply`): Real application, boundary case, derivation, or bug/failure diagnosis.
    - Phase 2 (`Phase 2 · Analyze · Transfer`): A transfer problem in a fresh, self-contained domain introduced in 2 sentences (independent of prior personal notes).
    - Phase 3 (`Phase 3 · Evaluate`): Present 2 subtle, plausible-sounding flawed claims and ask the learner to expose the technical/logical flaw in both.
-   - Everything a full-marks answer needs must be taught in the rooms or stated in the prompt itself. Never let a rubric require a term, fact or mechanism the lesson does not contain.
-6. LANGUAGE RULE: Match the language of the user's topic and source material (if English, write everything in crisp, natural English; if Turkish, write everything in crisp, natural Turkish; etc.). Use clean LaTeX ($...$ / $$...$$) where relevant, escape every LaTeX backslash as `\\\\` inside JSON strings, and do not use em dashes (—).{visual_rule}
+   - Everything a full-marks answer needs must be taught in the rooms or stated in the prompt itself. Never let a rubric require a term, fact or mechanism the lesson does not contain, or a point (a fix, a name, an extra case) the prompt does not ask for. Any code in a rubric must run as written.
+6. LANGUAGE RULE: Match the language of the user's topic and source material (if English, write everything in crisp, natural English; if Turkish, write everything in crisp, natural Turkish; etc.). Use clean LaTeX ($...$ / $$...$$) where relevant, escape every LaTeX backslash as `\\\\` inside JSON strings, and do not use em dashes (—).
+7. TRUE BEFORE VIVID: Build examples on facts you are certain of. If a detail (what a particular work, law, study or product actually does, a date, a figure) is not certain, pick a textbook example you are sure of instead. Write "only", "always", "never", "none", "the fastest" only after looking for a common counterexample. In an analogy, check who owes, causes or moves what: every role must point the same way as in the real thing.{visual_rule}
 
 Return ONLY valid JSON matching this schema:
 {{
@@ -2526,6 +2545,7 @@ Return ONLY valid JSON matching this schema:
         "attempt_num": 1,
         "angle": "Angle tested by this question",
         "prompt_md": "Focused gate question (max 2 sub-questions)...",
+        "asks": ["each separate thing prompt_md asks for"],
         "placeholder": "Explain your reasoning in your own words...",
         "rubric": {{
           "intuition": "4-point criteria...",
@@ -2577,8 +2597,10 @@ def _fact_check_rooms(
     source_block: str,
     **cli_kw: Any,
 ) -> int:
-    """Second reader for a fresh lesson: apply small quoted corrections in place, return how many landed.
+    """Two readers for a fresh lesson, one for facts and one for questions against rubrics.
 
+    One reader asked to look for everything misses a different error each time, so the jobs are split
+    and run side by side. Their small quoted corrections are applied in place; returns how many landed.
     Only text that appears verbatim is replaced, so a bad reply cannot rewrite the lesson. Any
     failure leaves the lesson as compiled.
     """
@@ -2586,7 +2608,26 @@ def _fact_check_rooms(
         "rooms": [{"id": rm["id"], **{k: rm[k] for k in _FACT_CHECK_FIELDS if rm.get(k)}} for rm in rooms],
         "boss": [{"id": ph["id"], "prompt_md": ph["prompt_md"], "rubric": ph["rubric"]} for ph in phases],
     }
-    prompt = f"""You are a subject-matter expert reading this lesson for the first time. Find statements that would teach the learner something FALSE.
+    facts_job = """You are a subject-matter expert reading this lesson for the first time. Find statements that would teach the learner something FALSE.
+
+LOOK FOR:
+- Wrong facts, dates, names, statute numbers, quantities or units; claims of "only", "always", "never", "none" that have a common counterexample.
+- What a named work, law, study, person or product actually says or does: recall the real thing before accepting the lesson's account of it.
+- Terms used against their standard definition, and analogies whose roles point the wrong way (who owes whom, what drives what).
+- Recompute every number, worked example and formula, including those in `visual_spec`.
+- Reversed directions or mechanisms (faster/slower, upper/lower bound, cause/effect).
+- Disagreement between lesson text and lab (`visual_spec` captions, values, hints).
+Deliberate simplification, style and missing detail are NOT errors. The two claims in the boss's evaluate phase are flawed on purpose: leave them alone. If the lesson is sound, return an empty list."""
+    rubric_job = """You are an exam moderator. A learner who answers exactly what is asked, using only what the lesson taught, must get full marks. Find where these questions and rubrics break that promise.
+
+For every `seed_question` and every boss phase, silently list what the prompt explicitly asks, then test each rubric criterion:
+- It requires something the prompt never asks for (an extra fix, name, example, case). Remove that requirement or mark it optional.
+- It requires a term, fact or step not taught in that room or an earlier one (for the boss: in any room) and not stated in the prompt. Remove it, or state the missing piece in the prompt.
+- It contradicts the prompt's setup, the lesson, another criterion or another phase, or would mark a correct answer wrong.
+- Its worked solution, number or code is wrong. Recompute it; run code in your head line by line.
+Then test the prompt itself: do its numbers and labels describe the situation it claims, in every sub-question?
+Prefer trimming the rubric to changing the question. Do not touch wording, difficulty or style. The two claims in the boss's evaluate phase are flawed on purpose. If everything lines up, return an empty list."""
+    prompt_tail = f"""
 
 Topic: {topic}
 {source_block}
@@ -2594,28 +2635,26 @@ Topic: {topic}
 LESSON:
 {json.dumps(package, ensure_ascii=False)}
 
-LOOK FOR:
-- Wrong facts, dates, names, statute numbers, quantities or units; claims of "only", "always", "never" that have a common counterexample.
-- Recompute every number, worked example and formula, including those in `visual_spec`.
-- Reversed directions or mechanisms (faster/slower, upper/lower bound, cause/effect).
-- Disagreement between lesson text, lab (`visual_spec` captions, values, hints), gate question and rubric.
-- A rubric that would mark a correct answer wrong, or a question the lesson gives no means to answer.
-Deliberate simplification, style and missing detail are NOT errors. The two claims in the boss's evaluate phase are flawed on purpose: leave them alone. If the lesson is sound, return an empty list.
-
 For each error give the smallest replacement. `old` must be copied character for character from one string of the lesson and be long enough to be unique; `new` keeps the language, tone, Markdown and LaTeX. If the same error appears in several places, give one entry per place. In `visual_spec`, values and cells stay within 10 characters.
 
 Return ONLY valid JSON (escape LaTeX backslashes as \\\\):
 {{"fixes": [{{"id": "room-1", "old": "...", "new": "...", "why": "..."}}]}}"""
-    try:
-        data = _extract_json_block(call_claude_cli(prompt, **cli_kw))
-    except CompileCancelledError:
-        raise
-    except Exception:
-        return 0
-    fixes = data.get("fixes") if isinstance(data, dict) else None
+
+    def _read(job: str) -> list[Any]:
+        try:
+            data = _extract_json_block(call_claude_cli(job + prompt_tail, **cli_kw))
+        except CompileCancelledError:
+            raise
+        except Exception:
+            return []
+        found = data.get("fixes") if isinstance(data, dict) else None
+        return found[:20] if isinstance(found, list) else []
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fixes = [fx for found in pool.map(_read, (facts_job, rubric_job)) for fx in found]
     targets = {x["id"]: x for x in [*rooms, *phases]}
     applied = 0
-    for fx in (fixes if isinstance(fixes, list) else [])[:20]:
+    for fx in fixes:
         if not isinstance(fx, dict):
             continue
         target = targets.get(str(fx.get("id") or ""))
