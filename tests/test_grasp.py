@@ -307,7 +307,7 @@ class TestHttpFlow(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(index["lessons"], [])
             samples = {s["id"]: s for s in index["samples"]}
-            self.assertEqual(len(samples), 4)
+            self.assertEqual(len(samples), 8)
             self.assertTrue(samples["flow-matching-en"]["has_manim"])
             self.assertEqual(samples["virtual-memory-en"]["subject"], "computing")
             url = "/api/lessons/flow-matching-en"
@@ -333,7 +333,7 @@ class TestHttpFlow(unittest.TestCase):
             self.assertEqual(personal["subject"], "ai")
             _, result = self.req("POST", f"/api/lessons/{personal['id']}/delete", {})
             self.assertEqual(result["lessons"], [])
-            self.assertEqual(len(result["samples"]), 4)
+            self.assertEqual(len(result["samples"]), 8)
 
     def test_manim_seeking(self):
         path = "/static/samples/flow-matching-en/room1_flow.mp4"
@@ -1095,6 +1095,18 @@ class TestProvidersAndBundledSamples(unittest.TestCase):
             norm, errs = compiler.validate_schematic_spec_detailed(phys["rooms"][2]["visual_spec"])
             self.assertEqual(errs, [])
             self.assertIsNotNone(norm)
+
+            # Lessons compiled by Grasp itself with --manim, then corrected by hand before bundling
+            for sid, animated in (("galois-quintic-en", 0), ("hash-table-en", 1), ("transformers-en", 0), ("soap-grease-en", 0)):
+                with self.subTest(sample=sid), mock.patch.object(compiler, "DATA_DIR", tmp / "lessons"):
+                    self.assertIn(sid, bundled)
+                    extra = compiler.load_lesson(sid)
+                    self.assertEqual(len(extra["boss"]["phases"]), 3)
+                    self.assertEqual(extra["state"]["room_progress"], {})
+                    e_anim = extra["rooms"][animated]["animation"]
+                    for key, floor in (("src", 20_000), ("poster", 5_000)):
+                        self.assertTrue(e_anim[key].startswith(f"/static/samples/{sid}/"))
+                        self.assertGreater((ROOT / e_anim[key].lstrip("/")).stat().st_size, floor)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

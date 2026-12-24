@@ -1,0 +1,246 @@
+{
+  "id": "soap-grease-en",
+  "mode": "rooms",
+  "video_id": null,
+  "title": "Why Does Soap Clean Grease?",
+  "subject": "chemistry",
+  "short_name": "How Soap Beats Grease",
+  "subtitle": "Grease does not hate water, water just prefers itself. Soap renegotiates the border.",
+  "source_ref": "University level · Topic-based",
+  "vault_folder": "Why-does-soap-clean-grease",
+  "rigor_label": "Mechanism",
+  "pass_threshold": 8,
+  "duration_sec": 0,
+  "content_end_sec": 0,
+  "stops": [],
+  "rooms": [
+    {
+      "id": "room-1",
+      "index": 1,
+      "short_title": "The Border",
+      "title": "Why Water Refuses Grease",
+      "subtitle": "The problem is not repulsion but the price of a shared surface",
+      "visual": null,
+      "rigor_label": "Mechanism",
+      "concept_core": "Oil and water separate mainly because water-water cohesion is much stronger than water-oil adhesion, not because oil and water repel. Creating oil-water interface costs free energy (gamma times area), so the system minimizes area and droplets coalesce. For small nonpolar solutes near room temperature the hydrophobic effect is largely entropic (constrained water near the solute); for large interfaces the lost hydrogen bonding and cohesion matter more.",
+      "lesson_md": "### A greasy plate under the tap\n\nRun water over a buttery plate. The water skates off in beads and the butter stays. The tempting explanation is that water and grease **repel** each other. They do not. Put a drop of oil on clean water and the two surfaces stick together with a real attraction.\n\nSo why won't they mix?\n\n### A dance floor picture\n\nImagine a room of dancers who can each hold hands with several neighbors, and hold on tightly. These are water molecules, linked by **hydrogen bonds**. Now add guests who can only lean lightly against others. These are the long hydrocarbon chains of grease, which interact through weak, fleeting **dispersion forces**.\n\nThe guests are not pushed away. The dancers simply do much better holding each other than standing next to a guest. The guests end up crowded together by default.\n\n### Putting numbers on it\n\nRough values per square meter of surface, for water and a typical oil:\n\n| Contact | Energy needed to pull it apart |\n|---|---|\n| water from water | about 144 mJ |\n| oil from oil | about 54 mJ |\n| water from oil | about 49 mJ |\n\nLook at the last two rows. Oil is attracted to water nearly as much as it is to itself. The outlier is water's attraction to **water**.\n\nTrading water-water and oil-oil contacts for water-oil contacts is therefore a bad deal. The net cost of each square meter of border is called the **interfacial tension**, $\\gamma$, about 50 mJ/m² here (equivalently 50 mN/m). The total bill is\n\n$$E = \\gamma A$$\n\nwhere $A$ is the border area.\n\n### Why droplets merge\n\nSplit 1 mL of oil into droplets of radius 1 µm and the total area becomes $A = 3V/r = 3$ m², about the size of a tabletop. The bill is $0.050 \\times 3 = 0.15$ J. When two droplets merge, area shrinks and energy is released. Shaking buys area for a moment, then the system takes it back.\n\n### A subtlety: entropy\n\nFor a **small** oily molecule dissolved in water near room temperature, the main penalty is often not broken bonds. Water next to the molecule keeps its hydrogen bonds by restricting how it can orient. That is a loss of **entropy**. Clustering oily molecules frees some of that water. This is the **hydrophobic effect**. For large blobs of grease, lost cohesion becomes increasingly important. In both cases, water's preference for its own freedom and company drives the separation.\n\n### The door this opens\n\nRinsing grease away means breaking it into small pieces that stay apart, and that means creating lots of border. Water alone makes that border expensive. What kind of molecule could stand **on** the border and make it cheap?",
+      "seed_question": {
+        "id": "q-soap-grease-r1-seed",
+        "attempt_num": 1,
+        "angle": "Replace the repulsion model with a cohesion and interface-energy model",
+        "rigor_label": "Mechanism",
+        "prompt_md": "You shake oil and water hard until the mixture looks cloudy, and a few minutes later it has separated again. A friend says: 'Of course, oil molecules repel water molecules.'\n\n1. What is wrong with your friend's explanation?\n2. Using interfacial area, why does the cloudy mixture separate again?",
+        "placeholder": "Explain your reasoning in your own words...",
+        "rubric": {
+          "intuition": "4 points: states that oil and water do attract; the key is that water-water interactions (hydrogen bonding, cohesion) are much more favorable than water-oil, so water excludes oil. Mentioning the entropic cost around small nonpolar solutes is welcome but not required.",
+          "math": "4 points: connects small droplets to large total interfacial area, each unit of area costing free energy (gamma times A), so coalescence reduces area and lowers free energy. Density-driven layering may be mentioned but does not replace the area argument.",
+          "clarity": "2 points: concise, causal chain from molecular preference to macroscopic separation."
+        }
+      },
+      "visual_spec": {
+        "kind": "parametric_curve",
+        "title": "The energy bill for 1 mL of oil droplets",
+        "predict": "If you halve the droplet radius, what happens to the energy bill? Then guess what lowering the tension tenfold does.",
+        "x_label": "droplet radius (µm)",
+        "y_label": "interface energy (J)",
+        "x_range": [
+          1.0,
+          20.0
+        ],
+        "y_range": [
+          0.0,
+          0.16
+        ],
+        "param": {
+          "name": "p",
+          "label": "interfacial tension",
+          "min": 2.0,
+          "max": 50.0,
+          "step": 1.0,
+          "default": 50.0,
+          "unit": "mN/m"
+        },
+        "curves": [
+          {
+            "label": "your chosen tension",
+            "expr": "0.003*p/x",
+            "color": "amber",
+            "dashed": false
+          },
+          {
+            "label": "bare oil and water",
+            "expr": "0.15/x",
+            "color": "fg",
+            "dashed": true
+          }
+        ]
+      },
+      "animation": {
+        "src": "/static/samples/soap-grease-en/room1_border.mp4",
+        "poster": "/static/samples/soap-grease-en/room1_border.png",
+        "title": "Not Repulsion: Water Just Prefers Water",
+        "caption": "Eight oil drops merge into one because less border costs less energy: E = γA falls by half. Then a molecule arrives that likes both sides."
+      }
+    },
+    {
+      "id": "room-2",
+      "index": 2,
+      "short_title": "Two Faces",
+      "title": "The Molecule With Two Loyalties",
+      "subtitle": "Soap crowds the border, then builds its own tiny oil droplets",
+      "visual": null,
+      "rigor_label": "Mechanism",
+      "concept_core": "Soap is an amphiphile: an ionic carboxylate head that is well hydrated and a hydrocarbon tail. It adsorbs at oil-water and air-water interfaces, lowering interfacial or surface tension. Above the critical micelle concentration, extra molecules mostly form micelles (tails inside, heads outside), so free monomer concentration and surface tension level off while the number of micelles keeps rising. Micellization is driven largely by the hydrophobic effect, balanced by head-group repulsion. Adsorption and micelles are dynamic.",
+      "lesson_md": "### A molecule that cannot make up its mind\n\nPicture a tadpole. Its head loves water. Its tail would much rather be in oil. A common soap, sodium palmitate, is exactly this:\n\n- **Tail:** a chain of carbons and hydrogens, essentially a small piece of grease.\n- **Head:** a charged carboxylate group, $-\\text{COO}^-$, which water surrounds eagerly. The $\\text{Na}^+$ drifts off into solution.\n\nMolecules with both characters are called **amphiphiles**. When they work at surfaces we call them **surfactants**. Soap is made by cooking fats with a strong base, so in a neat twist, grease is turned into its own cleaner.\n\n### The best seat in the house\n\nWhere is such a molecule happiest? Right at the border: head in the water, tail in the oil. Both halves get what they want.\n\nSo soap molecules migrate there and line up. The harsh water-to-oil contact is replaced by two gentler ones, water-to-head and tail-to-oil. The interfacial tension $\\gamma$ can fall from about 50 mN/m to under 10 mN/m. The same area now costs a fraction as much, so ordinary scrubbing can make far more droplets.\n\n### When the border is full\n\nNow add soap to plain water. At first it coats the surface, and surface tension drops. A few stay dissolved as loners (**monomers**), with their tails awkwardly exposed to water.\n\nKeep adding. The surface gets crowded, and the loners find another solution: they huddle. Several dozen molecules form a ball with **tails inward, heads outward**. This is a **micelle**, only a few nanometers across. Its core is a tiny drop of oil wearing a water-friendly coat.\n\nThe concentration where micelles appear in earnest is the **critical micelle concentration** (CMC). Above it, extra soap goes mostly into new micelles. The loner concentration stays nearly constant, so surface tension stops falling.\n\n### Why a ball, and why that size?\n\nTwo effects compete:\n\n1. Hiding tails releases constrained water and rewards **sticking together** (the hydrophobic effect again).\n2. Charged heads **repel** each other when packed too closely.\n\nThe micelle is the compromise. A sphere lets the tails hide while the heads fan out with elbow room. Adding salt screens the charges, lets heads sit closer, and typically lowers the CMC.\n\nTail length is a trade-off too. A longer tail hides from water more eagerly, so micelles form at a lower concentration. But it also packs into a more stable solid that is harder to dissolve. Below the **Krafft temperature**, soap stays mostly solid and too few molecules are free to form micelles. Longer tails push that temperature up.\n\n### Not a frozen structure\n\nA micelle is not a solid bead. Molecules leave and rejoin constantly, on timescales of microseconds or so. The loners, the surface layer and the micelles are in continual exchange, like a crowd with a reserve bench. When fresh grease surface appears, the reserve supplies it.\n\n### The door this opens\n\nWe now have molecules that cheapen borders and build oily pockets. But grease on your plate is not floating in water. It is **stuck to a solid**. How does soap pry it off, carry it away, and stop it from settling back?",
+      "seed_question": {
+        "id": "q-soap-grease-r2-seed",
+        "attempt_num": 1,
+        "angle": "Explain the CMC plateau through monomer and micelle partitioning",
+        "rigor_label": "Mechanism",
+        "prompt_md": "You add soap to water little by little. Surface tension falls steadily, then suddenly levels off even though you keep adding soap.\n\n1. Why does it level off?\n2. Where does the extra soap go, and why do those molecules arrange themselves that way?",
+        "placeholder": "Explain your reasoning in your own words...",
+        "rubric": {
+          "intuition": "4 points: surface tension depends on the adsorbed layer, which is set by free monomer concentration; above the CMC the monomer concentration stays nearly constant and the surface is essentially saturated, so tension plateaus.",
+          "math": "4 points: extra molecules form micelles with tails in the core and charged heads facing water, hiding tails from water (hydrophobic effect), with head repulsion limiting how tightly they pack. Micelles themselves do not lower surface tension further.",
+          "clarity": "2 points: clearly distinguishes surface molecules, free monomers and micelles."
+        }
+      },
+      "visual_spec": {
+        "kind": "parametric_curve",
+        "title": "Model curve: surface tension as soap is added",
+        "predict": "Before moving the slider: what will the curve do once micelles start to form?",
+        "x_label": "soap concentration (mM)",
+        "y_label": "surface tension (mN/m)",
+        "x_range": [
+          0.0,
+          20.0
+        ],
+        "y_range": [
+          30.0,
+          75.0
+        ],
+        "param": {
+          "name": "p",
+          "label": "micelle onset (CMC)",
+          "min": 2.0,
+          "max": 16.0,
+          "step": 1.0,
+          "default": 8.0,
+          "unit": "mM"
+        },
+        "curves": [
+          {
+            "label": "surface tension",
+            "expr": "72 - 12*ln(1 + 16*min(x,p)/p)",
+            "color": "amber",
+            "dashed": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "room-3",
+      "index": 3,
+      "short_title": "The Getaway",
+      "title": "Lift, Carry, Rinse",
+      "subtitle": "How grease leaves the surface, and how chemistry can sabotage the escape",
+      "visual": null,
+      "rigor_label": "Mechanism",
+      "concept_core": "Cleaning combines wetting, roll-up (soap adsorbing on the solid and oil-water interface changes the force balance so oil beads and detaches), emulsification with agitation (lower tension, and charged films hinder coalescence), solubilization into micelle cores, and rinsing with reduced redeposition. Soap fails in hard water (Ca2+ and Mg2+ precipitate carboxylates) and in acid (carboxylates protonate to poorly soluble fatty acids).",
+      "lesson_md": "### Watch one greasy spot\n\nA flat smear of oil sits on a fabric fiber. Dunk it in soapy water and follow what happens.\n\n### Step 1: Get in\n\nLower surface tension lets water **wet** the fabric and creep into crevices instead of sitting on top in beads.\n\n### Step 2: Roll up\n\nThe edge of the oil smear is a tug of war between three tensions: solid-water ($\\gamma_{SW}$), solid-oil ($\\gamma_{SO}$) and oil-water ($\\gamma_{OW}$). The balance, known as **Young's equation**, is\n\n$$\\cos\\theta = \\frac{\\gamma_{SW} - \\gamma_{SO}}{\\gamma_{OW}}$$\n\nHere $\\theta$ is the angle measured through the oil. A small angle means a flat, clinging smear. An angle near $180^\\circ$ means a ball barely touching the fiber.\n\nSoap coats the fiber with its heads facing the water, which lowers $\\gamma_{SW}$. The water now \"wants\" the fiber more than the oil does. The edge retreats and the smear gathers into a bead. This is **roll-up**.\n\n### Step 3: Break and hold\n\nScrubbing supplies the mechanical work to pinch the bead off and split it. With $\\gamma_{OW}$ reduced, each new bit of area is cheap. This is **emulsification**.\n\nCheap is not free, so droplets would still prefer to merge. The soap coat slows them down: each droplet bristles with negative charges, and like charges repel. Most fibers and skin also tend to be negatively charged in water, which discourages the grease from landing again.\n\n### Step 4: Dissolve the leftovers\n\nSome oily molecules slip into the cores of micelles. This is **solubilization**. It gives the solution a storage capacity that grows with the number of micelles.\n\nThen rinsing sweeps droplets and micelles away. Nothing needed to destroy the grease. It was **repackaged** so that it presents a water-friendly outside.\n\n### How to sabotage soap\n\nEverything depends on that charged head.\n\n- **Hard water:** calcium and magnesium ions carry two positive charges and grab two soap anions: $\\text{Ca}^{2+} + 2\\,\\text{RCOO}^- \\rightarrow \\text{Ca(RCOO)}_2$. The product is an insoluble **scum**.\n- **Acid:** added $\\text{H}^+$ turns $\\text{RCOO}^-$ into $\\text{RCOOH}$, a neutral, poorly soluble fatty acid. The head loses its charge and much of its love for water.\n\nMany synthetic detergents use sulfate or sulfonate heads. These stay charged in far more acidic water and usually tolerate calcium better.\n\n### The whole story in one line\n\nWater makes the grease border expensive, soap moves into that border, and your hands supply the work to break the grease apart and wash it away.",
+      "seed_question": {
+        "id": "q-soap-grease-r3-seed",
+        "attempt_num": 1,
+        "angle": "Diagnose acid sabotage and trace it to lost cleaning functions",
+        "rigor_label": "Mechanism",
+        "prompt_md": "You add a generous splash of vinegar to a basin of ordinary soapy water, hoping to boost its grease-cutting power. It turns cloudy and cleans worse.\n\n1. What happened to the soap molecules?\n2. Name one or two cleaning steps that now fail, and say why.",
+        "placeholder": "Explain your reasoning in your own words...",
+        "rubric": {
+          "intuition": "4 points: links loss of the charged, water-loving head to loss of amphiphilic balance, so the molecules aggregate or precipitate and are no longer available at interfaces or in micelles.",
+          "math": "4 points: states that H+ protonates carboxylate to fatty acid; connects this to at least one failed step (lowering tension, roll-up, stabilizing droplets by charge repulsion, micellar solubilization) with a mechanism.",
+          "clarity": "2 points: clear sequence from chemical change to cleaning outcome."
+        }
+      },
+      "visual_spec": {
+        "kind": "parametric_curve",
+        "title": "Roll-up: does the oil cling or bead?",
+        "predict": "Soap lowers the solid-water tension (move left). Will the oil smear flatten or ball up?",
+        "x_label": "solid-water tension (mN/m)",
+        "y_label": "cosine of oil contact angle",
+        "x_range": [
+          0.0,
+          60.0
+        ],
+        "y_range": [
+          -1.1,
+          1.1
+        ],
+        "param": {
+          "name": "p",
+          "label": "oil-water tension",
+          "min": 5.0,
+          "max": 50.0,
+          "step": 1.0,
+          "default": 50.0,
+          "unit": "mN/m"
+        },
+        "curves": [
+          {
+            "label": "above 0 clings, below 0 beads",
+            "expr": "clamp((x - 30)/p, -1, 1)",
+            "color": "amber",
+            "dashed": false
+          }
+        ],
+        "threshold": {
+          "y": 0.0,
+          "label": "90 degree angle"
+        }
+      }
+    }
+  ],
+  "boss": {
+    "title": "The Grease Tribunal",
+    "phases": [
+      {
+        "id": "phase-1",
+        "bloom_label": "Phase 1 · Apply",
+        "title": "The scummy basin",
+        "prompt_md": "You wash a greasy pan in a 2 L basin of hard water containing 3 mmol/L of $\\text{Ca}^{2+}$, using sodium stearate soap (about 306 g/mol). The first few grams produce grey scum and almost no cleaning.\n\n1. Estimate how much soap the calcium can consume, and explain why cleaning only starts afterwards.\n2. Propose one fix other than 'add more soap' and explain its molecular mechanism.",
+        "placeholder": "Show your estimate and reasoning...",
+        "rubric": "Full credit: 6 mmol Ca2+ consumes 12 mmol soap, about 3.7 g (accept 3.5 to 4 g, assuming essentially complete precipitation). Explains that precipitated soap cannot adsorb or form micelles, so usable free soap stays low until calcium is used up. Valid fix with mechanism: chelator such as EDTA or citrate binds Ca2+; washing soda precipitates calcium carbonate; ion exchange swaps Ca2+ for Na+; or a sulfonate or nonionic detergent that precipitates far less with Ca2+. Boiling alone only removes temporary (bicarbonate) hardness; accept it only if that limit is stated. Plain acid is not a valid fix because it protonates the soap."
+      },
+      {
+        "id": "phase-2",
+        "bloom_label": "Phase 2 · Analyze · Transfer",
+        "title": "The first breath",
+        "prompt_md": "Your lungs contain hundreds of millions of tiny air sacs lined with a thin water film, and each sac behaves roughly like a bubble whose inward collapsing pressure is $P = 2\\gamma / r$. Some very premature babies cannot yet make enough of the amphiphilic lipids that normally coat this film.\n\n1. Explain why these babies struggle to breathe and what a replacement surfactant does at the molecular level. Which sacs are most at risk?\n2. Why would ordinary dish detergent be a dangerous substitute, even though it also lowers surface tension?",
+        "placeholder": "Analyze the system...",
+        "rubric": "Full credit: without surfactant, water cohesion gives high gamma, so a large pressure and more muscular work are needed to inflate the sacs, which tend to collapse; smaller r means larger P, so small sacs are most at risk (may note they can empty into larger ones). Replacement amphiphiles adsorb at the air-water interface with head groups in water and tails toward air, lowering gamma. Detergents form micelles and can solubilize cell membrane lipids and disrupt proteins, damaging lung tissue; also accept that they do not reproduce the area-dependent tension lowering of natural surfactant."
+      },
+      {
+        "id": "phase-3",
+        "bloom_label": "Phase 3 · Evaluate",
+        "title": "Cross-examination",
+        "prompt_md": "Each claim sounds reasonable and contains a flaw. Expose both.\n\n**Claim A:** 'Surface tension stops falling at the CMC. So adding soap beyond the CMC cannot improve grease removal at all.'\n\n**Claim B:** 'A longer tail is more grease-loving, so the best possible soap has the longest tail we can synthesize.'",
+        "placeholder": "Identify the flaw in each claim...",
+        "rubric": "Claim A: the plateau reflects nearly constant free monomer and a saturated surface, not constant cleaning capacity; more micelles give more solubilizing capacity and a larger reserve to coat new interfaces and replace soap lost to hardness or adsorption. Nuance that returns can diminish is welcome. Claim B: longer tails lower the CMC but also reduce water solubility and raise the Krafft temperature, so the soap may stay as an undissolved solid at washing temperature, supply molecules to new interfaces slowly, and precipitate more readily with hard-water ions. A balance between hydrophilic and hydrophobic parts is needed. Both flaws must be explained by mechanism for full credit."
+      }
+    ]
+  },
+  "state": {
+    "max_watched_sec": 0,
+    "video_completed": false,
+    "rooms_completed": false,
+    "passed_stops": {},
+    "room_progress": {},
+    "boss_phase_idx": 0,
+    "boss_defeated": false,
+    "boss_breaks": [],
+    "questions": [],
+    "frames": [],
+    "notebook_pages": [],
+    "vault_draft": null,
+    "vault_committed": false
+  }
+}

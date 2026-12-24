@@ -1,0 +1,527 @@
+{
+  "id": "hash-table-en",
+  "mode": "rooms",
+  "video_id": null,
+  "title": "How Does a Hash Table Stay Fast as It Grows?",
+  "subject": "computing",
+  "short_name": "Hash Tables That Stay Fast",
+  "subtitle": "A million keys, a handful of steps, and an occasional very expensive moment",
+  "source_ref": "University level · Topic-based",
+  "vault_folder": "How-does-a-hash-table-stay-fast-as-it-grows",
+  "rigor_label": "Technical",
+  "pass_threshold": 8,
+  "duration_sec": 0,
+  "content_end_sec": 0,
+  "stops": [],
+  "rooms": [
+    {
+      "id": "room-1",
+      "index": 1,
+      "short_title": "Crowding, Not Size",
+      "title": "Speed Depends on Crowding, Not Size",
+      "subtitle": "Why a lookup can ignore almost everything you have stored",
+      "visual": null,
+      "rigor_label": "Technical",
+      "concept_core": "A hash function turns a key into a bucket index, so a lookup inspects only one bucket. With chaining, colliding keys share a bucket. Under a hash that spreads keys evenly, expected chain length is the load factor alpha = n/m (keys over buckets), so expected lookup cost is O(1 + alpha). Cost stays bounded only if alpha stays bounded, which requires m to grow with n.",
+      "lesson_md": "### A coat check with a trick\n\nPicture a coat check with 100 hooks. A careless attendant hangs coats anywhere, so finding yours means checking coat after coat. A clever attendant uses a rule: take your ticket number, keep the last two digits, and use that hook. Ticket 4731 goes to hook 31. When you return, the attendant walks straight to hook 31 and ignores the other 99.\n\nThat is the whole idea of a hash table. **The key itself tells you where to look.**\n\n### The two-step rule\n\nA hash table keeps an array of $m$ **buckets**. To place or find a key:\n\n1. A **hash function** $h$ scrambles the key (a name, a URL, a number) into a large integer.\n2. That integer is squeezed into the array range: $\\text{index} = h(\\text{key}) \\bmod m$.\n\nSuppose $m = 8$ and $h(\\text{cat}) = 42$. Then cat lives in bucket $42 \\bmod 8 = 2$.\n\n### Collisions are normal\n\nIf $h(\\text{owl}) = 10$, owl also lands in bucket 2. This is a **collision**. It is unavoidable once there are more possible keys than buckets. One common fix is **chaining**: each bucket holds a short list, and a lookup scans only that list.\n\nSo the cost of a lookup is: compute the hash, jump to the bucket, then walk its chain. The first two steps cost the same whether the table holds ten keys or ten million (for keys of a given length). **Only the chain can get expensive.**\n\n### Load factor: the crowding number\n\nHow long is a typical chain? If the hash spreads keys evenly, $n$ keys across $m$ buckets average\n\n$$\\alpha = \\frac{n}{m}$$\n\nkeys per bucket. This is the **load factor**. The expected lookup cost is about $O(1 + \\alpha)$: one unit to hash and jump, plus work proportional to the chain.\n\nCompare three tables:\n\n| keys $n$ | buckets $m$ | load $\\alpha$ | typical experience |\n|---|---|---|---|\n| 6 | 8 | 0.75 | almost instant |\n| 6,000,000 | 8,000,000 | 0.75 | almost instant |\n| 6,000,000 | 8 | 750,000 | a long linear search |\n\nThe first two tables differ in size by a factor of a million, yet feel the same. The last one has the same keys as the second, but is hopeless.\n\n### The catch hiding in the word even\n\nThe average $n/m$ is just arithmetic, but it describes **your** lookup only if keys are actually spread out. If every key landed in bucket 2, the average over all buckets would still be $n/m$, while every lookup of a stored key would have to search a single chain holding all $n$ keys. Good hash functions make such pileups very unlikely for ordinary data.\n\n### The next problem\n\nTo stay fast, $\\alpha$ must stay small. But $n$ keeps rising as you insert, so $m$ has to rise too. Here is the trouble: the index was computed **using** $m$. What happens to everything already stored when $m$ changes, and how can that possibly be cheap?",
+      "seed_question": {
+        "id": "q-hash-table-r1-seed",
+        "attempt_num": 1,
+        "angle": "Separating total size from crowding, and the role of even spreading",
+        "rigor_label": "Technical",
+        "prompt_md": "Table A holds 1,000 keys in 100 buckets. Table B holds 1,000,000 keys in 2,000,000 buckets. Both use a hash that spreads keys evenly.\n\n1. Which has the faster typical lookup, and why?\n2. What could make the faster one slow even though its load factor does not change?",
+        "placeholder": "Explain your reasoning in your own words...",
+        "rubric": {
+          "intuition": "4 pts: Says B is faster because a lookup only examines one bucket's chain, so crowding matters and total key count does not. 2 pts if B is chosen with only a vague reason.",
+          "math": "4 pts: Compares load factors (A: 10 keys per bucket, B: 0.5) and explains that a poor or unlucky hash clustering many keys into few buckets produces long chains with unchanged n/m. 2 pts for only one of these.",
+          "clarity": "2 pts: Clear, connected reasoning that distinguishes the average over buckets from what a lookup actually scans."
+        }
+      },
+      "visual_spec": {
+        "kind": "schematic",
+        "version": 1,
+        "title": "Keys find their own buckets",
+        "predict": "Before each insert, work out which bucket the key will land in.",
+        "elements": {
+          "key": {
+            "type": "strip",
+            "title": "Incoming key",
+            "segs": [
+              {
+                "id": "k",
+                "label": "key",
+                "value": "10",
+                "w": 1,
+                "tone": "accent",
+                "state": "idle"
+              }
+            ]
+          },
+          "b": {
+            "type": "slots",
+            "title": "4 buckets (key mod 4)",
+            "count": 4,
+            "cols": 4,
+            "index": true,
+            "prefix": "B",
+            "initial": []
+          },
+          "load": {
+            "type": "meter",
+            "title": "Load factor",
+            "value": 0.0,
+            "max": 2.0,
+            "unit": "keys/slot",
+            "tone": "ok",
+            "history": true
+          }
+        },
+        "layout": [
+          [
+            "key"
+          ],
+          [
+            "b"
+          ],
+          [
+            "load"
+          ]
+        ],
+        "links": [],
+        "steps": [
+          {
+            "caption": "Key 10 goes to 10 mod 4 = 2. No other bucket is examined.",
+            "ops": [
+              {
+                "op": "send",
+                "from": "key.k",
+                "to": "b.s2",
+                "p": 1,
+                "merge": false,
+                "text": "10",
+                "tone": "accent"
+              },
+              {
+                "op": "set",
+                "target": "b.s2",
+                "p": 2,
+                "value": "10",
+                "tone": "accent"
+              },
+              {
+                "op": "meter",
+                "target": "load",
+                "value": 0.25,
+                "p": 2
+              },
+              {
+                "op": "set",
+                "target": "key.k",
+                "p": 3,
+                "value": "7"
+              }
+            ]
+          },
+          {
+            "caption": "Next key is 7. Which bucket receives it?",
+            "ops": [
+              {
+                "op": "send",
+                "from": "key.k",
+                "to": "b.s3",
+                "p": 1,
+                "merge": false,
+                "text": "7",
+                "tone": "accent"
+              },
+              {
+                "op": "set",
+                "target": "b.s3",
+                "p": 2,
+                "value": "7",
+                "tone": "accent"
+              },
+              {
+                "op": "meter",
+                "target": "load",
+                "value": 0.5,
+                "p": 2
+              },
+              {
+                "op": "set",
+                "target": "key.k",
+                "p": 3,
+                "value": "14"
+              }
+            ],
+            "ask": {
+              "pick": "b",
+              "answer": "b.s3",
+              "hint": "Take the remainder after dividing by 4."
+            }
+          },
+          {
+            "caption": "Key 14 also maps to bucket 2. The two keys chain together: a collision.",
+            "ops": [
+              {
+                "op": "send",
+                "from": "key.k",
+                "to": "b.s2",
+                "p": 1,
+                "merge": false,
+                "text": "14",
+                "tone": "warn"
+              },
+              {
+                "op": "set",
+                "target": "b.s2",
+                "p": 2,
+                "value": "10,14",
+                "tone": "warn"
+              },
+              {
+                "op": "meter",
+                "target": "load",
+                "value": 0.75,
+                "p": 2
+              }
+            ]
+          }
+        ],
+        "teaches": "A key is sent to one bucket by arithmetic, so other buckets are never searched."
+      }
+    },
+    {
+      "id": "room-2",
+      "index": 2,
+      "short_title": "Doubling Trick",
+      "title": "Growing Without Going Broke",
+      "subtitle": "How rare, expensive rebuilds average out to almost nothing",
+      "visual": null,
+      "rigor_label": "Technical",
+      "concept_core": "When load factor exceeds a threshold, the table allocates a larger array and rehashes every key, since index depends on m. Growing geometrically (doubling) keeps total rehash work below 2n over n inserts, so insert is amortized O(1). Growing by a fixed increment gives quadratic total work. A gap between grow and shrink thresholds prevents thrashing. With power-of-two sizes, each key stays at i or moves to i + m.",
+      "lesson_md": "### Moving house\n\nYour buckets are getting crowded, so you get a bigger array. You cannot just copy bucket 2 into the new bucket 2. A key's home is $h(\\text{key}) \\bmod m$, and you have just changed $m$. A key with hash 10 sits in bucket 2 when $m = 8$, but belongs in bucket 10 when $m = 16$.\n\nSo every key must be placed again. This is **rehashing**, and it costs time proportional to the number of keys. A typical rule is: **when $\\alpha$ would exceed a limit (say 1), build a bigger table.**\n\nWith sizes that are powers of two, the move has a neat shape: a key in old bucket $i$ goes either to $i$ or to $i + m$. Each old bucket splits in two.\n\n### A tempting mistake\n\nRebuilding sounds awful, so how often should it happen? One idea is to add just 1,000 buckets whenever the table fills, wasting little memory.\n\nWith $\\alpha$ limited to 1, you then rebuild at about 1,000 keys, 2,000, 3,000 and so on, moving **everything** each time. To reach 1,000,000 keys the moves total\n\n$$1000 + 2000 + 3000 + \\dots \\approx 500{,}000{,}000$$\n\nThat is about 500 moves per key. In general this grows like $n^2$: ten times the data, a hundred times the moving.\n\n### Double instead\n\nNow double the array each time: 4, 8, 16, 32, and so on. Look at the moves when the last rebuild moved $M$ keys:\n\n$$M + \\frac{M}{2} + \\frac{M}{4} + \\dots + 4 < 2M$$\n\nAll earlier rebuilds **combined** cost less than the latest one. Since $M < n$, the total is below $2n$. A million inserts cause fewer than two million moves.\n\nSpread over all inserts, that is at most about 2 extra moves each. We say insertion is **amortized** $O(1)$: a single insert may be very slow, but any long run of inserts has a constant cost per insert. This is a guarantee about the total, not a matter of luck.\n\nThe intuition: after a rebuild, the table is half empty. You get a long stretch of cheap inserts, **as many as the keys just moved**, to pay for the next rebuild. The same holds for any constant growth factor above 1, such as 1.5. Smaller factors waste less space but rebuild more often.\n\n### Shrinking needs a gap\n\nAfter many deletions you may want memory back. Suppose you double when $\\alpha$ exceeds 1 and halve as soon as $\\alpha$ drops to $\\frac{1}{2}$. With 8 buckets, the 9th key forces 16 buckets. Delete one key and you shrink to 8. Insert one and you grow again. Every operation now rebuilds: this is **thrashing**.\n\nThe fix is to shrink only much lower, for example when $\\alpha$ falls below $\\frac{1}{4}$. After any resize, many operations must then happen before the next one.\n\n### The next problem\n\nThe average is excellent. But the user whose insert triggers the rebuild of 100 million keys does not experience an average. They experience a freeze. Can we keep the doubling and lose the pause?",
+      "seed_question": {
+        "id": "q-hash-table-r2-seed",
+        "attempt_num": 1,
+        "angle": "Why geometric growth amortizes and fixed-step growth does not",
+        "rigor_label": "Technical",
+        "prompt_md": "A colleague changes a hash table to grow by exactly 10,000 buckets each time it fills, instead of doubling.\n\n1. As the table reaches many millions of keys, what happens to the average cost per insert, and why?\n2. What property of doubling prevents this?",
+        "placeholder": "Explain your reasoning in your own words...",
+        "rubric": {
+          "intuition": "4 pts: Explains that with fixed steps, rebuilds come every 10,000 inserts while each rebuild gets ever more expensive, so average insert cost keeps rising with n. 2 pts for saying it is slower without the mechanism.",
+          "math": "4 pts: Argues that total moves grow roughly quadratically (average per insert grows linearly in n), and that doubling makes the gap between rebuilds proportional to table size, keeping total moves linear (under about 2n). Any equivalent argument counts. 2 pts for only one side.",
+          "clarity": "2 pts: Clearly links rebuild cost to rebuild frequency."
+        }
+      },
+      "visual_spec": {
+        "kind": "parametric_curve",
+        "title": "Total keys moved during growth",
+        "predict": "If the fixed step is made larger, does the curve stop bending upward, or only bend later?",
+        "x_label": "Keys inserted",
+        "y_label": "Approx. total keys moved",
+        "x_range": [
+          0.0,
+          10000.0
+        ],
+        "y_range": [
+          0.0,
+          60000.0
+        ],
+        "param": {
+          "name": "p",
+          "label": "Fixed growth step",
+          "min": 200.0,
+          "max": 4000.0,
+          "step": 100.0,
+          "default": 1000.0,
+          "unit": "buckets"
+        },
+        "curves": [
+          {
+            "label": "Fixed step (smoothed)",
+            "expr": "x^2/(2*p)",
+            "color": "red",
+            "dashed": false
+          },
+          {
+            "label": "Doubling (upper bound)",
+            "expr": "2*x",
+            "color": "green",
+            "dashed": false
+          }
+        ]
+      },
+      "animation": {
+        "src": "/static/samples/hash-table-en/room2_doubling.mp4",
+        "poster": "/static/samples/hash-table-en/room2_doubling.png",
+        "title": "Doubling: All the Past Costs Less Than the Present",
+        "caption": "The 9th key forces a rebuild and every key stays at i or jumps to i + 8. Earlier rebuilds add up to less than the latest one, so doubling stays under 2n moves."
+      }
+    },
+    {
+      "id": "room-3",
+      "index": 3,
+      "short_title": "No Freezes",
+      "title": "Fast Every Time, Not Just on Average",
+      "subtitle": "Spreading the move across operations, and protecting the assumption underneath",
+      "visual": null,
+      "rigor_label": "Technical",
+      "concept_core": "Amortized O(1) still allows one O(n) pause. Incremental rehashing keeps old and new tables, migrates a few old buckets per operation, searches both during migration, and inserts only into the new table. Migration must finish before the next resize: with doubling and trigger alpha = 1 there are about m inserts for m old buckets, so at least one bucket per insert. Resizing cannot fix a bad hash: identical hash values always collide, and patterned hashes use few buckets. Good mixing and a secret random seed protect even spreading.",
+      "lesson_md": "### Moving the library without closing it\n\nA library is moving to a building with twice the shelves. It could lock the doors for a week. Or it could stay open: each time a visitor comes in, staff also carry **one more shelf** across. Nobody waits long, and the move still gets done.\n\nThe only new rule: while the move is under way, a book might be in either building.\n\n### Incremental rehashing\n\nThe hash table version works the same way. When the load limit is reached, allocate the new array but **do not move everything**. Keep both tables, and then:\n\n- **Each operation** also migrates a small fixed number of old buckets.\n- **Lookups and deletes** check the old table and the new one.\n- **New keys** go only into the new table, so the old one can only drain.\n- When the old table is empty, free it.\n\nRedis, a widely used in-memory database, uses this idea.\n\nThe total moving work is about the same as before. What changes is **who pays and when**. Instead of one request paying for millions of moves, millions of requests each pay for a few. The price is extra memory (both arrays exist at once) and a second place to look for a while.\n\n### How fast must you move?\n\nThere is a deadline. Say the old table has $m$ buckets and $m$ keys, and the new one has $2m$ buckets. The new table reaches its own limit at about $2m$ keys, so you have about $m$ inserts before the next resize.\n\nThere are $m$ old buckets to drain. Moving **at least one old bucket per insert** finishes in time. Moving one bucket every four inserts would leave about three quarters unmoved when the next resize is due.\n\n### The assumption underneath\n\nResizing controls $\\alpha = n/m$. It does **not** guarantee that keys spread out.\n\nTake the lazy hash $h(k) = k$ with 8 buckets, and keys that are all multiples of 8: 8, 16, 24, 32. Every one lands in bucket 0. Double to 16 buckets and they use only buckets 0 and 8. Seven of every eight buckets can never be touched. The pattern in the keys leaks straight into the indexes.\n\nWorse, if two keys have the **same full hash value**, no table size will ever separate them. If someone can predict your hash, they can send many colliding keys and turn each lookup into a long chain walk.\n\nThe defenses are:\n\n- a hash that **mixes** all parts of the key, so patterns disappear;\n- a **secret random seed** in the hash, so outsiders cannot predict which keys collide.\n\n### The full answer\n\nA hash table stays fast as it grows through three cooperating promises: bounded crowding (resize at a load limit), cheap growth on average (grow by a factor), and even spreading (a good hash). Incremental rehashing adds a fourth when you need it: no single operation carries the whole move. Ordinary hashing is still an **expected** speed guarantee, not a certainty for every possible input.",
+      "seed_question": {
+        "id": "q-hash-table-r3-seed",
+        "attempt_num": 1,
+        "angle": "Correctness and pacing during incremental migration",
+        "rigor_label": "Technical",
+        "prompt_md": "A table is halfway through an incremental resize.\n\n1. A programmer makes lookups search only the new table. What goes wrong?\n2. Why must new keys be inserted into the new table rather than the old one?",
+        "placeholder": "Explain your reasoning in your own words...",
+        "rubric": {
+          "intuition": "4 pts: Explains that keys in not-yet-migrated old buckets would be reported missing although they are stored. 2 pts for only saying something breaks.",
+          "math": "4 pts: Explains that inserting into the old table adds to what must be drained or may place a key in an already migrated bucket that is never revisited, so it could be lost when the old table is freed or migration may not finish in time. Either mechanism, clearly argued, earns full marks.",
+          "clarity": "2 pts: Clearly describes the state of the two tables during migration."
+        }
+      },
+      "visual_spec": {
+        "kind": "schematic",
+        "version": 1,
+        "title": "Migrating a bucket at a time",
+        "predict": "As buckets move one by one, where will each key land in the larger table?",
+        "elements": {
+          "old": {
+            "type": "slots",
+            "title": "Old table (key mod 4)",
+            "count": 4,
+            "cols": 4,
+            "index": true,
+            "prefix": "O",
+            "initial": [
+              {
+                "slot": 0,
+                "value": "4,8",
+                "tone": "p1",
+                "state": "idle"
+              },
+              {
+                "slot": 1,
+                "value": "5",
+                "tone": "p2",
+                "state": "idle"
+              },
+              {
+                "slot": 2,
+                "value": "6",
+                "tone": "p3",
+                "state": "idle"
+              },
+              {
+                "slot": 3,
+                "value": "3",
+                "tone": "p4",
+                "state": "idle"
+              }
+            ]
+          },
+          "new": {
+            "type": "slots",
+            "title": "New table (key mod 8)",
+            "count": 8,
+            "cols": 8,
+            "index": true,
+            "prefix": "N",
+            "initial": []
+          }
+        },
+        "layout": [
+          [
+            "old"
+          ],
+          [
+            "new"
+          ]
+        ],
+        "links": [],
+        "steps": [
+          {
+            "caption": "The limit is passed: 5 keys in 4 buckets. Allocate 8 new buckets, but move nothing yet.",
+            "ops": [
+              {
+                "op": "focus",
+                "targets": [
+                  "new"
+                ],
+                "p": 1
+              }
+            ]
+          },
+          {
+            "caption": "An operation arrives and also migrates old bucket O0, splitting keys 4 and 8.",
+            "ops": [
+              {
+                "op": "send",
+                "from": "old.s0",
+                "to": "new.s4",
+                "p": 1,
+                "merge": true,
+                "text": "4",
+                "tone": "p1"
+              },
+              {
+                "op": "send",
+                "from": "old.s0",
+                "to": "new.s0",
+                "p": 1,
+                "merge": true,
+                "text": "8",
+                "tone": "p1"
+              },
+              {
+                "op": "set",
+                "target": "old.s0",
+                "p": 2,
+                "value": "moved",
+                "tone": "muted",
+                "state": "dim"
+              }
+            ]
+          },
+          {
+            "caption": "The next operation migrates O1, which holds key 5. Click its new home.",
+            "ops": [
+              {
+                "op": "send",
+                "from": "old.s1",
+                "to": "new.s5",
+                "p": 1,
+                "merge": true,
+                "text": "5",
+                "tone": "p2"
+              },
+              {
+                "op": "set",
+                "target": "old.s1",
+                "p": 2,
+                "value": "moved",
+                "tone": "muted",
+                "state": "dim"
+              }
+            ],
+            "ask": {
+              "pick": "new",
+              "answer": "new.s5",
+              "hint": "Use the new table size for the remainder."
+            }
+          },
+          {
+            "caption": "Lookup for key 6: its old bucket has not moved, so it is found in the old table.",
+            "ops": [
+              {
+                "op": "set",
+                "target": "old.s2",
+                "p": 1,
+                "tone": "ok",
+                "state": "active"
+              },
+              {
+                "op": "focus",
+                "targets": [
+                  "old"
+                ],
+                "p": 1
+              }
+            ]
+          },
+          {
+            "caption": "A later operation migrates O2.",
+            "ops": [
+              {
+                "op": "send",
+                "from": "old.s2",
+                "to": "new.s6",
+                "p": 1,
+                "merge": true,
+                "text": "6",
+                "tone": "p3"
+              },
+              {
+                "op": "set",
+                "target": "old.s2",
+                "p": 2,
+                "value": "moved",
+                "tone": "muted",
+                "state": "dim"
+              }
+            ]
+          },
+          {
+            "caption": "The last bucket moves. The old table is drained and can be freed.",
+            "ops": [
+              {
+                "op": "send",
+                "from": "old.s3",
+                "to": "new.s3",
+                "p": 1,
+                "merge": true,
+                "text": "3",
+                "tone": "p4"
+              },
+              {
+                "op": "set",
+                "target": "old.s3",
+                "p": 2,
+                "value": "moved",
+                "tone": "muted",
+                "state": "dim"
+              }
+            ]
+          }
+        ],
+        "teaches": "Old buckets drain one at a time, and until then their keys are still found in the old table."
+      }
+    }
+  ],
+  "boss": {
+    "title": "The Growing Table Gauntlet",
+    "phases": [
+      {
+        "id": "phase-1",
+        "bloom_label": "Phase 1 · Apply",
+        "title": "The Stubborn Slowdown",
+        "prompt_md": "A service uses chaining with $h(k) = k$, index $= h(k) \\bmod m$, and power-of-two table sizes. All its keys are multiples of 64. It has $m = 1024$ buckets and 800 keys, so $\\alpha \\approx 0.78$, yet lookups are slow.\n\nDiagnose the problem with numbers. Then say what doubling to 2048 buckets would achieve, and propose a real fix.",
+        "placeholder": "Write your answer...",
+        "rubric": "Full marks: (1) identifies that only indexes that are multiples of 64 are used, so only 16 of 1024 buckets, giving about 50 keys per used bucket despite alpha of 0.78; (2) says doubling gives 32 used buckets and about 25 keys each, which helps but leaves most buckets unused and does not remove the cause; (3) proposes a hash that mixes the key's bits before taking the remainder. A secret seed is optional. A table size that shares no factor with 64 (such as a prime) is also acceptable if justified. Partial credit for spotting clustering without numbers."
+      },
+      {
+        "id": "phase-2",
+        "bloom_label": "Phase 2 · Analyze · Transfer",
+        "title": "The Parcel Room",
+        "prompt_md": "A parcel room files each parcel on shelf number (tracking number mod 200), and it is now moving, without ever closing, to a new wall of 400 shelves filed by (tracking number mod 400). About 200 more parcels will arrive before the new wall itself becomes too crowded and another move is needed.\n\nDesign the procedure for arrivals, pickups and moving old shelves. State the minimum pace of moving, and name one cost of your approach.",
+        "placeholder": "Write your answer...",
+        "rubric": "Full marks: new arrivals go only on the new wall (by mod 400); pickups check both the old shelf (mod 200) and the new shelf (mod 400), or correctly determine which one from migration progress; some old shelves are emptied alongside regular work, refiling each parcel by mod 400; at least one old shelf per arrival so that 200 shelves are cleared within 200 arrivals; names a cost such as double space, checking two places, or a little extra work per visit. Moving faster is fine."
+      },
+      {
+        "id": "phase-3",
+        "bloom_label": "Phase 3 · Evaluate",
+        "title": "Two Convincing Claims",
+        "prompt_md": "Expose the flaw in **both** claims.\n\n**Claim A:** Insertion into a doubling hash table is amortized $O(1)$, so every user request that inserts a key is guaranteed to be quick.\n\n**Claim B:** More buckets mean fewer collisions, so growing by a fixed 10,000 buckets is as fast as doubling over the long run, and it wastes less memory.",
+        "placeholder": "Write your answer...",
+        "rubric": "Full marks require both. A: amortized bounds the total or average over a sequence, not each operation; the insert that triggers a resize can still move all n keys (incremental rehashing can spread this out). B: fixed-step growth may keep load factor bounded and save memory, but rebuilds occur every fixed number of inserts while their cost grows with n, so total moving work is quadratic and average insert cost rises with n; doubling keeps total moves linear. Acknowledging the memory saving as partly true is welcome. About half credit for one claim correctly refuted."
+      }
+    ]
+  },
+  "state": {
+    "max_watched_sec": 0,
+    "video_completed": false,
+    "rooms_completed": false,
+    "passed_stops": {},
+    "room_progress": {},
+    "boss_phase_idx": 0,
+    "boss_defeated": false,
+    "boss_breaks": [],
+    "questions": [],
+    "frames": [],
+    "notebook_pages": [],
+    "vault_draft": null,
+    "vault_committed": false
+  }
+}

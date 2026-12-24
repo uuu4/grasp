@@ -43,7 +43,7 @@ jobs:
           import compiler
 
           samples = sorted(pathlib.Path('samples').glob('*/lesson.json'))
-          assert len(samples) >= 4, f"Expected >= 4 bundled samples, got {len(samples)}"
+          assert len(samples) >= 8, f"Expected >= 8 bundled samples, got {len(samples)}"
           for p in samples:
               data = json.loads(p.read_text(encoding='utf-8'))
               for r in data['rooms']:
