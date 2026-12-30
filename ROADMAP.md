@@ -16,25 +16,35 @@ The first goal is a reliable path from a PDF or lecture video to a lesson a stud
 - **Check** that students can verify a claim, locate a misread passage and retry only the affected lesson.
 - **Ongoing evaluation** should compare results across real course materials and models. Matching an excerpt cannot establish whether an explanation faithfully interprets it.
 
-## 3. Apply the same workflow to video · next
+## 3. YouTube transcript accuracy and input budgets · implemented
 
-- Preview transcript language, coverage and timestamps before generation. Use video chapters where available and allow manual time ranges.
+- Keep one video as one lesson. Preview transcript language, coverage and timestamps before generation. Offer creator chapters and manual ranges as optional scope controls.
 - Let the student paste a transcript if captions are missing. Keep the original timestamps and link lesson sources to playback.
 - **Check** a long lecture and a video without captions. Verify the chosen time range in the model request and the playback links.
 
-## 4. Simplify the study screen and library
+## 4. Adapt video prediction questions · next
+
+- Use the amount of teaching material and available caption times to vary the number of stops. Avoid clustering predictions around a single passage.
+- **Check** short, sparse and long lectures, including material with breaks and several original chapters.
+
+## 5. Playlist Course Mode
+
+- Preview an ordered list of videos without fetching all transcripts. Generate just the video a learner opens, with its own caption preview, budget and progress.
+- **Check** a playlist with missing videos, duplicates and a lesson already in the library.
+
+## 6. Simplify the study screen and library
 
 - Show the current objective, source and next action in the reading view. Introduce the closed-book question after reading. Explain the final challenge when it becomes available.
 - Make the last unfinished chapter easy to resume. Put mistakes due for review in one place. Keep export, model settings and other occasional actions in the menu.
 - **Check** that a first-time student can open a sample, create a lesson, answer a question and return to the right chapter on a phone and desktop.
 
-## 5. Improve the animation engine
+## 7. Improve the animation engine
 
 - Choose the representation by concept. Use a diagram for structure, a controllable simulation for change and a rendered scene when it adds a useful explanation.
 - Share play, pause, stepping, scrubbing and reset behavior across visual formats. Preserve the current time when switching between a clip and its interactive version.
 - **Check** reduced motion, keyboard controls, narrow screens and a readable fallback when a visual fails. Verify important frames against the source.
 
-## 6. Extend practice and recovery
+## 8. Extend practice and recovery
 
 - Bring due mistakes and weak concepts back into the course outline. Let students revisit the source before a new attempt.
 - Add portable course backup and restore with explicit choices about including extracted source text and progress.

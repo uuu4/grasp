@@ -19,11 +19,12 @@ var GRASP_TOKEN = (function () {
   var m = document.querySelector('meta[name="grasp-token"]');
   return m ? m.getAttribute('content') || '' : '';
 })();
-function api(path, body) {
+function api(path, body, signal) {
   var headers = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (GRASP_TOKEN && body !== undefined) headers['X-Grasp-Token'] = GRASP_TOKEN;
   var opt = body === undefined ? {} : { method: 'POST', headers: headers, body: JSON.stringify(body) };
+  if (signal) opt.signal = signal;
   return fetch(path, opt).then(function (r) {
     return r.json().catch(function () { return null; }).then(function (d) {
       if (!r.ok) throw new Error((d && d.error) || ('Error ' + r.status));
@@ -188,6 +189,19 @@ var courseUI = GraspCourses({
   $: $, api: api, esc: esc, configured: function () { return cfgState.configured; },
   connect: openConfigModal, runCompileJob: runCompileJob, toast: toast
 });
+var videoUI = GraspVideo({
+  $: $, api: api, fmt: fmt, configured: function () { return cfgState.configured; },
+  runCompileJob: runCompileJob,
+  openLesson: function (lesson) {
+    closeCreateModal();
+    api('/api/lessons').then(updateIndex, function () {}).then(function () { setLesson(lesson); });
+  },
+  replay: function (time) {
+    if (!playerReady) return toast('Wait for the video to load');
+    seekAbs(time);
+    if (!pauseOpen) player.playVideo();
+  }
+});
 var activeRoomId = null, selectedBurnedId = null, roomBusy = false, roomVisKind = null, roomVisSpec = null, roomAnimSrc = null, roomVisMode = 'anim';
 var gateCollapsed = false;
 try { gateCollapsed = localStorage.getItem('grasp.gateCollapsed') === '1'; } catch (e) { /* yok */ }
@@ -261,11 +275,11 @@ function nextStop() {
   return stops().filter(function (s) { return !p[s.id]; })[0] || null;
 }
 function allPassed() { return !nextStop(); }
+function contentStart() { return (L && L.content_start_sec) || 0; }
 function contentEnd() { return (L && (L.content_end_sec || L.duration_sec)) || 0; }
-function duration() {
-  var d = (L && L.duration_sec) || 0;
-  if (!d && player && player.getDuration) d = player.getDuration() || 0;
-  return d || 1;
+function timelinePercent(time) {
+  var end = contentEnd() || (player && player.getDuration && player.getDuration()) || 1;
+  return Math.max(0, Math.min(100, (time - contentStart()) / Math.max(1, end - contentStart()) * 100));
 }
 function bossUnlocked() {
   if (PREVIEW === 'boss' || PREVIEW === 'vault') return true;
@@ -306,6 +320,7 @@ function renderConfigBadge() {
       : 'LLM · Not configured';
   }
   courseUI.syncConfig();
+  videoUI.providerChanged();
 }
 function updateIndex(data) {
   lessons = data.lessons || [];
@@ -480,8 +495,9 @@ function setLesson(d) {
     activeRoomId = (targetRm && targetRm.id) || (fur && fur.id) || null;
   } else {
     activeRoomId = null;
+    $('transcriptGroup').hidden = !d.has_transcript;
     buildStops();
-    updateTimeline(0);
+    updateTimeline(resumeSec());
     renderCount();
   }
   renderQCount();
@@ -732,8 +748,10 @@ function setCreateTab(which) {
   $('compileForm').hidden = tab !== 'yt';
   if ($('importForm')) $('importForm').hidden = tab !== 'import';
   courseUI.syncConfig();
+  videoUI.syncConfig();
   setTimeout(function () {
-    var target = tab === 'room' ? $('roomTopic') : tab === 'yt' ? $('compileUrl') : $('importGo');
+    var target = tab === 'room' ? $('roomTopic') : tab === 'yt' ?
+      ($('ytSource').hidden ? $('ytName') : $('compileUrl')) : $('importGo');
     if (target && !target.disabled) target.focus();
   }, 20);
 }
@@ -1066,22 +1084,6 @@ function compileRoom(payload, endpoint) {
     toast('Lesson created');
   });
 }
-$('compileForm').onsubmit = function (e) {
-  e.preventDefault();
-  var url = $('compileUrl').value.trim();
-  if (!url) { $('compileNote').textContent = 'Paste a YouTube lecture URL.'; $('compileUrl').focus(); return; }
-  runCompileJob('/api/jobs/compile-youtube', { url: url }, {
-    go: 'compileGo', prog: 'ytJobProg', stage: 'ytJobStage',
-    time: 'ytJobTime', bar: 'ytJobBar', step: 'ytJobStep',
-    cancel: 'ytJobCancel', note: 'compileNote'
-  }, function (d) {
-    $('compileUrl').value = '';
-    closeCreateModal();
-    api('/api/lessons').then(updateIndex, function () { }).then(function () { setLesson(d); });
-    toast('YouTube lecture compiled');
-  });
-};
-
 /* ---------- görünüm ---------- */
 function updateReadProgress() {
   var bar = $('readProgBar');
@@ -1153,7 +1155,8 @@ function resumeSec() {
   var t = (S && S.max_watched_sec) || 0;
   if (PREVIEW === 'pause' && ns) t = Math.max(0, ns.time_sec - 1);
   if (ns) t = Math.min(t, ns.time_sec);
-  return t < 5 ? 0 : t;
+  if (contentEnd() && t >= contentEnd() - 1 && !ns) return contentStart();
+  return Math.max(contentStart(), t < 5 ? 0 : t);
 }
 function mountPlayer() {
   playerReady = false;
@@ -1161,7 +1164,7 @@ function mountPlayer() {
   loadYT(function () {
     var start = resumeSec();
     if (player && player.cueVideoById) {
-      player.cueVideoById({ videoId: L.video_id, startSeconds: start });
+      player.cueVideoById({ videoId: L.video_id, startSeconds: start, endSeconds: contentEnd() || undefined });
       onReady(true);
       return;
     }
@@ -1169,7 +1172,7 @@ function mountPlayer() {
     if (!target) return;
     player = new window.YT.Player('player', {
       videoId: L.video_id,
-      playerVars: { controls: 0, disablekb: 1, modestbranding: 1, rel: 0, enablejsapi: 1, playsinline: 1, fs: 0, iv_load_policy: 3, start: Math.floor(start), origin: location.origin },
+      playerVars: { controls: 0, disablekb: 1, modestbranding: 1, rel: 0, enablejsapi: 1, playsinline: 1, fs: 0, iv_load_policy: 3, start: Math.floor(start), end: contentEnd() || undefined, origin: location.origin },
       events: { onReady: function () { onReady(false); }, onStateChange: onState, onError: function () { setCover('This video cannot be played.', false); } }
     });
   });
@@ -1196,6 +1199,11 @@ function pstate() { try { return player.getPlayerState(); } catch (e) { return -
 function tick() {
   if (!playerReady || view !== 'watch' || !player || !player.getCurrentTime) return;
   var ct = player.getCurrentTime() || 0;
+  if (ct < contentStart()) {
+    if (pstate() === 1 && ct < contentStart() - 0.5) player.seekTo(contentStart(), true);
+    ct = contentStart();
+  }
+  if (contentEnd()) ct = Math.min(ct, contentEnd());
   cur = ct;
   updateTimeline(ct);
   if (pauseOpen) return;
@@ -1203,7 +1211,7 @@ function tick() {
   if (ns && ct >= ns.time_sec) { hitStop(ns); return; }
   if (!ns) {
     var end = contentEnd();
-    if (end && ct >= end - 1 && pstate() === 1) { finishVideo(); return; }
+    if (end && ct >= end && pstate() === 1) { finishVideo(); return; }
   }
   if (pstate() === 1 && Date.now() - lastPost > 5000) postProgress(false);
 }
@@ -1218,6 +1226,7 @@ function hitStop(ns) {
 }
 function finishVideo() {
   try { player.pauseVideo(); } catch (e) { /* yok */ }
+  if (contentEnd()) { cur = contentEnd(); updateTimeline(cur); }
   if (S.video_completed || finishing) return;
   finishing = true;
   S.video_completed = true;
@@ -1228,8 +1237,9 @@ function finishVideo() {
 function postProgress(ended) {
   lastPost = Date.now();
   if (L.id === 'demo') return;
-  api('/api/lessons/' + L.id + '/progress', { time_sec: Math.floor(cur), ended: !!ended }).then(function (d) {
-    if (d && d.state) {
+  var lessonId = L.id;
+  return api('/api/lessons/' + lessonId + '/progress', { time_sec: Math.floor(cur), ended: !!ended }).then(function (d) {
+    if (L && L.id === lessonId && d && d.state) {
       S.max_watched_sec = d.state.max_watched_sec;
       if (d.state.video_completed) S.video_completed = true;
       updateBoss();
@@ -1243,11 +1253,12 @@ function togglePlay() {
   var ns = nextStop();
   if (pstate() === 1) { player.pauseVideo(); return; }
   if (ns && cur >= ns.time_sec) { hitStop(ns); return; }
+  if (!ns && contentEnd() && cur >= contentEnd() - 0.1) seekAbs(contentStart());
   player.playVideo();
 }
 function seekAbs(t) {
   if (!playerReady || pauseOpen) return;
-  t = Math.max(0, t);
+  t = Math.max(contentStart(), t);
   var ns = nextStop();
   if (ns && t >= ns.time_sec) {
     player.seekTo(ns.time_sec, true);
@@ -1256,8 +1267,8 @@ function seekAbs(t) {
     return;
   }
   var end = contentEnd();
-  if (!ns && end && t >= end - 1) {
-    player.seekTo(Math.max(0, end - 1), true);
+  if (!ns && end && t >= end) {
+    player.seekTo(Math.max(contentStart(), end - 1), true);
     cur = end - 1;
     finishVideo();
     return;
@@ -1273,6 +1284,11 @@ function seekBy(d) {
 $('shield').onclick = togglePlay;
 $('shield').ondblclick = function () { toggleFS(); };
 $('playBtn').onclick = togglePlay;
+$('openTranscript').onclick = function () {
+  if (pauseOpen || !L || !L.has_transcript) return;
+  if (playerReady) player.pauseVideo();
+  videoUI.review(L.id, playerReady ? postProgress(false) : null);
+};
 $('backBtn15').onclick = function () { seekBy(-15); };
 $('fwdBtn15').onclick = function () { seekBy(15); };
 $('rateBtn').onclick = function () {
@@ -1294,7 +1310,7 @@ function buildStops() {
     b.type = 'button';
     b.className = 'sd';
     b.dataset.id = s.id;
-    b.style.left = Math.min(100, (s.time_sec / duration()) * 100) + '%';
+    b.style.left = timelinePercent(s.time_sec) + '%';
     b.innerHTML = '<i></i><span>' + esc(s.time_label || fmt(s.time_sec)) + '</span>';
     b.onclick = function (e) {
       e.stopPropagation();
@@ -1308,9 +1324,8 @@ function buildStops() {
 }
 function updateTimeline(ct) {
   if (!L) return;
-  var d = duration();
-  $('fill').style.width = Math.min(100, (ct / d) * 100) + '%';
-  $('timeTxt').textContent = fmt(ct) + ' / ' + fmt(d);
+  $('fill').style.width = timelinePercent(ct) + '%';
+  $('timeTxt').textContent = fmt(Math.max(contentStart(), ct)) + ' / ' + fmt(contentEnd());
   var ns = nextStop();
   [].forEach.call($('stops').children, function (b) {
     var cls = 'sd';
@@ -4305,7 +4320,7 @@ if ($('selPark')) $('selPark').onclick = function (e) {
 
 /* ---------- klavye ---------- */
 document.addEventListener('keydown', function (e) {
-  if (reviewDialog.open) return;
+  if (reviewDialog.open || $('transcriptDialog').open) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'Escape') {
     hideSelPark();
@@ -4332,7 +4347,7 @@ document.addEventListener('keydown', function (e) {
   else if (k === 'ArrowRight') { e.preventDefault(); seekBy(15); }
 });
 document.addEventListener('keyup', function (e) {
-  if (reviewDialog.open) return;
+  if (reviewDialog.open || $('transcriptDialog').open) return;
   if (e.key === ' ' && view === 'watch' && !/textarea|input/i.test((e.target.tagName || ''))) e.preventDefault();
 });
 window.addEventListener('beforeunload', function () {

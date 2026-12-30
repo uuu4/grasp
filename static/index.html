@@ -12,11 +12,13 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/course.css">
+<link rel="stylesheet" href="/static/video.css">
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script defer src="/static/manim.js"></script>
 <script defer src="/static/course.js"></script>
+<script defer src="/static/video.js"></script>
 <script defer src="/static/app.js"></script>
 </head>
 <body>
@@ -255,6 +257,9 @@
             <button type="button" id="qArrow" aria-label="Open Question Park" aria-expanded="false">
               <svg viewBox="0 0 8 5" width="8" height="5"><path d="M1 4l3-3 3 3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
             </button>
+          </div>
+          <div class="cap-group" id="transcriptGroup" hidden>
+            <button type="button" id="openTranscript" aria-haspopup="dialog">Transcript</button>
           </div>
           <div class="cap-group" id="capGroup">
             <button type="button" id="capBtn" title="Capture frame (S)">S</button>
@@ -595,14 +600,80 @@
       <p class="note" id="roomCompileNote" aria-live="polite"></p>
     </form>
 
-    <form id="compileForm" class="mform" hidden autocomplete="off">
-      <div class="field">
-        <label for="compileUrl">YouTube lecture URL</label>
-        <input id="compileUrl" type="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off">
+    <form id="compileForm" class="mform" hidden autocomplete="off" novalidate>
+      <div id="ytDraft">
+        <div id="ytSource">
+          <div class="field">
+            <label for="compileUrl">YouTube video</label>
+            <input id="compileUrl" type="text" inputmode="url" placeholder="Paste a YouTube link" spellcheck="false" required>
+            <p class="quiet">One video becomes one lesson. Check the transcript and token estimate before using your model.</p>
+          </div>
+          <details id="ytManual">
+            <summary>Use my own transcript</summary>
+            <div class="yt-stack">
+              <div class="field">
+                <label for="ytPaste">Timestamped captions</label>
+                <textarea id="ytPaste" rows="4" placeholder="0:00 Introduction&#10;0:18 What happens next?" spellcheck="false"></textarea>
+              </div>
+              <div class="yt-file-row">
+                <label class="mfile"><input id="ytFile" type="file" accept=".vtt,.srt,.txt,text/vtt,text/plain"><span id="ytFileLabel">Choose VTT, SRT or TXT</span></label>
+                <button type="button" class="ghost sm" id="ytClear" hidden>Clear</button>
+              </div>
+              <div class="yt-fields">
+                <div class="field"><label for="ytTitle">Video title</label><input id="ytTitle" type="text" maxlength="240" placeholder="Optional"></div>
+                <div class="field"><label for="ytDuration">Duration</label><input id="ytDuration" type="text" placeholder="0:00:00"></div>
+              </div>
+              <p class="quiet">Enter the video length for pasted text. VTT and SRT can use the last caption’s end time.</p>
+            </div>
+          </details>
+        </div>
+        <div id="ytReview" hidden>
+          <div class="yt-heading">
+            <div>
+              <h3 id="ytName" tabindex="-1"></h3>
+              <p id="ytMeta"></p>
+            </div>
+            <button type="button" class="yt-link" id="ytChange">Change</button>
+          </div>
+          <div id="ytTrackRow" class="field">
+            <label for="ytTrack">Captions</label>
+            <select id="ytTrack"></select>
+          </div>
+          <div id="ytOptions">
+            <div class="yt-sections">
+              <details id="ytScope">
+                <summary><span id="ytRange">Full video</span><span>Adjust</span></summary>
+                <div class="yt-stack">
+                  <div id="ytChapterRow" class="field"><label for="ytChapter">Jump to a chapter</label><select id="ytChapter"></select></div>
+                  <div class="yt-fields">
+                    <div class="field"><label for="ytFrom">Start</label><input id="ytFrom" type="text" spellcheck="false"></div>
+                    <div class="field"><label for="ytTo">End</label><input id="ytTo" type="text" spellcheck="false"></div>
+                  </div>
+                  <div class="yt-row"><p>Only captions in this range go to the model.</p><button type="button" id="ytFull" class="yt-link">Use full video</button></div>
+                </div>
+              </details>
+              <details id="ytText">
+                <summary><span id="ytCount">Transcript</span><span>Review</span></summary>
+                <div id="ytCues"></div>
+              </details>
+              <details id="ytBudget">
+                <summary><span id="ytUsage" role="status">Estimating input…</span><span>Set limit</span></summary>
+                <div class="yt-stack">
+                  <label class="yt-row">Input token limit <input type="number" id="ytLimit" min="1" step="1" placeholder="Optional"></label>
+                  <p id="ytBreakdown"></p>
+                  <p>Includes captions and instructions. Leave room for the answer. Your provider’s count may vary.</p>
+                </div>
+              </details>
+            </div>
+            <p id="ytWarning" role="status" hidden></p>
+            <button type="button" class="yt-link" id="ytFit" hidden>Find a range that fits</button>
+            <p id="ytActionHint" class="quiet"></p>
+          </div>
+        </div>
       </div>
-      <p class="quiet">Transcripts are fetched automatically to compile 4 spoiler-audited Auto-Pause stops and a 3-phase Bloom Boss.</p>
       <div class="mform-foot right">
-        <button class="pill" id="compileGo" type="submit">Compile YouTube Lecture</button>
+        <button type="button" class="ghost" id="ytCancel" hidden>Cancel</button>
+        <button class="pill" id="compileGo" type="submit">Preview video</button>
       </div>
       <div class="job-prog" id="ytJobProg" hidden>
         <div class="job-top">
@@ -615,7 +686,7 @@
           <button type="button" class="ghost sm" id="ytJobCancel">Cancel</button>
         </div>
       </div>
-      <p class="note" id="compileNote" aria-live="polite"></p>
+      <p class="note" id="compileNote" role="status"></p>
     </form>
 
     <form id="importForm" class="mform" hidden autocomplete="off">
@@ -732,5 +803,13 @@
 </aside>
 
 <div class="toast" id="toast" role="status"></div>
+<dialog id="transcriptDialog" aria-labelledby="transcriptTitle">
+  <div class="modal-head">
+    <h2 class="modal-title" id="transcriptTitle">Transcript</h2>
+    <button class="qd-close" type="button" id="transcriptClose" aria-label="Close transcript">×</button>
+  </div>
+  <p class="quiet" id="transcriptInfo" role="status"></p>
+  <div id="watchedCues"></div>
+</dialog>
 </body>
 </html>

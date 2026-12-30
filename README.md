@@ -140,7 +140,9 @@ See the [development roadmap](ROADMAP.md) for the next work on source accuracy a
 
 ### 2. YouTube Lecture Mode
 
-Grasp uses `yt-dlp` to read English or Turkish captions and FFmpeg to capture frames. Install a current version of Deno or Node.js for YouTube support. The project can use a newer Python for `yt-dlp` while the app still runs on Python 3.10.
+One video creates one lesson, including a watch link with a playlist parameter. **Preview video** checks the transcript and input size before using a model. You can paste timestamps and text or open a VTT, SRT or timestamped TXT file with no optional tools. For start-only transcripts, enter the video length too.
+
+For automatic retrieval, Grasp uses `yt-dlp` with Deno or Node.js. It prefers the video's original language and also looks for English and Turkish. The preview distinguishes creator captions, automatic captions and translations. FFmpeg is optional for manual frame capture. The project can use a newer Python for `yt-dlp` while the app still runs on Python 3.10.
 
 On Windows, run these commands from the project folder using Python 3.12 for the optional tools.
 
@@ -153,8 +155,12 @@ If the Windows launcher cannot find Python 3.12, use the full path to that inter
 
 Restart Grasp after updating its code. It checks the project’s `.venv`, the running Python environment and then the system PATH for `yt-dlp`. No activation is required.
 
-- Paste a YouTube lecture URL to compile **4 spoiler-audited Auto-Pause stops** + a **3-Phase Bloom Boss**.
-- Playback pauses right *before* the lecturer reveals a key step — lock in your prediction and confidence before continuing.
+- Review original timestamps, gaps of 45 seconds or more and the percentage of time covered by timed captions. Coverage measures time, not transcription accuracy. Preview links jump to the corresponding time on YouTube.
+- The default is the whole video. Choose an optional start and end, or a creator chapter, to study a smaller interval as one lesson. Grasp excludes captions that cross a boundary. For start-only text it uses the next start as the boundary.
+- Set an input token limit in the preview or configure `GRASP_YOUTUBE_INPUT_LIMIT`. The lower value applies. The Ollama integration reserves 4,096 of its 16,384 context tokens for output. The local estimate includes instructions and every selected caption with its time in seconds. A local `GRASP_TOKENIZER_FILE` also works here. Provider counts and wrappers can differ.
+- An over-budget selection blocks generation. **Find a range that fits** suggests an end time for approval. Grasp never shortens the request automatically. A preview is reusable for up to 30 minutes, subject to a 16-preview memory limit.
+- Generation uses one model request. Grasp checks each prediction against an actual caption and quote, then pauses just before the cited moment. Caption matching cannot verify the lecturer’s on-screen material or the model’s interpretation.
+- Open **Transcript** during playback to replay watched passages. Reopening a saved video or range preserves progress and costs no model tokens. Only the selected captions are saved with the local lesson.
 - Shortcuts: `Space` play/pause · `←`/`→` ±15s · `F` fullscreen · `S` capture frame · `Q` park a question.
 
 ### 3. Question Park (`Q`) & Notebook → Markdown Notes

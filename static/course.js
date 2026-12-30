@@ -127,7 +127,7 @@ function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }
 
   function syncConfig() {
     const tab = $('createTabs').dataset.active;
-    $('createCfgBanner').hidden = configured() || tab === 'import' ||
+    $('createCfgBanner').hidden = configured() || tab === 'import' || tab === 'yt' ||
       (tab === 'room' && !!session && (!pdf || isCourse()));
     $('courseConfig').hidden = configured() || !$('courseChapters').querySelector('[data-unsaved]');
     if (!$('chapterStatus').hidden) $('chapterGenerate').textContent = configured()
