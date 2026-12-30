@@ -19,6 +19,7 @@
 <script defer src="/static/manim.js"></script>
 <script defer src="/static/course.js"></script>
 <script defer src="/static/video.js"></script>
+<script defer src="/static/library.js"></script>
 <script defer src="/static/app.js"></script>
 </head>
 <body>
@@ -38,7 +39,7 @@
       </button>
 
       <div class="menu" id="menu" hidden role="menu">
-        <div class="menu-head" id="menuHeading">My lessons</div>
+        <div class="menu-head" id="menuHeading">My library</div>
         <ul id="lessonList"></ul>
         <button class="menu-new" id="openReview" type="button" aria-haspopup="dialog">
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 2v4h4M2 6a6 6 0 1 1 .6 5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
@@ -64,7 +65,8 @@
       </a>
       <button class="tb-btn" id="libraryReview" type="button" aria-haspopup="dialog" hidden>
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 2v4h4M2 6a6 6 0 1 1 .6 5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
-        <span>Review<span class="hide-sm"> mistakes</span></span>
+        <span><span class="hide-sm" id="reviewScope">Daily </span>review</span>
+        <span id="libraryDue"></span>
       </button>
       <button class="tb-btn" id="returnBtn" type="button" hidden>
         <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><path d="M8.5 3L4.5 7l4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -75,7 +77,7 @@
         <span>Questions</span>
         <span class="qbadge" id="rmQCount" hidden></span>
       </button>
-      <button class="tb-btn subtle" id="topNewBtn" type="button" title="Create a new Room or YouTube lesson">
+      <button class="tb-btn subtle" id="topNewBtn" type="button" title="Create a lesson" aria-label="New lesson">
         <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
         <span class="hide-sm">New lesson</span>
       </button>
@@ -88,21 +90,11 @@
 
   <section class="stage" id="vLibrary" aria-label="Lesson library" hidden>
     <div class="library-inner">
-      <div class="library-head">
-        <nav class="library-nav" aria-label="Libraries">
-          <a id="mineLink" href="/">My lessons <span id="mineCount"></span></a>
-          <a id="samplesLink" href="/?library=samples">Sample library <span id="sampleCount"></span></a>
-        </nav>
-        <label class="library-search" id="librarySearch">
-          <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M12 12l5 5"/></svg>
-          <input type="search" id="lessonSearch" placeholder="Search lessons" aria-label="Search lessons">
-        </label>
-      </div>
       <div class="empty" id="vEmpty" hidden>
         <svg class="empty-art" aria-hidden="true"><use href="/static/covers.svg#workspace"/></svg>
         <div class="empty-copy">
           <h1 class="empty-title">What do you want<br>to <em>learn?</em></h1>
-          <p class="empty-sub">Turn a PDF or video into short lessons with practice questions. For longer PDFs, choose one chapter at a time.</p>
+          <p class="empty-sub">Turn a PDF, notes or a video into a lesson with practice questions. Start with one chapter or a whole video.</p>
           <div class="source-actions">
             <button type="button" class="pill" id="emptyFileBtn">
               <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 13V2m-4 4 4-4 4 4M3 12v5h14v-5"/></svg>
@@ -114,21 +106,38 @@
             </button>
           </div>
           <form id="firstTopic" class="first-topic">
-            <input id="firstTopicInput" type="text" aria-label="Lesson topic" placeholder="Or type a topic, e.g. linear algebra" autocomplete="off">
+            <input id="firstTopicInput" type="text" aria-label="Lesson topic" placeholder="Or type a topic" autocomplete="off">
             <button type="submit" id="emptyRoomBtn">Next <span aria-hidden="true">→</span></button>
           </form>
           <div class="empty-actions">
-            <a id="sampleHint" href="/?library=samples" hidden>Try a sample lesson <span aria-hidden="true">→</span></a>
+            <a id="sampleHint" href="/?library=samples" hidden>Read a sample without a model <span aria-hidden="true">→</span></a>
             <button type="button" id="emptyImportBtn">Import lesson</button>
           </div>
         </div>
       </div>
-      <div class="library-meta" id="libraryMeta">
-        <h1 id="libraryTitle"></h1>
-        <p class="quiet" id="librarySummary" role="status"></p>
+      <div id="libraryContent" hidden>
+        <div class="library-head">
+          <h1 id="libraryTitle">My library</h1>
+          <a id="mineLink" href="/" hidden>My library <span aria-hidden="true">→</span></a>
+          <a id="samplesLink" href="/?library=samples">Sample library <span aria-hidden="true">→</span></a>
+          <label class="library-search">
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M12 12l5 5"/></svg>
+            <input type="search" id="lessonSearch" placeholder="Search library" aria-label="Search library" autocomplete="off">
+          </label>
+        </div>
+        <p id="sampleIntro" hidden>Read without a model. Grading uses a connected model. Sample progress stays separate.</p>
+        <a id="continueLesson" class="library-continue" hidden>
+          <div class="continue-info">
+            <h2 id="continueTitle"></h2>
+            <p id="continueDetail"></p>
+            <span class="continue-action">Continue learning <span aria-hidden="true">→</span></span>
+          </div>
+          <div id="continueArt" class="lesson-art" aria-hidden="true"></div>
+        </a>
+        <p id="librarySummary" role="status"></p>
+        <div id="lessonGrid"></div>
+        <button class="ghost" id="clearSearch" type="button" hidden>Clear search</button>
       </div>
-      <div class="library-grid" id="lessonGrid"></div>
-      <button class="ghost" id="clearSearch" type="button" hidden>Clear search</button>
     </div>
   </section>
 

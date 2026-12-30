@@ -76,9 +76,11 @@ python server.py --open
 
 Open **http://127.0.0.1:8765**. Optional CLI flags include `--port 8765`, `--provider ollama`, `--model ...`, and `--open`.
 
-**My lessons** starts empty. Choose **PDF or notes** to preview a document, **YouTube** for a video, or type a topic. You can also import a `.grasp.json` file. Grasp chooses local cover art by subject without an extra API call.
+**My library** starts empty. Choose **PDF or notes** to preview a document, **YouTube** for a video, or type a topic. You can also import a `.grasp.json` file. Use **New lesson** to add more later.
 
-**Sample library** has eight ready-to-open lessons. Opening one leaves your personal library untouched. Grasp keeps saved sample progress under the original lesson ID, including progress from earlier versions. Use the lesson menu to reset a sample.
+**Continue learning** opens your last unfinished lesson, including the room or playlist video you visited in this browser. Search by lesson or chapter title to jump to a saved lesson. Chapters you haven't generated yet open in the course outline without a model call.
+
+**Sample library** has eight lessons you can read without connecting a model. Grading needs a connected model. Sample progress stays separate from your personal library, including progress from earlier versions. Use the lesson menu to reset a sample.
 
 To try **Interactive Manim**, open **Flow Matching & Diffusion**, select **t = 0.5**, then switch to **Live lab**. The slider starts at the selected time. You can also scrub a clip, step one frame at a time, or change playback speed. The clips are pre-rendered. The companion labs run in your browser. New room lessons can reuse bundled scenes for flow transport, Euler stability, Brownian scaling, or quantum tunneling when the topic matches.
 
@@ -159,7 +161,7 @@ Topic and note lessons use two additional model requests by default to check fac
 - A missed question is **burned**. Open **Review answer and score** for the breakdown or **Discuss this mistake** for a follow-up. Choose **Read again** to revisit the room or **Reroll** for a new question on the same concept.
 - Clear every room to unlock the **3-Phase Bloom Boss**. Open the **Bloom Boss** menu to see your progress. **Strike** submits your answer. If you miss, use the hint to edit the same answer and **Strike again**. After the last phase, choose **Open notes**.
 - In both challenges, submit with `Ctrl+Enter` or `⌘+Enter`. Drafts stay in memory while you move between rooms and the Boss. Reloading or switching lessons clears them.
-- Open **Review mistakes** to revisit missed questions from cleared rooms in the current library. Sample reviews stay separate from your own lessons. Try the prompt from memory, then reveal the original feedback and compare it with your old answer. Practice never changes gate scores or Boss progress.
+- **Daily review** shows how many missed questions from cleared rooms are due. Open it from **My library** or choose **Review mistakes** in the lesson menu. Sample reviews stay separate from your own lessons. Try the prompt from memory, then reveal the original feedback and compare it with your old answer. Practice never changes gate scores or Boss progress.
   - **Again** brings the card back in 10 minutes and restarts its schedule. **Remembered** spaces reviews by 1, 3, 7, 14 and then 30 days.
   - Reviews use no LLM calls. Your practice text stays in the browser. Grasp saves the schedule with your local progress, clears it on reset and leaves it out of curriculum exports.
 - Share any curriculum as a portable, clean **`.grasp.json`** (`format_version: 1`) from the lesson menu (**Export / Import / Reset / Delete**).
