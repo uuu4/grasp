@@ -1300,7 +1300,8 @@ class TestCouncilReleaseFeatures(unittest.TestCase):
             self.assertEqual(st, 403)
 
             # 4) Valid loopback + CSRF saves .env atomically with 0600, preserving GRASP_NOTES_DIR
-            with mock.patch.dict("os.environ", {}, clear=False):
+            with mock.patch.dict("os.environ", {}, clear=False), \
+                    mock.patch.object(os, "chmod", wraps=os.chmod) as chmod:
                 st, cfg = req(
                     "POST", "/api/config",
                     {"provider": "openai", "model": "gpt-4o-mini", "secret": "sk-unit-test-secret"},
@@ -1313,7 +1314,11 @@ class TestCouncilReleaseFeatures(unittest.TestCase):
                 env_txt = env_file.read_text(encoding="utf-8")
                 self.assertIn("GRASP_NOTES_DIR=/tmp/my-notes", env_txt)
                 self.assertIn("OPENAI_API_KEY=sk-unit-test-secret", env_txt)
-                self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
+                # Windows stat exposes only a read-only flag. Verify the actual chmod
+                # request there and additionally check effective mode bits on POSIX.
+                chmod.assert_any_call(env_file, 0o600)
+                if os.name == "posix":
+                    self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
 
                 # Test connection endpoint
                 with mock.patch.object(compiler, "call_llm", return_value="OK"):

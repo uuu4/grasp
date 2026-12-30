@@ -1,0 +1,51 @@
+# Grasp development order
+
+The first goal is a reliable path from a PDF or lecture video to a lesson a student can check against the source. Prioritize the following work in order. Each step has a concrete check before the next one starts.
+
+## 1. Source selection and Course Mode · implemented
+
+- Start with a PDF, notes, YouTube or a typed topic. Keep a ready-made sample accessible without setting up a model.
+- Inspect PDFs locally. Let the student correct the type, choose the scope, preview text and edit chapter boundaries. Save one course and generate individual lessons on demand.
+- **Check** a 500-page document end to end. Confirm that the last page is reachable, preview and saving make zero model requests, and re-opening a generated chapter preserves progress.
+
+## 2. PDF accuracy and usage control · implemented
+
+- Show the pages supporting each room and link them to the saved excerpts. Reject references outside the selected chapter. Flag missing text, broken reading order, tables and formulas that need review.
+- Show the input size before generating. Estimate tokens where the active provider has a suitable tokenizer. Offer a smaller selection for limited context windows.
+- Cover Turkish and English document signals, missing bookmarks, physical page numbers, incorrect quotes, budget limits and retries with repeatable local tests.
+- **Check** that students can verify a claim, locate a misread passage and retry only the affected lesson.
+- **Ongoing evaluation** should compare results across real course materials and models. Matching an excerpt cannot establish whether an explanation faithfully interprets it.
+
+## 3. YouTube transcript accuracy and input budgets · implemented
+
+- Keep one video as one lesson. Preview transcript language, coverage and timestamps before generation. Offer creator chapters and manual ranges as optional scope controls.
+- Let the student paste a transcript if captions are missing. Keep the original timestamps and link lesson sources to playback.
+- **Check** a long lecture and a video without captions. Verify the chosen time range in the model request and the playback links.
+
+## 4. Adapt video prediction questions · implemented
+
+- Use the amount of teaching material and available caption times to vary the number of stops. Avoid clustering predictions around a single passage.
+- **Check** short, sparse and long lectures, including material with breaks and several original chapters.
+
+## 5. Playlist Course Mode · implemented
+
+- Preview an ordered list of videos without fetching all transcripts. Generate just the video a learner opens, with its own caption preview, budget and progress.
+- **Check** a playlist with missing videos, duplicates and a lesson already in the library.
+
+## 6. Simplify the study screen and library · next
+
+- Show the current objective, source and next action in the reading view. Introduce the closed-book question after reading. Explain the final challenge when it becomes available.
+- Make the last unfinished chapter easy to resume. Put mistakes due for review in one place. Keep export, model settings and other occasional actions in the menu.
+- **Check** that a first-time student can open a sample, create a lesson, answer a question and return to the right chapter on a phone and desktop.
+
+## 7. Improve the animation engine
+
+- Choose the representation by concept. Use a diagram for structure, a controllable simulation for change and a rendered scene when it adds a useful explanation.
+- Share play, pause, stepping, scrubbing and reset behavior across visual formats. Preserve the current time when switching between a clip and its interactive version.
+- **Check** reduced motion, keyboard controls, narrow screens and a readable fallback when a visual fails. Verify important frames against the source.
+
+## 8. Extend practice and recovery
+
+- Bring due mistakes and weak concepts back into the course outline. Let students revisit the source before a new attempt.
+- Add portable course backup and restore with explicit choices about including extracted source text and progress.
+- **Check** that a restored course resumes at the right chapter without regenerating saved lessons or including source text in a curriculum-only export.

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import base64
+import importlib.util
 import json
 import mimetypes
 import os
 import re
 import secrets
 import shutil
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -19,6 +21,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import compiler
+import courses
+import pdf_source
+import token_budget
+import video_source
+
+PDF_NATIVE_BYTES = 256 * 1024 * 1024
+PDF_TEXT_BYTES = 64 * 1024 * 1024
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -27,12 +36,55 @@ CSRF_TOKEN = secrets.token_urlsafe(24)
 
 _JOBS_LOCK = threading.Lock()
 _JOBS: dict[str, dict] = {}
+_PREVIEWS_LOCK = threading.Lock()
+_VIDEO_PREVIEWS: dict[str, tuple[float, video_source.Video | video_source.Playlist]] = {}
+_PREVIEW_TTL = 30 * 60
 _LOOPBACK_IPS = {"127.0.0.1", "::1"}
 _LOOPBACK_HOST_RE = re.compile(r"^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$", re.IGNORECASE)
 
 
 class PayloadTooLargeError(ValueError):
     """Raised when an incoming HTTP JSON body exceeds the route's size cap."""
+
+
+def _video_preview(*, source: video_source.Video | video_source.Playlist | None = None, key: str = ""):
+    """Keep a bounded, opaque snapshot. Never trust client-supplied cues at compile time."""
+    now = time.monotonic()
+    with _PREVIEWS_LOCK:
+        for expired in [k for k, (until, _) in _VIDEO_PREVIEWS.items() if until <= now]:
+            del _VIDEO_PREVIEWS[expired]
+        if source is not None:
+            while len(_VIDEO_PREVIEWS) >= 16:
+                del _VIDEO_PREVIEWS[next(iter(_VIDEO_PREVIEWS))]
+            key = secrets.token_urlsafe(24)
+            _VIDEO_PREVIEWS[key] = (now + _PREVIEW_TTL, source)
+            return key
+        if not isinstance(key, str) or key not in _VIDEO_PREVIEWS:
+            raise ValueError("This preview has expired. Preview the video again to continue.")
+        return _VIDEO_PREVIEWS[key][1]
+
+
+def _video_selection(body: dict) -> video_source.Selection:
+    if not isinstance(body, dict) or body.keys() - {"preview_id", "start_sec", "end_sec", "limit"}:
+        raise ValueError("Choose a time range from your video preview.")
+    source = _video_preview(key=body.get("preview_id"))
+    if not isinstance(source, video_source.Video):
+        raise ValueError("Choose a video from the playlist first.")
+    return source.select(body.get("start_sec", 0), body.get("end_sec"), body.get("limit"))
+
+
+def _video_job_args(body: dict) -> dict:
+    if not isinstance(body, dict):
+        raise ValueError("Invalid video request.")
+    folder = str(body.pop("vault_folder", "")).strip()
+    if "preview_id" in body:
+        selection = _video_selection(body)
+        return {"video_url": selection.video.video_id, "vault_folder": folder, "selection": selection}
+    # Original URL-only clients can still create a full lesson. A range always needs a preview.
+    if body.keys() - {"url", "limit"}:
+        raise ValueError("Preview this video before choosing a range.")
+    return {"video_url": compiler.extract_video_id(body.get("url")), "vault_folder": folder,
+            "limit": token_budget.input_limit(body.get("limit"), "GRASP_YOUTUBE_INPUT_LIMIT")}
 
 
 def _sanitize_question(q: dict | None) -> dict | None:
@@ -130,6 +182,8 @@ def sanitize_lesson_for_client(lesson: dict) -> dict:
         }
         if unlocked:
             entry["lesson_md"] = rm.get("lesson_md", "")
+            if rm.get("source_evidence") and not rp.get("active_question"):
+                entry["source_evidence"] = rm["source_evidence"]
             entry["visual"] = rm.get("visual")
             v_spec = compiler.validate_visual_spec(rm.get("visual_spec"))
             if v_spec is not None:
@@ -151,11 +205,13 @@ def sanitize_lesson_for_client(lesson: dict) -> dict:
         "rigor_label": lesson.get("rigor_label", ""),
         "pass_threshold": int(lesson.get("pass_threshold", 8)),
         "duration_sec": lesson.get("duration_sec", 0),
+        "content_start_sec": lesson.get("content_start_sec", 0),
         "content_end_sec": lesson.get("content_end_sec", lesson.get("duration_sec", 0)),
+        "has_transcript": mode == "video" and (compiler.DATA_DIR / lesson["id"] / "transcript.txt").is_file(),
         "vault_folder": lesson.get("vault_folder", "General"),
         "lan_url": f"http://{compiler.get_lan_ip()}:{PORT}/m/{lesson['id']}",
         "stops": [
-            {k: v for k, v in st.items() if k != "rubric"}
+            {k: v for k, v in st.items() if k not in {"rubric", "reveal_sec", "evidence"}}
             for st in lesson.get("stops", [])
         ],
         "rooms": rooms_out,
@@ -168,11 +224,15 @@ def sanitize_lesson_for_client(lesson: dict) -> dict:
         },
         "state": _sanitize_state_for_client(lesson["state"]),
     }
+    if lesson.get("course_chapter"):
+        out["course_chapter"] = lesson["course_chapter"]
     return out
 
 
 def library_index() -> dict:
-    return {"lessons": compiler.list_lessons(), "samples": compiler.list_lessons(samples=True)}
+    lessons = compiler.list_lessons()
+    return {"lessons": lessons, "samples": compiler.list_lessons(samples=True),
+            "courses": courses.list_courses(lessons)}
 
 
 class GraspHandler(BaseHTTPRequestHandler):
@@ -193,6 +253,8 @@ class GraspHandler(BaseHTTPRequestHandler):
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         ctype = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        if path.suffix == ".mjs":
+            ctype = "application/javascript"
         if ctype.startswith("text/") or ctype == "application/javascript":
             ctype += "; charset=utf-8"
         # Browsers seek within Manim clips using single byte-range requests.
@@ -290,12 +352,45 @@ class GraspHandler(BaseHTTPRequestHandler):
         raw = self.rfile.read(n)
         return json.loads(raw.decode("utf-8"))
 
+    def _inspect_pdf(self, query: str) -> None:
+        if self.headers.get_content_type() != "application/pdf":
+            body = self._read_json(max_bytes=PDF_TEXT_BYTES)
+            if not isinstance(body, dict):
+                raise ValueError("Expected a PDF or extracted pages.")
+            return self._send_json(courses.inspect_pages(
+                body.get("pages"), name=str(body.get("name", "")), outline=body.get("outline"),
+                landscape=body.get("landscape") is True,
+            ))
+        size = int(self.headers.get("Content-Length", "0"))
+        if size > PDF_NATIVE_BYTES:
+            raise PayloadTooLargeError("Use the browser PDF reader for this file.")
+        name = urllib.parse.parse_qs(query).get("name", [""])[0]
+        with tempfile.TemporaryDirectory() as temp:
+            pdf = Path(temp) / "document.pdf"
+            with pdf.open("wb") as stream:
+                while size > 0:
+                    chunk = self.rfile.read(min(size, 65536))
+                    if not chunk:
+                        raise ValueError("Incomplete PDF upload.")
+                    stream.write(chunk)
+                    size -= len(chunk)
+            with pdf.open("rb") as stream:
+                if b"%PDF-" not in stream.read(1024):
+                    raise ValueError("This file does not appear to be a PDF.")
+            pages, engine = compiler.extract_pdf_pages(pdf)
+        if not pages:
+            return self._send_json({"fallback": True})
+        return self._send_json(courses.inspect_pages(pages, name=name, engine=engine))
+
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
         if path == "/" or path == "/index.html":
             return self._send_index_html()
+        if path == "/api/pdf/readers":
+            native = bool(shutil.which("pdftotext") or importlib.util.find_spec("pypdf"))
+            return self._send_json({"native": native, "max_bytes": PDF_NATIVE_BYTES})
         if path.startswith("/static/"):
             rel = path[len("/static/"):]
             target = (STATIC_DIR / rel).resolve()
@@ -334,6 +429,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                     "stage_idx": job["stage_idx"],
                     "stages": job["stages"],
                     "elapsed_sec": round((job["finished_at"] or time.monotonic()) - job["started_at"], 1),
+                    "idle_sec": int(time.monotonic() - job.get("last_activity", job["started_at"])),
                     "error": job["error"],
                     "lesson": job["lesson"],
                 }
@@ -347,6 +443,14 @@ class GraspHandler(BaseHTTPRequestHandler):
             return self._send_json(compiler.review_queue(
                 summary=params.get("summary") == ["1"], samples=params.get("library") == ["samples"]
             ))
+
+        transcript = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/transcript", path)
+        if transcript:
+            try:
+                lesson = compiler.load_lesson(transcript[1])
+            except FileNotFoundError:
+                return self._send_json({"error": "Lesson not found."}, 404)
+            return self._send_json(compiler.watched_transcript(lesson))
 
         m_exp = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/export", path)
         if m_exp:
@@ -384,6 +488,74 @@ class GraspHandler(BaseHTTPRequestHandler):
             return
 
         try:
+            if path == "/api/youtube/playlist/preview":
+                body = self._read_json(max_bytes=16 * 1024)
+                if not isinstance(body, dict) or set(body) != {"url"}:
+                    raise ValueError("Paste a YouTube playlist link.")
+                existing = courses.saved_playlist(video_source.playlist_id(body["url"]))
+                if existing:
+                    return self._send_json({**existing, "saved_course_id": existing["id"]})
+                try:
+                    playlist = compiler.fetch_youtube_playlist(body["url"])
+                except RuntimeError as exc:
+                    return self._send_json({"error": str(exc)}, 422)
+                return self._send_json({**playlist.preview(), "preview_id": _video_preview(source=playlist)})
+
+            if path == "/api/youtube/playlist/save":
+                body = self._read_json(max_bytes=4096)
+                if not isinstance(body, dict) or set(body) != {"preview_id"}:
+                    raise ValueError("Save a playlist from its preview.")
+                playlist = _video_preview(key=body.get("preview_id"))
+                if not isinstance(playlist, video_source.Playlist):
+                    raise ValueError("Preview a playlist first.")
+                course = courses.create_playlist(playlist)
+                return self._send_json({"course_id": course["id"]}, 201)
+
+            if path == "/api/youtube/preview":
+                body = self._read_json(max_bytes=12 * 1024 * 1024)
+                if not isinstance(body, dict):
+                    raise ValueError("Invalid preview request.")
+                if "transcript" in body:
+                    source = video_source.pasted(body)
+                else:
+                    identifier = compiler.extract_video_id(body.get("url"))
+                    try:
+                        source = compiler.fetch_youtube_source(identifier, body.get("track"))
+                    except compiler.CaptionError as exc:
+                        return self._send_json({**exc.metadata, "caption_error": str(exc)})
+                    except RuntimeError as exc:
+                        return self._send_json({"error": str(exc)}, 422)
+                return self._send_json({**source.preview(), "preview_id": _video_preview(source=source)})
+
+            if path == "/api/youtube/estimate":
+                body = self._read_json(max_bytes=4096)
+                suggest = isinstance(body, dict) and body.pop("suggest", False) is True
+                return self._send_json(compiler.estimate_youtube(_video_selection(body), suggest=suggest))
+
+            if path == "/api/pdf/inspect":
+                return self._inspect_pdf(parsed.query)
+
+            if path == "/api/pdf/estimate":
+                source = courses.pdf_selection(self._read_json(max_bytes=PDF_TEXT_BYTES))
+                _, usage = compiler.pdf_prompt(source)
+                return self._send_json({**usage, "flags": pdf_source.review_flags(source.pages),
+                                        "pages": source.pages})
+
+            if path == "/api/courses":
+                body = self._read_json(max_bytes=PDF_TEXT_BYTES)
+                if not isinstance(body, dict):
+                    raise ValueError("Expected a course plan.")
+                return self._send_json({"course": courses.create(body)}, 201)
+
+            remove = re.fullmatch(r"/api/courses/(course-[0-9a-f]{20})/delete", path)
+            if remove:
+                cid = remove[1]
+                with _JOBS_LOCK:
+                    if any(j.get("course_id") == cid and j["status"] == "running" for j in _JOBS.values()):
+                        raise ValueError("Finish or cancel the chapter before deleting this course.")
+                    courses.delete(cid)
+                return self._send_json({"deleted": cid})
+
             if path == "/api/config":
                 if not self._require_loopback_csrf():
                     return
@@ -409,25 +581,41 @@ class GraspHandler(BaseHTTPRequestHandler):
                     **library_index(),
                 })
 
-            if path == "/api/jobs/compile-rooms":
-                body = self._read_json(max_bytes=30 * 1024 * 1024)
-                topic = str(body.get("topic", "")).strip()
-                source_text = str(body.get("source_text", "")).strip()
-                source_name = str(body.get("source_name", "")).strip()
-                level = str(body.get("level", "")).strip()
-                folder = str(body.get("vault_folder", "")).strip()
-                num_rooms = int(body.get("num_rooms", 4) or 4)
-                gen_manim = bool(body.get("generate_manim", False)) and compiler.is_manim_enabled()
-                pdf_b64 = str(body.get("source_pdf_b64", "")).strip()
-                pdf_bytes = None
-                if pdf_b64:
-                    if "," in pdf_b64 and pdf_b64.startswith("data:"):
-                        pdf_b64 = pdf_b64.split(",", 1)[1]
-                    pdf_bytes = base64.b64decode(pdf_b64)
-                    if len(pdf_bytes) > 20 * 1024 * 1024:
-                        return self._send_json({"error": "PDF file exceeds the 20 MB limit."}, 400)
-                if not topic and not source_name:
-                    return self._send_json({"error": "Enter a topic or attach a source file."}, 400)
+            if path in ("/api/jobs/compile-rooms", "/api/jobs/compile-chapter", "/api/jobs/compile-pdf"):
+                is_chapter = path.endswith("compile-chapter")
+                is_pdf = is_chapter or path.endswith("compile-pdf")
+                body = self._read_json(max_bytes=4096 if is_chapter else PDF_TEXT_BYTES if is_pdf else 30 * 1024 * 1024)
+                if not isinstance(body, dict):
+                    raise ValueError("Expected lesson options.")
+                cid = None
+                gen_manim = False
+                if is_pdf:
+                    if is_chapter != ("course_id" in body):
+                        raise ValueError("Choose a valid PDF or chapter.")
+                    source = courses.pdf_selection(body)
+                    num_rooms = source.rooms
+                    if is_chapter:
+                        cid, number = body["course_id"], body["number"]
+                else:
+                    topic = str(body.get("topic", "")).strip()
+                    source_text = str(body.get("source_text", "")).strip()
+                    source_name = str(body.get("source_name", "")).strip()
+                    level = str(body.get("level", "")).strip()
+                    folder = str(body.get("vault_folder", "")).strip()
+                    num_rooms = int(body.get("num_rooms", 4) or 4)
+                    gen_manim = body.get("generate_manim") is True and compiler.is_manim_enabled()
+                    if gen_manim and not self._require_loopback_csrf():
+                        return
+                    pdf_b64 = str(body.get("source_pdf_b64", "")).strip()
+                    pdf_bytes = None
+                    if pdf_b64:
+                        if "," in pdf_b64 and pdf_b64.startswith("data:"):
+                            pdf_b64 = pdf_b64.split(",", 1)[1]
+                        pdf_bytes = base64.b64decode(pdf_b64)
+                        if len(pdf_bytes) > 20 * 1024 * 1024:
+                            return self._send_json({"error": "PDF file exceeds the 20 MB limit."}, 400)
+                    if not topic and not source_name:
+                        return self._send_json({"error": "Enter a topic or attach a source file."}, 400)
                 jid = f"job-{secrets.token_hex(6)}"
                 cancel_ev = threading.Event()
                 stages = [
@@ -441,6 +629,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                 job_rec = {
                     "job_id": jid,
                     "kind": "rooms",
+                    "course_id": cid,
                     "status": "running",
                     "stage": stages[0],
                     "stage_idx": 0,
@@ -452,26 +641,39 @@ class GraspHandler(BaseHTTPRequestHandler):
                     "cancel_event": cancel_ev,
                 }
                 with _JOBS_LOCK:
+                    if is_chapter:
+                        # Coalesce requests from multiple tabs and check for concurrent deletion.
+                        courses.chapter_info(cid, number)
+                        job_rec["number"] = number
+                        job_rec["selection"] = (min(source.pages), max(source.pages),
+                                                body.get("copy", False), source.text_only, source.limit,
+                                                source.rooms, source.detailed)
+                        for j in _JOBS.values():
+                            if j.get("course_id") == cid and j.get("number") == number and j["status"] == "running":
+                                if j.get("selection") != job_rec["selection"]:
+                                    raise ValueError("A different selection is already compiling in this chapter.")
+                                return self._send_json({"job_id": j["job_id"], "stages": stages}, 202)
                     _JOBS[jid] = job_rec
 
                 def _run_rooms() -> None:
                     def _on_stage(msg: str, idx: int) -> None:
                         with _JOBS_LOCK:
+                            job_rec["last_activity"] = time.monotonic()
                             job_rec["stage"] = msg
                             job_rec["stage_idx"] = idx
                     try:
-                        les = compiler.compile_room_lesson(
-                            topic=topic,
-                            source_text=source_text,
-                            source_name=source_name,
-                            source_pdf_bytes=pdf_bytes,
-                            num_rooms=num_rooms,
-                            level=level,
-                            vault_folder=folder,
-                            generate_manim=gen_manim,
-                            cancel_event=cancel_ev,
-                            on_stage=_on_stage,
-                        )
+                        if is_chapter and not body.get("copy"):
+                            les = courses.open_chapter(cid, number, source=source, cancel_event=cancel_ev, on_stage=_on_stage)
+                        elif is_pdf:
+                            les = compiler.compile_room_lesson(topic=source.topic, pdf=source,
+                                                               cancel_event=cancel_ev, on_stage=_on_stage)
+                        else:
+                            les = compiler.compile_room_lesson(
+                                topic=topic, source_text=source_text, source_name=source_name,
+                                source_pdf_bytes=pdf_bytes, num_rooms=num_rooms, level=level,
+                                vault_folder=folder, generate_manim=gen_manim,
+                                cancel_event=cancel_ev, on_stage=_on_stage,
+                            )
                         with _JOBS_LOCK:
                             job_rec["lesson"] = sanitize_lesson_for_client(les)
                             job_rec["status"] = "done"
@@ -493,21 +695,25 @@ class GraspHandler(BaseHTTPRequestHandler):
                 return self._send_json({"job_id": jid, "stages": stages}, 202)
 
             if path == "/api/jobs/compile-youtube":
-                body = self._read_json(max_bytes=64 * 1024)
-                url = str(body.get("url", "")).strip()
-                folder = str(body.get("vault_folder", "")).strip()
-                if not url:
-                    return self._send_json({"error": "YouTube URL cannot be empty."}, 400)
+                args = _video_job_args(self._read_json(max_bytes=64 * 1024))
+                selection = args.get("selection")
+                scope = selection.lesson_id if selection else "yt-" + args["video_url"]
+                # A second tab can follow an identical job. Do not retain the raw captions in job history.
+                options = (args["vault_folder"], args.get("limit"))
+                if selection:
+                    options += (selection.video.track, selection.limit, hash(selection.cues))
                 jid = f"job-{secrets.token_hex(6)}"
                 cancel_ev = threading.Event()
                 stages = [
-                    "Fetching metadata & transcript",
-                    "Compiling 4 Auto-Pause stops & Boss",
-                    "Auditing stop frames & saving",
+                    "Checking transcript and input budget",
+                    "Creating predictions and final challenge",
+                    "Checking caption timestamps and saving",
                 ]
                 job_rec = {
                     "job_id": jid,
                     "kind": "youtube",
+                    "video_scope": scope,
+                    "options": options,
                     "status": "running",
                     "stage": stages[0],
                     "stage_idx": 0,
@@ -519,19 +725,24 @@ class GraspHandler(BaseHTTPRequestHandler):
                     "cancel_event": cancel_ev,
                 }
                 with _JOBS_LOCK:
+                    for other in _JOBS.values():
+                        if other.get("video_scope") == scope and other["status"] == "running":
+                            if other["cancel_event"].is_set() or other["options"] != options:
+                                raise ValueError("This lesson is already being created. Wait for the current job.")
+                            return self._send_json({"job_id": other["job_id"], "stages": stages}, 202)
                     _JOBS[jid] = job_rec
 
                 def _run_yt() -> None:
                     def _on_stage(msg: str, idx: int) -> None:
                         with _JOBS_LOCK:
+                            job_rec["last_activity"] = time.monotonic()
                             job_rec["stage"] = msg
                             job_rec["stage_idx"] = idx
                     try:
-                        les = compiler.compile_youtube_lesson(
-                            url, vault_folder=folder, cancel_event=cancel_ev, on_stage=_on_stage
-                        )
+                        les = compiler.compile_youtube_lesson(**args, cancel_event=cancel_ev, on_stage=_on_stage)
+                        result = sanitize_lesson_for_client(les)
                         with _JOBS_LOCK:
-                            job_rec["lesson"] = sanitize_lesson_for_client(les)
+                            job_rec["lesson"] = result
                             job_rec["status"] = "done"
                             job_rec["stage"] = "Complete"
                             job_rec["stage_idx"] = len(stages)
@@ -558,19 +769,18 @@ class GraspHandler(BaseHTTPRequestHandler):
                     if not job:
                         return self._send_json({"error": "Job not found."}, 404)
                     job["cancel_event"].set()
-                    if job["status"] == "running":
+                    if job["status"] == "running" and (job.get("course_id") or job.get("video_scope")):
+                        # Keep deletion and a second job blocked until the worker unwinds.
+                        job["stage"] = "Cancelling lesson"
+                    elif job["status"] == "running":
                         job["status"] = "cancelled"
                         job["error"] = "Compilation cancelled."
                         job["finished_at"] = time.monotonic()
                 return self._send_json({"job_id": jid, "status": "cancelled"})
 
             if path == "/api/compile":
-                body = self._read_json(max_bytes=64 * 1024)
-                url = str(body.get("url", "")).strip()
-                folder = str(body.get("vault_folder", "")).strip()
-                if not url:
-                    return self._send_json({"error": "YouTube URL cannot be empty."}, 400)
-                lesson = compiler.compile_youtube_lesson(url, vault_folder=folder)
+                args = _video_job_args(self._read_json(max_bytes=64 * 1024))
+                lesson = compiler.compile_youtube_lesson(**args)
                 return self._send_json(sanitize_lesson_for_client(lesson))
 
             if path == "/api/compile-rooms":
@@ -581,7 +791,9 @@ class GraspHandler(BaseHTTPRequestHandler):
                 level = str(body.get("level", "")).strip()
                 folder = str(body.get("vault_folder", "")).strip()
                 num_rooms = int(body.get("num_rooms", 4) or 4)
-                gen_manim = bool(body.get("generate_manim", False)) and compiler.is_manim_enabled()
+                gen_manim = body.get("generate_manim") is True and compiler.is_manim_enabled()
+                if gen_manim and not self._require_loopback_csrf():
+                    return
                 pdf_b64 = str(body.get("source_pdf_b64", "")).strip()
                 pdf_bytes = None
                 if pdf_b64:
@@ -642,21 +854,23 @@ class GraspHandler(BaseHTTPRequestHandler):
 
             m_prog = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/progress", path)
             if m_prog:
-                lesson = compiler.load_lesson(m_prog.group(1))
                 body = self._read_json()
-                t = max(0, int(body.get("time_sec", 0)))
-                st = lesson["state"]
-                # Clamp max_watched_sec strictly to next unpassed stop
-                passed = st.get("passed_stops", {})
-                next_stop = next((s for s in lesson["stops"] if s["id"] not in passed), None)
-                cap = next_stop["time_sec"] if next_stop else lesson.get("duration_sec", t)
-                st["max_watched_sec"] = max(st.get("max_watched_sec", 0), min(t, cap))
-                if not next_stop and (
-                    t >= lesson.get("content_end_sec", lesson.get("duration_sec", 10**9)) - 5
-                    or bool(body.get("ended", False))
-                ):
-                    st["video_completed"] = True
-                compiler.save_lesson(lesson)
+                with compiler._lesson_lock(m_prog[1]):
+                    lesson = compiler.load_lesson(m_prog.group(1))
+                    start = lesson.get("content_start_sec", 0)
+                    end = lesson.get("content_end_sec") or lesson.get("duration_sec") or 10**9
+                    t = max(start, min(end, int(body.get("time_sec", 0))))
+                    st = lesson["state"]
+                    # Clamp max_watched_sec strictly to next unpassed stop
+                    passed = st.get("passed_stops", {})
+                    next_stop = next((s for s in lesson["stops"] if s["id"] not in passed), None)
+                    cap = next_stop["time_sec"] if next_stop else end
+                    st["max_watched_sec"] = min(cap, max(st.get("max_watched_sec", start), t))
+                    if not next_stop and (
+                        t >= end - min(5, (end - start) // 10) or bool(body.get("ended", False))
+                    ):
+                        st["video_completed"] = True
+                    compiler.save_lesson(lesson)
                 return self._send_json({"state": st})
 
             m_cap = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/capture", path)
@@ -696,39 +910,34 @@ class GraspHandler(BaseHTTPRequestHandler):
             m_stop = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/stops/([A-Za-z0-9_-]+)/submit", path)
             if m_stop:
                 lid, sid = m_stop.groups()
-                lesson = compiler.load_lesson(lid)
-                stop = next((s for s in lesson["stops"] if s["id"] == sid), None)
-                if not stop:
-                    return self._send_json({"error": "Stop not found."}, 404)
-                # Enforce strict stop ordering: earlier stops must be passed first
-                passed = lesson["state"].get("passed_stops", {})
-                for prev_stop in lesson["stops"]:
-                    if prev_stop["id"] == sid:
-                        break
-                    if prev_stop["id"] not in passed:
-                        return self._send_json(
-                            {"error": "Pass the previous stop first."},
-                            403,
-                        )
                 body = self._read_json()
-                pred = str(body.get("prediction", "")).strip()
-                conf = max(10, min(100, int(body.get("confidence", 50))))
-                if len(pred) < 10:
-                    return self._send_json({"error": "Write at least a few words for your prediction."}, 400)
-                eval_res = compiler.evaluate_stop_prediction(stop, pred, conf)
-                lesson["state"].setdefault("passed_stops", {})[sid] = {
-                    "prediction": pred,
-                    "confidence": conf,
-                    "feedback_md": eval_res["feedback_md"],
-                    "watch_for_md": eval_res.get("watch_for_md", ""),
-                    "high_confidence_tension": eval_res.get("high_confidence_tension", False),
-                    "ts": int(time.time()),
-                }
-                compiler.save_lesson(lesson)
-                return self._send_json({
-                    "result": eval_res,
-                    "state": lesson["state"],
-                })
+                # Coalesce double submissions without blocking progress reads during grading.
+                with compiler._lesson_lock("prediction:" + lid):
+                    lesson = compiler.load_lesson(lid)
+                    stop = next((s for s in lesson["stops"] if s["id"] == sid), None)
+                    if not stop:
+                        return self._send_json({"error": "Stop not found."}, 404)
+                    passed = lesson["state"].get("passed_stops", {})
+                    if sid in passed:
+                        return self._send_json({"result": passed[sid], "state": lesson["state"]})
+                    pending = next((s for s in lesson["stops"] if s["id"] not in passed), None)
+                    if pending != stop:
+                        return self._send_json({"error": "Pass the previous stop first."}, 403)
+                    pred = str(body.get("prediction", "")).strip()
+                    conf = max(10, min(100, int(body.get("confidence", 50))))
+                    if len(pred) < 10:
+                        return self._send_json({"error": "Write at least a few words for your prediction."}, 400)
+                    result = compiler.evaluate_stop_prediction(stop, pred, conf)
+                    with compiler._lesson_lock(lid):
+                        lesson = compiler.load_lesson(lid)
+                        lesson["state"].setdefault("passed_stops", {})[sid] = {
+                            "prediction": pred, "confidence": conf, "feedback_md": result["feedback_md"],
+                            "watch_for_md": result.get("watch_for_md", ""),
+                            "high_confidence_tension": result.get("high_confidence_tension", False),
+                            "ts": int(time.time()),
+                        }
+                        compiler.save_lesson(lesson)
+                return self._send_json({"result": result, "state": lesson["state"]})
 
             # Roguelike Room Mode endpoints (start, submit, discuss, reroll)
             m_rm_start = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/rooms/([A-Za-z0-9_-]+)/start", path)

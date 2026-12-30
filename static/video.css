@@ -1,0 +1,75 @@
+/* YouTube source review and watched captions */
+#compileForm,#ytDraft,#ytReview,#ytSource,#ytOptions,.yt-stack,#playlistReview{
+  display:grid;gap:14px;min-width:0;grid-template-columns:minmax(0,1fr)
+}
+#compileNote:empty,#ytActionHint:empty{display:none}
+#compileNote:not(.busy),#ytWarning{color:#ffbc94;overflow-wrap:anywhere}
+#ytWarning,#ytActionHint,#compileForm .quiet,.yt-stack p{font:400 14px/1.5 var(--font-sans)}
+#compileForm input,#ytTrack,#ytChapter{min-width:0;max-width:100%}
+#compileForm input::placeholder{color:var(--dim)}
+#ytName,#playlistName{font-size:20px;font-weight:500;letter-spacing:-.025em;line-height:1.22;overflow-wrap:anywhere}
+#ytName:focus,#playlistName:focus{outline:none}
+#ytMeta,#playlistMeta{font-size:13px;line-height:1.5;color:var(--mute);margin-top:6px;overflow-wrap:anywhere}
+#ytMode{display:flex;flex-wrap:wrap;gap:6px 18px}
+#ytMode label{display:flex;align-items:center;gap:8px;letter-spacing:0;text-transform:none;color:var(--fg-soft);font:400 14px/2 var(--font-sans);cursor:pointer}
+#ytMode input{width:16px;height:16px;accent-color:var(--amber)}
+#playlistOutline{list-style:none;overflow:auto;max-height:clamp(138px,34vh,320px);border-block:1px solid var(--line2);scrollbar-width:thin}
+#playlistOutline li{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:11px 8px 11px 0;font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+#playlistOutline li+li{border-top:1px solid var(--line)}
+#playlistOutline li span:first-child,#playlistOutline li span:last-child{font:400 12px/1.6 var(--font-mono);color:var(--mute)}
+#playlistOutline li span:first-child{color:var(--amber)}
+#playlistReview #playlistSkipped{color:#ffbc94}
+#courseChapters [data-video]{color:var(--fg);font-size:14px}
+#ytSource .quiet{max-width:52ch}
+.yt-heading,.yt-row,.yt-file-row{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.yt-heading{align-items:baseline}
+#ytFileLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ytPaste{resize:vertical;min-height:90px;max-height:34vh}
+#ytManual>summary,.yt-link,.yt-pages button{font-size:14px;color:var(--amber);cursor:pointer}
+.yt-link{width:fit-content;flex-shrink:0;padding:3px 0}
+.yt-link:hover,.yt-pages button:enabled:hover,.yt-cues :is(a,button):hover{text-decoration:underline;text-underline-offset:3px}
+.yt-sections{border-top:1px solid var(--line2)}
+.yt-sections details{border-bottom:1px solid var(--line2)}
+.yt-sections summary{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;font-size:14px;padding:12px 0}
+.yt-sections summary::-webkit-details-marker{display:none}
+.yt-sections summary span:last-child{white-space:nowrap;font-size:13px;color:var(--mute)}
+.yt-sections summary span:last-child::after{content:"+";display:inline-block;width:18px;text-align:right;color:var(--amber)}
+.yt-sections details[open] summary span:last-child::after{content:"−"}
+.yt-sections summary:hover span:last-child,.yt-sections details[open] summary span:last-child{color:var(--fg)}
+.yt-stack{gap:10px;padding:4px 0 16px;color:var(--mute);font-size:14px}
+#ytManual .yt-stack{padding:16px 0 0}
+.yt-fields{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr))}
+#ytManual .yt-fields{grid-template-columns:minmax(0,1fr) minmax(100px,32%)}
+#compileForm .yt-fields input,#ytLimit{padding:8px 10px;background:var(--bg);border:1px solid var(--line2);font-size:14px;color:var(--fg)}
+#ytLimit{width:9em}
+#compileForm .yt-fields input:focus,#ytLimit:focus{border-color:var(--fg);outline:0}
+#ytBudget summary span:first-child{font:400 13px/1.5 var(--font-mono)}
+#ytBreakdown{color:var(--fg)}
+#ytFit{margin-top:-8px}
+#transcriptDialog{width:min(620px,calc(100% - 26px));margin:auto;max-height:90dvh;background:var(--bg-chamber);color:var(--fg);border:1px solid var(--line2);padding:24px}
+#transcriptDialog::backdrop{background:rgba(0,0,0,.74)}
+#transcriptInfo{margin:10px 0 16px}
+.yt-cues{overflow:auto;scrollbar-width:thin;max-height:clamp(126px,28vh,280px);overscroll-behavior:contain;background:var(--bg)}
+#watchedCues .yt-cues{max-height:52dvh}
+.yt-cues p{display:grid;align-items:baseline;grid-template-columns:7.2ch minmax(0,1fr);gap:12px;padding:9px 10px;font-size:14px;line-height:1.55;overflow-wrap:anywhere}
+.yt-cues p+p{border-top:1px solid var(--line)}
+.yt-cues strong{display:block;color:var(--amber);font-size:12px;font-weight:500}
+.yt-find{width:100%;background:var(--bg);border:1px solid var(--line2);padding:8px 10px;color:var(--fg);font:inherit;margin-bottom:6px}
+.yt-find:focus-visible{outline:1px solid var(--amber)}
+#stops.crowded .sd:not(:hover,:focus-visible,.next) span{visibility:hidden}
+#stops .sd:is(:hover,:focus-visible){z-index:2}
+#stops .sd:is(:hover,:focus-visible) span{background:var(--bg);color:var(--fg)}
+.yt-cues :is(button,a){text-align:left;color:var(--amber);font:400 12px/1.4 var(--font-mono);text-decoration:none;white-space:nowrap}
+.yt-pages{padding:8px 0}
+.yt-pages span{font:400 11px/1.5 var(--font-mono);color:var(--mute)}
+.yt-pages button:disabled{opacity:.45;cursor:default}
+#ytCues{margin-bottom:10px}
+@media(max-width:560px){
+  #compileForm .field input,#compileForm select,#compileForm textarea,#ytLimit{font-size:16px}
+  #transcriptDialog{padding:18px 14px}
+  .yt-stack .yt-row{gap:8px;flex-wrap:wrap}
+  .yt-sections summary{gap:6px}
+  .yt-cues p{padding-inline:4px}
+  #ytReview .yt-heading h3{font-size:18px}
+  #ytLimit{width:7.5em}
+}

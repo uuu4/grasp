@@ -19,11 +19,12 @@ var GRASP_TOKEN = (function () {
   var m = document.querySelector('meta[name="grasp-token"]');
   return m ? m.getAttribute('content') || '' : '';
 })();
-function api(path, body) {
+function api(path, body, signal) {
   var headers = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (GRASP_TOKEN && body !== undefined) headers['X-Grasp-Token'] = GRASP_TOKEN;
   var opt = body === undefined ? {} : { method: 'POST', headers: headers, body: JSON.stringify(body) };
+  if (signal) opt.signal = signal;
   return fetch(path, opt).then(function (r) {
     return r.json().catch(function () { return null; }).then(function (d) {
       if (!r.ok) throw new Error((d && d.error) || ('Error ' + r.status));
@@ -188,7 +189,7 @@ function attachMathPreview(ta) {
 window.addEventListener('load', function () { setTimeout(flushMath, 50); });
 
 /* ---------- durum ---------- */
-var L = null, S = null, lessons = [], samples = [];
+var L = null, S = null, lessons = [], samples = [], courses = [], playlistParents = new Map();
 var browsingSamples = qs.get('library') === 'samples';
 var ICONS = {
   lock: '<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><rect x="3" y="6.2" width="8" height="5.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M4.8 6.2V4.5a2.2 2.2 0 0 1 4.4 0v1.7" fill="none" stroke="currentColor" stroke-width="1.35"/></svg>',
@@ -199,6 +200,28 @@ var ICONS = {
 var modalTriggerEl = null, qTriggerEl = null, cfgTriggerEl = null;
 var cfgState = { provider: 'auto', configured_provider: 'auto', model: '', configured: true, can_edit_config: false, has_key: false, base_url: '', ollama_host: 'http://127.0.0.1:11434' };
 var view = 'library';
+var courseUI = GraspCourses({
+  $: $, api: api, esc: esc, fmt: fmt, configured: function () { return cfgState.configured; },
+  previewVideo: function (course, item, trigger) {
+    openCreateModal('yt', trigger);
+    if ($('ytJobProg').hidden && $('roomJobProg').hidden) videoUI.openItem(course, item);
+  },
+  connect: openConfigModal, runCompileJob: runCompileJob, toast: toast
+});
+var videoUI = GraspVideo({
+  $: $, api: api, fmt: fmt, configured: function () { return cfgState.configured; },
+  runCompileJob: runCompileJob,
+  openLesson: function (lesson, playlistId) {
+    if (playlistId) return location.assign('/?lesson=' + encodeURIComponent(lesson.id) + '&playlist=' + encodeURIComponent(playlistId));
+    closeCreateModal();
+    api('/api/lessons').then(updateIndex, function () {}).then(function () { setLesson(lesson); });
+  },
+  replay: function (time) {
+    if (!playerReady) return toast('Wait for the video to load');
+    seekAbs(time);
+    if (!pauseOpen) player.playVideo();
+  }
+});
 var activeRoomId = null, selectedBurnedId = null, roomBusy = false, roomVisKind = null, roomVisSpec = null, roomAnimSrc = null, roomVisMode = 'anim';
 var gateCollapsed = false;
 try { gateCollapsed = localStorage.getItem('grasp.gateCollapsed') === '1'; } catch (e) { /* yok */ }
@@ -272,11 +295,11 @@ function nextStop() {
   return stops().filter(function (s) { return !p[s.id]; })[0] || null;
 }
 function allPassed() { return !nextStop(); }
+function contentStart() { return (L && L.content_start_sec) || 0; }
 function contentEnd() { return (L && (L.content_end_sec || L.duration_sec)) || 0; }
-function duration() {
-  var d = (L && L.duration_sec) || 0;
-  if (!d && player && player.getDuration) d = player.getDuration() || 0;
-  return d || 1;
+function timelinePercent(time) {
+  var end = contentEnd() || (player && player.getDuration && player.getDuration()) || 1;
+  return Math.max(0, Math.min(100, (time - contentStart()) / Math.max(1, end - contentStart()) * 100));
 }
 function bossUnlocked() {
   if (PREVIEW === 'boss' || PREVIEW === 'vault') return true;
@@ -309,14 +332,15 @@ function loadConfig() {
   }).catch(function () { return cfgState; });
 }
 function renderConfigBadge() {
-  var dot = $('menuCfgDot'), lbl = $('menuCfgLbl'), ban = $('createCfgBanner');
+  var dot = $('menuCfgDot'), lbl = $('menuCfgLbl');
   if (dot) dot.classList.toggle('ok', !!cfgState.configured);
   if (lbl) {
     lbl.textContent = cfgState.configured
       ? ('LLM · ' + cfgState.provider + (cfgState.model ? (' (' + cfgState.model + ')') : ''))
       : 'LLM · Not configured';
   }
-  if (ban) ban.hidden = !!cfgState.configured;
+  courseUI.syncConfig();
+  videoUI.providerChanged();
   var manimOk = !!(cfgState.manim_enabled && cfgState.manim_available && cfgState.can_edit_config);
   if ($('roomManimWrap')) {
     $('roomManimWrap').hidden = !manimOk;
@@ -329,8 +353,21 @@ function renderConfigBadge() {
 function updateIndex(data) {
   lessons = data.lessons || [];
   samples = data.samples || [];
+  courses = data.courses || [];
+  playlistParents.clear();
+  courses.forEach(function (course) {
+    if (course.document_type !== 'playlist') return;
+    course.chapters.forEach(function (item) {
+      if (!item.ready) return;
+      if (!playlistParents.has(item.lesson_id)) playlistParents.set(item.lesson_id, []);
+      playlistParents.get(item.lesson_id).push(course.id);
+    });
+  });
 }
-function libraryItems() { return browsingSamples ? samples : lessons; }
+function myItems() {
+  return courses.concat(lessons.filter(function (item) { return !item.course_id && !playlistParents.has(item.id); }));
+}
+function libraryItems() { return browsingSamples ? samples : myItems(); }
 function lastLessonKey() { return browsingSamples ? 'grasp.sample' : 'grasp.lesson'; }
 function activeRoom() {
   if (!L || L.mode !== 'rooms' || !L.rooms || !L.rooms.length) return null;
@@ -352,10 +389,19 @@ function init() {
     if (PREVIEW === 'empty') {
       browsingSamples = false;
       lessons = [];
+      courses = [];
     }
     renderMenu();
     if (PREVIEW === 'empty') return showLibrary();
     var id = qs.get('lesson');
+    if (!id && qs.has('course')) {
+      var course = courses.find(function (item) { return item.id === qs.get('course'); });
+      if (course) {
+        view = 'course';
+        return courseUI.show(course);
+      }
+      toast('Course not found.');
+    }
     var available = lessons.concat(samples);
     if (!available.some(function (l) { return l.id === id; })) {
       id = PREVIEW && available.length ? available[0].id : null;
@@ -370,12 +416,13 @@ function init() {
 }
 window.addEventListener('pageshow', function (e) {
   // A cached library may predate progress made in the lesson we just left.
-  if (e.persisted && view === 'library') init();
+  if (e.persisted && (view === 'library' || view === 'course')) init();
 });
 function showLibrary() {
+  view = 'library';
+  $('vCourse').hidden = $('libraryLink').hidden = true;
   if (browsingSamples && !samples.length) browsingSamples = false;
   $('vLibrary').hidden = false;
-  $('libraryReview').hidden = false;
   renderLibrary();
 }
 function renderLibrary() {
@@ -384,7 +431,8 @@ function renderLibrary() {
   $('mineLink').setAttribute('aria-current', browsingSamples ? 'false' : 'page');
   $('samplesLink').setAttribute('aria-current', browsingSamples ? 'page' : 'false');
   $('samplesLink').hidden = !samples.length;
-  $('mineCount').textContent = lessons.length;
+  $('mineCount').textContent = myItems().length;
+  $('libraryReview').hidden = empty || (!browsingSamples && !lessons.length);
   $('sampleCount').textContent = samples.length;
   $('vEmpty').hidden = !empty;
   $('sampleHint').hidden = !empty || !samples.length;
@@ -405,6 +453,7 @@ function renderLibrary() {
     : browsingSamples ? 'Try a lesson here. Your progress stays in the sample library.' : mastered + ' of ' + count + ' mastered';
   $('clearSearch').hidden = count > 0;
   matches.forEach(function (l) {
+    var course = l.mode === 'course';
     var rooms = l.mode === 'rooms';
     var done = (rooms ? l.rooms_cleared : l.stops_passed) || 0;
     var total = (rooms ? l.rooms_total : l.stops_total) || 0;
@@ -413,9 +462,17 @@ function renderLibrary() {
     var progress = l.boss_defeated ? 'Mastered' : done + '/' + total + (rooms ? ' rooms' : ' stops');
     var cover = esc(l.subject || 'general');
     var subject = l.title.includes(' · ') ? l.title.split(' · ')[0] : cover;
+    if (course) {
+      done = l.completed;
+      total = l.chapters.length;
+      action = 'View course';
+      var playlist = l.document_type === 'playlist';
+      subject = playlist ? 'YouTube · Course' : 'Course · ' + l.page_count + (l.page_count === 1 ? ' page' : ' pages');
+      progress = done + '/' + total + (playlist ? (total === 1 ? ' video' : ' videos') : (total === 1 ? ' chapter' : ' chapters'));
+    }
     var card = document.createElement('a');
     card.className = 'lesson-card';
-    card.href = '/?lesson=' + encodeURIComponent(l.id);
+    card.href = (course ? '/?course=' : '/?lesson=') + encodeURIComponent(l.id);
     card.innerHTML =
       '<div class="lesson-art" data-cover="' + cover + '">' +
         '<svg aria-hidden="true"><use href="/static/covers.svg#' + cover + '"/></svg>' +
@@ -454,16 +511,23 @@ function normalizeState(st) {
 function setLesson(d) {
   if (!PREVIEW && qs.get('lesson') !== d.id) {
     qs.set('lesson', d.id);
+    qs.delete('course');
     qs.delete('library');
     qs.delete('room');
     history.replaceState(null, '', '?' + qs);
   }
   L = d; S = d.state = normalizeState(d.state);
   browsingSamples = samples.some(function (l) { return l.id === d.id; });
-  $('libraryLink').href = browsingSamples ? '/?library=samples' : '/';
-  $('vLibrary').hidden = $('libraryReview').hidden = true;
+  var parentCourse = d.course_chapter && d.course_chapter.course_id;
+  var playlistIds = playlistParents.get(d.id) || [];
+  if (playlistIds.length) parentCourse = playlistIds.includes(qs.get('playlist')) ? qs.get('playlist') : playlistIds[0];
+  $('libraryLink').href = parentCourse ? '/?course=' + encodeURIComponent(parentCourse) : browsingSamples ? '/?library=samples' : '/';
+  $('libraryLabel').textContent = parentCourse ? 'Course' : 'Library';
+  $('libraryLink').title = parentCourse ? 'Back to course' : 'Back to library';
+  $('libraryLink').setAttribute('aria-label', $('libraryLink').title);
+  $('vCourse').hidden = $('vLibrary').hidden = $('libraryReview').hidden = true;
   $('libraryLink').hidden = false;
-  try { localStorage.setItem(lastLessonKey(), d.id); } catch (e) { /* yok */ }
+  try { localStorage.setItem(lastLessonKey(), parentCourse || d.id); } catch (e) { /* yok */ }
   $('vEmpty').hidden = true;
   $('lessonName').textContent = d.short_name || d.title || '';
   $('lessonSep').hidden = !$('lessonName').textContent;
@@ -486,8 +550,9 @@ function setLesson(d) {
     activeRoomId = (targetRm && targetRm.id) || (fur && fur.id) || null;
   } else {
     activeRoomId = null;
+    $('transcriptGroup').hidden = !d.has_transcript;
     buildStops();
-    updateTimeline(0);
+    updateTimeline(resumeSec());
     renderCount();
   }
   renderQCount();
@@ -505,12 +570,17 @@ function renderMenu() {
   var ul = $('lessonList');
   ul.textContent = '';
   $('menuHeading').textContent = browsingSamples ? 'Sample library' : 'My lessons';
-  libraryItems().forEach(function (l) {
+  var items = libraryItems();
+  if (L && L.course_chapter) items = [L].concat(items);
+  if (L && playlistParents.has(L.id)) items = lessons.filter(function (item) { return item.id === L.id; }).concat(items);
+  items.forEach(function (l) {
     var li = document.createElement('li');
     var b = document.createElement('button');
     b.type = 'button';
     b.className = 'menu-item' + (L && l.id === L.id ? ' on' : '');
     var badge = l.boss_defeated ? 'mastered'
+      : l.mode === 'course' ? l.completed + '/' + l.chapters.length + (l.document_type === 'playlist' ? ' videos' : ' chapters')
+      : l.course_chapter ? 'Chapter ' + l.course_chapter.number
       : l.mode === 'rooms' ? ((l.rooms_cleared || 0) + '/' + (l.rooms_total || 0) + ' rooms')
       : (l.stops_passed + '/' + l.stops_total);
     var gapHtml = '';
@@ -521,6 +591,11 @@ function renderMenu() {
     b.innerHTML = '<span class="mi-left"><span class="mi-name">' + esc(l.short_name || l.title) + '</span>' + gapHtml + '</span><small>' + esc(badge) + '</small>';
     b.onclick = function () { closeMenu(); if (!L || l.id !== L.id) openLesson(l.id); };
     li.appendChild(b);
+    if (l.mode === 'course') {
+      b.onclick = function () { location.assign('/?course=' + encodeURIComponent(l.id)); };
+      ul.appendChild(li);
+      return;
+    }
 
     var acts = document.createElement('div');
     acts.className = 'menu-acts';
@@ -576,8 +651,8 @@ function renderMenu() {
         updateIndex(res);
         renderMenu();
         toast('Lesson deleted');
-        if (L && L.id === l.id) location.replace('/');
-        else if (!L) showLibrary();
+        if (L && L.id === l.id) location.replace(L.course_chapter ? '/?course=' + L.course_chapter.course_id : '/');
+        else if (view === 'library') showLibrary();
       }).catch(function (err) { toast(err.message); });
     };
     if (!browsingSamples) acts.appendChild(delBtn);
@@ -685,29 +760,39 @@ function rateReview(rating) {
 $('reviewAgain').onclick = function () { rateReview('again'); };
 $('reviewRemembered').onclick = function () { rateReview('remembered'); };
 
-var roomPendingFile = { name: '', text: '', pdf_b64: '' };
+var roomPendingFile = { name: '', text: '', suggestedTitle: '' };
 function resetRoomFile() {
-  roomPendingFile = { name: '', text: '', pdf_b64: '' };
+  if ($('roomTopic').value === roomPendingFile.suggestedTitle) $('roomTopic').value = '';
+  roomPendingFile = { name: '', text: '', suggestedTitle: '' };
+  courseUI.reset();
   if ($('roomFile')) $('roomFile').value = '';
   if ($('roomFileLbl')) $('roomFileLbl').textContent = 'Attach PDF, Markdown, or text';
   if ($('roomFileClear')) $('roomFileClear').hidden = true;
 }
 function handleRoomFile(f) {
-  if (!f) { resetRoomFile(); return; }
+  if (!f || !$('roomJobProg').hidden) return;
+  resetRoomFile();
+  if ($('createModal').hidden) openCreateModal('room', $('emptyFileBtn'));
   var isPdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
+  var current = roomPendingFile;
+  current.name = f.name;
   $('roomFileLbl').textContent = f.name;
   if ($('roomFileClear')) $('roomFileClear').hidden = false;
-  if (!$('roomTopic').value.trim()) {
-    $('roomTopic').value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+  if (isPdf || !$('roomTopic').value.trim()) {
+    current.suggestedTitle = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+    $('roomTopic').value = current.suggestedTitle;
   }
-  var fr = new FileReader();
-  if (isPdf) {
-    fr.onload = function () { roomPendingFile = { name: f.name, text: '', pdf_b64: String(fr.result || '') }; };
-    fr.readAsDataURL(f);
-  } else {
-    fr.onload = function () { roomPendingFile = { name: f.name, text: String(fr.result || ''), pdf_b64: '' }; };
-    fr.readAsText(f);
-  }
+  if (isPdf) return courseUI.inspect(f);
+  $('roomCompileGo').disabled = true;
+  f.text().then(function (text) {
+    if (current !== roomPendingFile) return;
+    current.text = text;
+    $('roomCompileGo').disabled = false;
+  }).catch(function () {
+    if (current !== roomPendingFile) return;
+    resetRoomFile();
+    $('roomCompileNote').textContent = 'Could not read this file.';
+  });
 }
 function setCreateTab(which) {
   var tab = (which === 'yt' || which === 'import') ? which : 'room';
@@ -718,14 +803,19 @@ function setCreateTab(which) {
   $('roomCompileForm').hidden = tab !== 'room';
   $('compileForm').hidden = tab !== 'yt';
   if ($('importForm')) $('importForm').hidden = tab !== 'import';
-  if ($('createCfgBanner')) $('createCfgBanner').hidden = !!cfgState.configured || tab === 'import';
+  courseUI.syncConfig();
+  videoUI.syncConfig();
   setTimeout(function () {
-    var target = tab === 'room' ? $('roomTopic') : tab === 'yt' ? $('compileUrl') : $('importGo');
+    var target = tab === 'room' ? $('roomTopic') : tab === 'yt' ?
+      (!$('playlistReview').hidden ? $('playlistName') : $('ytSource').hidden ? $('ytName') : $('compileUrl')) : $('importGo');
     if (target && !target.disabled) target.focus();
   }, 20);
 }
 function openCreateModal(which, triggerEl) {
   closeMenu();
+  if (!$('roomJobProg').hidden) which = 'room';
+  if (!$('ytJobProg').hidden) which = 'yt';
+  if (which !== 'room' && courseUI.active() && $('roomJobProg').hidden) resetRoomFile();
   modalTriggerEl = triggerEl || document.activeElement;
   openSurface($('createModal'));
   setCreateTab(which || 'room');
@@ -743,11 +833,15 @@ if ($('openCreateBtn')) $('openCreateBtn').onclick = function () { openCreateMod
 if ($('topNewBtn')) $('topNewBtn').onclick = function (e) { e.stopPropagation(); openCreateModal('room', this); };
 $('firstTopic').onsubmit = function (e) {
   e.preventDefault();
+  if (courseUI.active() && $('roomJobProg').hidden) resetRoomFile();
   var topic = $('firstTopicInput').value.trim();
   if (topic) $('roomTopic').value = topic;
   openCreateModal('room', $('firstTopicInput'));
 };
-$('emptyFileBtn').onclick = function () { openCreateModal('room', this); };
+$('emptyFileBtn').onclick = function () {
+  if (!$('roomJobProg').hidden || !$('ytJobProg').hidden) return openCreateModal('room', this);
+  $('roomFile').click();
+};
 $('emptyImportBtn').onclick = function () { openCreateModal('import', this); };
 if ($('emptyYtBtn')) $('emptyYtBtn').onclick = function (e) { e.stopPropagation(); openCreateModal('yt', this); };
 if ($('createClose')) $('createClose').onclick = closeCreateModal;
@@ -755,7 +849,12 @@ if ($('createBackdrop')) $('createBackdrop').onclick = closeCreateModal;
 if ($('tabRoom')) $('tabRoom').onclick = function () { setCreateTab('room'); };
 if ($('tabYt')) $('tabYt').onclick = function () { setCreateTab('yt'); };
 if ($('tabImport')) $('tabImport').onclick = function () { setCreateTab('import'); };
-if ($('createCfgBtn')) $('createCfgBtn').onclick = function () { closeCreateModal(); openConfigModal($('brandBtn')); };
+var returnToDraft = null;
+if ($('createCfgBtn')) $('createCfgBtn').onclick = function () {
+  returnToDraft = {tab: $('createTabs').dataset.active, trigger: modalTriggerEl};
+  closeCreateModal();
+  openConfigModal($('brandBtn'));
+};
 
 /* ---------- LLM Config Modal (C) ---------- */
 function syncConfigFields() {
@@ -798,6 +897,11 @@ function closeConfigModal() {
   closeSurface($('configModal'), 240);
   var back = cfgTriggerEl;
   cfgTriggerEl = null;
+  if (returnToDraft) {
+    openCreateModal(returnToDraft.tab, returnToDraft.trigger);
+    returnToDraft = null;
+    return;
+  }
   if (back && typeof back.focus === 'function') {
     requestAnimationFrame(function () { try { back.focus(); } catch (e) { /* yok */ } });
   }
@@ -913,70 +1017,72 @@ if ($('importForm')) $('importForm').onsubmit = function (e) {
 };
 
 /* ---------- Background Compile Job Polling & Cancel (G-lite) ---------- */
-var activeJob = { id: null, timer: null };
-function stopJobPoll() {
-  if (activeJob.timer) { clearInterval(activeJob.timer); activeJob.timer = null; }
-  activeJob.id = null;
-}
 function runCompileJob(endpoint, payload, ui, onDone) {
-  stopJobPoll();
   var goBtn = $(ui.go), prog = $(ui.prog), stageEl = $(ui.stage), timeEl = $(ui.time), barEl = $(ui.bar), stepEl = $(ui.step), cancelBtn = $(ui.cancel), noteEl = $(ui.note);
   goBtn.disabled = true;
+  $('createTabs').inert = true;
   noteEl.className = 'note'; noteEl.textContent = '';
   prog.hidden = false;
   stageEl.textContent = 'Starting job...';
   timeEl.textContent = '0:00';
   barEl.style.transform = 'scaleX(0.08)';
-  cancelBtn.disabled = false;
+  cancelBtn.disabled = true;
+  function finishJob() {
+    $('createTabs').inert = false;
+    prog.hidden = true;
+    goBtn.disabled = false;
+    if (ui.finished) ui.finished();
+  }
 
   api(endpoint, payload).then(function (startRes) {
     var jid = startRes.job_id;
-    activeJob.id = jid;
+    cancelBtn.disabled = false;
     cancelBtn.onclick = function () {
       cancelBtn.disabled = true;
       stageEl.textContent = 'Cancelling...';
       api('/api/jobs/' + encodeURIComponent(jid) + '/cancel', {}).catch(function () {});
     };
-    activeJob.timer = setInterval(function () {
+    function poll() {
       api('/api/jobs/' + encodeURIComponent(jid)).then(function (st) {
         var total = (st.stages && st.stages.length) || 3;
         var idx = Math.min(total, st.stage_idx || 0);
-        stageEl.textContent = st.stage || 'Working...';
+        stageEl.textContent = (st.stage || 'Working...') +
+          (st.status === 'running' && idx === 1 && st.idle_sec >= 12 ? ' · Last update ' + fmt(st.idle_sec) + ' ago' : '');
         timeEl.textContent = fmt(st.elapsed_sec || 0);
         stepEl.textContent = 'STEP ' + Math.min(total, idx + 1) + '/' + total;
         var frac = st.status === 'done' ? 1 : Math.min(0.92, (idx + 0.35) / total);
         barEl.style.transform = 'scaleX(' + frac.toFixed(3) + ')';
 
         if (st.status === 'done' && st.lesson) {
-          stopJobPoll();
-          prog.hidden = true;
-          goBtn.disabled = false;
+          finishJob();
           onDone(st.lesson);
         } else if (st.status === 'cancelled' || st.status === 'error') {
-          stopJobPoll();
-          prog.hidden = true;
-          goBtn.disabled = false;
+          finishJob();
           noteEl.textContent = st.error || (st.status === 'cancelled' ? 'Compilation cancelled.' : 'Compilation failed.');
+        } else {
+          setTimeout(poll, 550);
         }
       }).catch(function (err) {
-        stopJobPoll();
-        prog.hidden = true;
-        goBtn.disabled = false;
+        finishJob();
         noteEl.textContent = err.message;
       });
-    }, 550);
+    }
+    setTimeout(poll, 550);
   }).catch(function (err) {
-    prog.hidden = true;
-    goBtn.disabled = false;
+    finishJob();
     noteEl.textContent = err.message;
   });
 }
 if ($('roomCountSeg')) {
   [].forEach.call($('roomCountSeg').children, function (b, idx) {
     b.onclick = function () {
-      [].forEach.call($('roomCountSeg').children, function (x) { x.classList.toggle('on', x === b); });
+      [].forEach.call($('roomCountSeg').children, function (x) {
+        x.classList.toggle('on', x === b);
+        x.setAttribute('aria-pressed', String(x === b));
+      });
       $('roomCountSeg').setAttribute('data-idx', String(idx));
       $('roomCount').value = b.dataset.n || '4';
+      courseUI.refresh();
     };
   });
 }
@@ -996,6 +1102,9 @@ if ($('roomFileDrop')) {
 if ($('roomCompileForm')) $('roomCompileForm').onsubmit = function (e) {
   e.preventDefault();
   var topic = $('roomTopic').value.trim();
+  var numRooms = parseInt($('roomCount').value, 10) || 4;
+  if ($('roomCompileGo').disabled) return;
+  if (courseUI.active()) return courseUI.submit(topic, numRooms, compileRoom);
   var pasted = $('roomSource').value.trim();
   var srcText = [pasted, roomPendingFile.text].filter(Boolean).join('\n\n');
   if (!topic && !roomPendingFile.name) {
@@ -1003,40 +1112,36 @@ if ($('roomCompileForm')) $('roomCompileForm').onsubmit = function (e) {
     $('roomTopic').focus();
     return;
   }
-  runCompileJob('/api/jobs/compile-rooms', {
+  compileRoom({
     topic: topic,
     source_text: srcText,
     source_name: roomPendingFile.name,
-    source_pdf_b64: roomPendingFile.pdf_b64,
-    num_rooms: parseInt($('roomCount').value, 10) || 4,
+    num_rooms: numRooms,
     generate_manim: !!($('roomGenManim') && !$('roomManimWrap').hidden && $('roomGenManim').checked)
-  }, {
+  });
+};
+function compileRoom(payload, endpoint) {
+  $('roomFileClear').disabled = true;
+  $('pdfReview').inert = true;
+  $('roomTopic').readOnly = true;
+  $('roomCountSeg').inert = true;
+  runCompileJob(endpoint || '/api/jobs/compile-rooms', payload, {
     go: 'roomCompileGo', prog: 'roomJobProg', stage: 'roomJobStage',
     time: 'roomJobTime', bar: 'roomJobBar', step: 'roomJobStep',
-    cancel: 'roomJobCancel', note: 'roomCompileNote'
+    cancel: 'roomJobCancel', note: 'roomCompileNote',
+    finished: function () {
+      $('roomFileClear').disabled = false;
+      $('pdfReview').inert = false;
+      $('roomTopic').readOnly = false;
+      $('roomCountSeg').inert = false;
+    }
   }, function (d) {
     $('roomTopic').value = ''; $('roomSource').value = ''; resetRoomFile();
     closeCreateModal();
     api('/api/lessons').then(updateIndex, function () { }).then(function () { setLesson(d); });
-    toast('Room lesson compiled');
+    toast('Lesson created');
   });
-};
-$('compileForm').onsubmit = function (e) {
-  e.preventDefault();
-  var url = $('compileUrl').value.trim();
-  if (!url) { $('compileNote').textContent = 'Paste a YouTube lecture URL.'; $('compileUrl').focus(); return; }
-  runCompileJob('/api/jobs/compile-youtube', { url: url }, {
-    go: 'compileGo', prog: 'ytJobProg', stage: 'ytJobStage',
-    time: 'ytJobTime', bar: 'ytJobBar', step: 'ytJobStep',
-    cancel: 'ytJobCancel', note: 'compileNote'
-  }, function (d) {
-    $('compileUrl').value = '';
-    closeCreateModal();
-    api('/api/lessons').then(updateIndex, function () { }).then(function () { setLesson(d); });
-    toast('YouTube lecture compiled');
-  });
-};
-
+}
 /* ---------- görünüm ---------- */
 function updateReadProgress() {
   var bar = $('readProgBar');
@@ -1108,7 +1213,8 @@ function resumeSec() {
   var t = (S && S.max_watched_sec) || 0;
   if (PREVIEW === 'pause' && ns) t = Math.max(0, ns.time_sec - 1);
   if (ns) t = Math.min(t, ns.time_sec);
-  return t < 5 ? 0 : t;
+  if (contentEnd() && t >= contentEnd() - 1 && !ns) return contentStart();
+  return Math.max(contentStart(), t < 5 ? 0 : t);
 }
 function mountPlayer() {
   playerReady = false;
@@ -1116,7 +1222,7 @@ function mountPlayer() {
   loadYT(function () {
     var start = resumeSec();
     if (player && player.cueVideoById) {
-      player.cueVideoById({ videoId: L.video_id, startSeconds: start });
+      player.cueVideoById({ videoId: L.video_id, startSeconds: start, endSeconds: contentEnd() || undefined });
       onReady(true);
       return;
     }
@@ -1124,7 +1230,7 @@ function mountPlayer() {
     if (!target) return;
     player = new window.YT.Player('player', {
       videoId: L.video_id,
-      playerVars: { controls: 0, disablekb: 1, modestbranding: 1, rel: 0, enablejsapi: 1, playsinline: 1, fs: 0, iv_load_policy: 3, start: Math.floor(start), origin: location.origin },
+      playerVars: { controls: 0, disablekb: 1, modestbranding: 1, rel: 0, enablejsapi: 1, playsinline: 1, fs: 0, iv_load_policy: 3, start: Math.floor(start), end: contentEnd() || undefined, origin: location.origin },
       events: { onReady: function () { onReady(false); }, onStateChange: onState, onError: function () { setCover('This video cannot be played.', false); } }
     });
   });
@@ -1151,6 +1257,11 @@ function pstate() { try { return player.getPlayerState(); } catch (e) { return -
 function tick() {
   if (!playerReady || view !== 'watch' || !player || !player.getCurrentTime) return;
   var ct = player.getCurrentTime() || 0;
+  if (ct < contentStart()) {
+    if (pstate() === 1 && ct < contentStart() - 0.5) player.seekTo(contentStart(), true);
+    ct = contentStart();
+  }
+  if (contentEnd()) ct = Math.min(ct, contentEnd());
   cur = ct;
   updateTimeline(ct);
   if (pauseOpen) return;
@@ -1158,7 +1269,7 @@ function tick() {
   if (ns && ct >= ns.time_sec) { hitStop(ns); return; }
   if (!ns) {
     var end = contentEnd();
-    if (end && ct >= end - 1 && pstate() === 1) { finishVideo(); return; }
+    if (end && ct >= end && pstate() === 1) { finishVideo(); return; }
   }
   if (pstate() === 1 && Date.now() - lastPost > 5000) postProgress(false);
 }
@@ -1173,6 +1284,7 @@ function hitStop(ns) {
 }
 function finishVideo() {
   try { player.pauseVideo(); } catch (e) { /* yok */ }
+  if (contentEnd()) { cur = contentEnd(); updateTimeline(cur); }
   if (S.video_completed || finishing) return;
   finishing = true;
   S.video_completed = true;
@@ -1183,8 +1295,9 @@ function finishVideo() {
 function postProgress(ended) {
   lastPost = Date.now();
   if (L.id === 'demo') return;
-  api('/api/lessons/' + L.id + '/progress', { time_sec: Math.floor(cur), ended: !!ended }).then(function (d) {
-    if (d && d.state) {
+  var lessonId = L.id;
+  return api('/api/lessons/' + lessonId + '/progress', { time_sec: Math.floor(cur), ended: !!ended }).then(function (d) {
+    if (L && L.id === lessonId && d && d.state) {
       S.max_watched_sec = d.state.max_watched_sec;
       if (d.state.video_completed) S.video_completed = true;
       updateBoss();
@@ -1198,11 +1311,12 @@ function togglePlay() {
   var ns = nextStop();
   if (pstate() === 1) { player.pauseVideo(); return; }
   if (ns && cur >= ns.time_sec) { hitStop(ns); return; }
+  if (!ns && contentEnd() && cur >= contentEnd() - 0.1) seekAbs(contentStart());
   player.playVideo();
 }
 function seekAbs(t) {
   if (!playerReady || pauseOpen) return;
-  t = Math.max(0, t);
+  t = Math.max(contentStart(), t);
   var ns = nextStop();
   if (ns && t >= ns.time_sec) {
     player.seekTo(ns.time_sec, true);
@@ -1211,8 +1325,8 @@ function seekAbs(t) {
     return;
   }
   var end = contentEnd();
-  if (!ns && end && t >= end - 1) {
-    player.seekTo(Math.max(0, end - 1), true);
+  if (!ns && end && t >= end) {
+    player.seekTo(Math.max(contentStart(), end - 1), true);
     cur = end - 1;
     finishVideo();
     return;
@@ -1228,6 +1342,11 @@ function seekBy(d) {
 $('shield').onclick = togglePlay;
 $('shield').ondblclick = function () { toggleFS(); };
 $('playBtn').onclick = togglePlay;
+$('openTranscript').onclick = function () {
+  if (pauseOpen || !L || !L.has_transcript) return;
+  if (playerReady) player.pauseVideo();
+  videoUI.review(L.id, playerReady ? postProgress(false) : null);
+};
 $('backBtn15').onclick = function () { seekBy(-15); };
 $('fwdBtn15').onclick = function () { seekBy(15); };
 $('rateBtn').onclick = function () {
@@ -1249,7 +1368,8 @@ function buildStops() {
     b.type = 'button';
     b.className = 'sd';
     b.dataset.id = s.id;
-    b.style.left = Math.min(100, (s.time_sec / duration()) * 100) + '%';
+    b.setAttribute('aria-label', 'Prediction at ' + fmt(s.time_sec));
+    b.style.left = timelinePercent(s.time_sec) + '%';
     b.innerHTML = '<i></i><span>' + esc(s.time_label || fmt(s.time_sec)) + '</span>';
     b.onclick = function (e) {
       e.stopPropagation();
@@ -1260,12 +1380,21 @@ function buildStops() {
     };
     box.appendChild(b);
   });
+  updateStopLabels();
 }
+function updateStopLabels() {
+  if (!L || isRoomMode()) return;
+  var trackWidth = $('track').clientWidth, points = stops();
+  var crowded = points.some(function (s, i) {
+    return i > 0 && (timelinePercent(s.time_sec) - timelinePercent(points[i - 1].time_sec)) * trackWidth / 100 < 56;
+  });
+  $('stops').classList.toggle('crowded', crowded);
+}
+if (window.ResizeObserver) new ResizeObserver(updateStopLabels).observe($('track'));
 function updateTimeline(ct) {
   if (!L) return;
-  var d = duration();
-  $('fill').style.width = Math.min(100, (ct / d) * 100) + '%';
-  $('timeTxt').textContent = fmt(ct) + ' / ' + fmt(d);
+  $('fill').style.width = timelinePercent(ct) + '%';
+  $('timeTxt').textContent = fmt(Math.max(contentStart(), ct)) + ' / ' + fmt(contentEnd());
   var ns = nextStop();
   [].forEach.call($('stops').children, function (b) {
     var cls = 'sd';
@@ -1685,6 +1814,7 @@ function renderRooms() {
   ['rmProse', 'rmTitle', 'rmRef', 'rmVisTitle', 'schGrid', 'rmStageFlow', 'rmSliderLab'].forEach(function (id) { if ($(id)) $(id).lang = contentLang; });
 
   var blinded = !!(rp.active_question && !isCleared);
+  courseUI.evidence(blinded ? [] : room.source_evidence);
   if (blinded) gateCollapsed = false;
   $('rmRead').classList.toggle('blinded', blinded);
   $('rmBlind').hidden = !blinded;
@@ -4388,7 +4518,7 @@ if ($('selPark')) $('selPark').onclick = function (e) {
 
 /* ---------- klavye ---------- */
 document.addEventListener('keydown', function (e) {
-  if (reviewDialog.open) return;
+  if (reviewDialog.open || $('transcriptDialog').open) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'Escape') {
     hideSelPark();
@@ -4415,7 +4545,7 @@ document.addEventListener('keydown', function (e) {
   else if (k === 'ArrowRight') { e.preventDefault(); seekBy(15); }
 });
 document.addEventListener('keyup', function (e) {
-  if (reviewDialog.open) return;
+  if (reviewDialog.open || $('transcriptDialog').open) return;
   if (e.key === ' ' && view === 'watch' && !/textarea|input/i.test((e.target.tagName || ''))) e.preventDefault();
 });
 window.addEventListener('beforeunload', function () {

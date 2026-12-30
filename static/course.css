@@ -1,0 +1,142 @@
+/* Choose a source */
+.source-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:6px}
+.first-topic{margin:0;background:transparent;border:0;border-bottom:1px solid var(--line2);padding:0}
+.first-topic input{height:46px;padding:0}
+#emptyRoomBtn{padding:8px 4px 8px 12px}
+#emptyRoomBtn span,#sampleHint span{color:var(--amber)}
+#sampleHint{font-size:14px;color:var(--fg-soft);text-decoration:none}
+#sampleHint:hover,#emptyRoomBtn:hover{text-decoration:underline;text-underline-offset:4px}
+#roomCompileForm,.mform-split,.mfile,.modal-card,.field,.pdf-grid>*{min-width:0}
+.mfile:focus-within{outline:2px solid var(--amber);outline-offset:2px}
+#roomCompileNote:empty,#chapterNote:empty{display:none}
+
+/* Local PDF review */
+.pdf-active .modal-card{width:min(630px,100%);gap:16px;grid-template-columns:minmax(0,1fr)}
+.pdf-active .mform{gap:16px;grid-template-columns:minmax(0,1fr)}
+.pdf-active .mfile{border-style:solid;background:var(--soft);padding:8px 12px}
+.pdf-active .mfile svg{color:var(--amber);flex-shrink:0}
+.pdf-active .mfile-clr{flex-shrink:0}
+.pdf-active #roomManimWrap{display:none}
+#pdfStatus{margin-top:-9px}
+#pdfReview{display:grid;gap:15px;grid-template-columns:minmax(0,1fr)}
+.pdf-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#pdfAuto{color:var(--amber);margin-left:2px;font-size:10px;letter-spacing:.04em}
+#pdfReview input{width:100%;min-width:0;border:1px solid var(--line2);background:var(--bg);padding:7px 8px;font-size:14px}
+#pdfReview input:focus{outline:none;border-color:var(--fg)}
+#pdfReview input[readonly]{color:var(--mute)}
+.pdf-plan-head,.course-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.pdf-plan-head{padding-bottom:6px;font-size:14px}
+.pdf-plan-head button,#pdfChapters button{font-size:13px;color:var(--amber);padding:4px}
+#pdfChapters button:disabled{color:var(--dim);opacity:.65;cursor:default}
+.pdf-plan-head button:hover,#pdfChapters button:enabled:hover{text-decoration:underline;text-underline-offset:3px}
+#pdfChapters{list-style:none;max-height:clamp(124px,23vh,250px);overflow:auto;scrollbar-width:thin;border-block:1px solid var(--line2)}
+#pdfChapters li{font-size:14px;overflow-wrap:anywhere}
+#pdfChapters summary,#pdfChapters.editing li{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:8px;padding:9px 6px 9px 0}
+#pdfChapters summary{cursor:pointer}
+#pdfChapters summary:hover,#pdfChapters details[open] summary{color:var(--amber)}
+#pdfChapters summary::-webkit-details-marker{display:none}
+#pdfChapters summary .chapter-range::after{content:"+";display:inline-block;width:18px;text-align:right}
+#pdfChapters details[open] .chapter-range::after{content:"−"}
+#pdfChapters details p{margin:0 10px 14px 32px;color:var(--mute);font-size:13px;line-height:1.65}
+#pdfChapters li+li{border-top:1px solid var(--line)}
+#pdfChapters.editing li{grid-template-columns:72px minmax(0,1fr) auto auto;gap:6px}
+.chapter-no,.chapter-range,#courseProgress{font:400 12px/1.6 var(--font-mono);color:var(--mute);white-space:nowrap}
+.chapter-no{color:var(--amber)}
+#pdfHint{font-size:14px;line-height:1.5;color:var(--mute)}
+#pdfHint.pdf-error,#pdfStatus.pdf-error,#chapterNote,#roomCompileNote{color:#ffbc94}
+.pdf-active .mform-foot{background:var(--bg-chamber);padding-top:0}
+.pdf-active .seg-wrap{flex-wrap:wrap}
+
+/* A course stays readable even with hundreds of chapters. */
+.course-inner{max-width:820px;margin:clamp(4px,5vh,62px) auto 0}
+#courseMeta{color:var(--amber);line-height:1.6}
+#courseTitle{font-size:clamp(34px,4vw,58px);letter-spacing:-.042em;line-height:1.08;font-weight:500;margin:14px 0;overflow-wrap:anywhere}
+.course-hint{max-width:61ch;color:var(--mute);font-size:16px}
+#courseConfig{margin-top:22px}
+.course-head{margin:clamp(30px,5vh,54px) 0 10px}
+.course-head h2{font-size:20px;font-weight:500;letter-spacing:-.02em}
+#courseChapters{list-style:none;border-top:1px solid var(--line2)}
+#courseChapters li{border-bottom:1px solid var(--line);display:grid;align-items:center;grid-template-columns:34px minmax(0,1fr) auto;gap:14px;padding:18px 0}
+#courseChapters h3{font-size:18px;font-weight:500;line-height:1.35;letter-spacing:-.015em;overflow-wrap:anywhere;margin-bottom:4px}
+.chapter-actions{display:flex;align-items:center;gap:20px}
+.chapter-actions a,.chapter-actions button{font-size:14px;text-decoration:none;min-height:44px;display:flex;align-items:center;gap:10px;color:var(--fg)}
+.chapter-actions button:not([data-unsaved]){color:var(--mute);font-size:13px}
+.chapter-actions a,.chapter-actions button span{color:var(--amber)}
+.chapter-actions a:hover,.chapter-actions button:hover{color:var(--amber);text-decoration:underline;text-underline-offset:4px}
+.chapter-actions button:disabled,#courseDelete:disabled{opacity:.5;cursor:default}
+#chapterStatus{grid-column:2/-1;scroll-margin-block:22px}
+#chapterNote{overflow-wrap:anywhere}
+#chapterReview{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 16px;align-items:center;padding:18px;background:var(--surface)}
+#chapterReview[aria-busy=true]{opacity:.6}
+#chapterJob,#chapterNote:not(:empty){margin-top:10px}
+.chapter-selection,#chapterUsage{grid-column:1/-1}
+.chapter-selection,.budget-options{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+.chapter-selection label,.budget-options label{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:14px}
+.chapter-selection input,.chapter-selection select,.pdf-budget input[type=number],.pdf-budget select{
+  min-width:0;width:90px;padding:7px 9px;background:var(--bg);border:1px solid var(--line2);color:var(--fg);font-size:14px
+}
+.pdf-budget, .page-review,.rm-sources{font-size:14px;color:var(--fg-soft);min-width:0}
+.pdf-budget{border-block:1px solid var(--line2);padding-block:5px}
+.pdf-budget summary,.page-review summary,.rm-sources summary{cursor:pointer;padding:8px 0;line-height:1.5}
+.pdf-budget>details>summary{display:flex;align-items:center;justify-content:space-between;gap:14px;font-variant-numeric:tabular-nums}
+.pdf-budget>details>summary span+span,.page-review summary,.rm-sources summary{color:var(--amber)}
+.budget-options{padding:6px 0 10px;gap:10px 24px}
+.chapter-selection select,.pdf-budget .budget-options select{width:auto}
+.pdf-budget [data-depth]{color:var(--fg-soft);padding-bottom:6px}
+.job-top .note{overflow-wrap:anywhere;min-width:0;line-height:1.55}
+.job-time{flex-shrink:0}
+.budget-options input[type=checkbox]{width:16px!important;height:16px;accent-color:var(--amber)}
+#pdfReview .budget-options input[type=number],.budget-options input[type=number]{width:108px}
+.pdf-budget p,.page-review p,#chapterScope{color:var(--mute);font-size:13px;line-height:1.5}
+.pdf-budget .budget-warning,.page-review p{color:#ffbc94}
+.budget-warning:empty,.page-review p:empty{display:none}
+.page-review select{width:auto;max-width:100%;margin:4px 0 8px}
+.page-review pre{margin:6px 0;max-height:200px;white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;padding:12px;background:var(--bg);font:14px/1.6 var(--font-sans)}
+.rm-sources{border-top:1px solid var(--line);margin-top:20px}
+.rm-sources blockquote{border-left:2px solid var(--amber);padding:0 16px;margin:10px 0 16px;overflow-wrap:anywhere;color:var(--mute)}
+.rm-sources blockquote p{margin-top:5px;line-height:1.75}
+.rm-sources mark{color:var(--fg);background:rgba(229,168,59,.18)}
+#courseDelete{color:var(--dim);font-size:13px;padding:12px 0;margin-top:28px}
+#courseDelete:enabled:hover{color:var(--red)}
+@media(max-width:620px){
+  .source-actions{gap:8px}
+  .source-actions button{padding:0 14px;flex:auto;letter-spacing:.07em}
+  #createModal{padding:10px;grid-template-columns:minmax(0,1fr)}
+  #createModal .modal-card{max-height:calc(100dvh - 20px)}
+  #createModal .mform-foot{gap:12px}
+  .pdf-active .mform-foot{position:sticky;bottom:-24px;padding:10px 0 14px;z-index:1;border-top:1px solid var(--line)}
+  .pdf-grid{gap:8px}
+  #pdfReview input,#pdfReview select{font-size:16px;padding:9px 6px}
+  #pdfChapters.editing li{grid-template-columns:54px minmax(0,1fr) auto auto;gap:4px}
+  #pdfChapters.editing button{padding:6px 2px}
+  #pdfChapters summary{font-size:13px;gap:5px;grid-template-columns:20px minmax(0,1fr) auto}
+  .pdf-active .seg-wrap{justify-content:space-between;gap:6px}
+  #roomCountLabel{letter-spacing:.07em}
+  #courseChapters li{grid-template-columns:22px minmax(0,1fr);gap:2px 10px;padding:16px 0 8px}
+  #courseChapters .chapter-no{align-self:start;padding-top:2px}
+  .chapter-actions{grid-column:2;justify-self:start}
+  .chapter-actions a{order:-1}
+  #chapterReview{grid-template-columns:minmax(0,1fr);padding:14px 12px;gap:10px}
+  .chapter-selection{gap:10px}
+  .chapter-selection label{flex:1;display:grid;gap:4px}
+  .chapter-selection input,.page-review select{font-size:16px;width:100%}
+  .pdf-budget input[type=number]{font-size:16px;width:108px}
+  #courseChapters h3{font-size:17px}
+  #chapterStatus{grid-column:1/-1}
+  .chapter-range,#courseProgress{font-size:11px}
+}
+@media(max-width:480px){
+  #pdfChapters.editing li{grid-template-columns:54px 1fr auto auto;padding-bottom:2px}
+  #pdfChapters.editing [data-title]{grid-column:2/-1}
+  #pdfChapters.editing [data-split]{grid-column:3}
+  #pdfChapters.editing button{padding:9px 10px}
+  #pdfChapters.editing{max-height:30vh}
+  .pdf-active .mform-foot{position:static;padding:12px 0 0}
+}
+@media(max-width:385px){
+  #pdfReview>.pdf-grid:first-child{grid-template-columns:1fr}
+  #pdfReview>.pdf-grid:first-child .field{grid-template-columns:90px minmax(0,1fr);align-items:center}
+  #pdfReview>.pdf-grid:first-child .field label{line-height:1.45}
+  #pdfAuto{display:block;margin:0}
+  .source-actions button{padding:0 10px;gap:7px;font-size:10.5px}
+}
