@@ -70,14 +70,10 @@
         <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><path d="M8.5 3L4.5 7l4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span id="returnLbl">Back to rooms</span>
       </button>
-      <button class="boss" id="rmBossBtn" type="button" hidden aria-label="Boss locked">
-        <span class="bi" id="rmBossIcon" aria-hidden="true"></span>
-        <span class="bl" id="rmBossLbl">Boss</span>
-      </button>
       <button class="tb-btn qpill" id="rmQBtn" type="button" hidden title="Open Question Park (Q)">
         <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><path d="M2.5 3.2h9a1 1 0 0 1 1 1v5.2a1 1 0 0 1-1 1H6.2L3.5 12v-1.6h-1a1 1 0 0 1-1-1V4.2a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>
-        <span>Q</span>
-        <span class="qbadge" id="rmQCount">0</span>
+        <span>Questions</span>
+        <span class="qbadge" id="rmQCount" hidden></span>
       </button>
       <button class="tb-btn subtle" id="topNewBtn" type="button" title="Create a new Room or YouTube lesson">
         <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
@@ -280,40 +276,35 @@
   <!-- Stage 1R: Roguelike Room Mode -->
   <section class="stage" id="vRooms" aria-label="Room Mode" hidden>
     <div class="room-shell">
-      <nav class="rm-bar" aria-label="Rooms">
-        <div class="rm-steps" id="rmSteps" role="tablist"></div>
-        <button type="button" class="rm-gate-rail" id="rmGateShow" hidden title="Open Gate Exam (G)" aria-label="Open Gate Exam">
-          <span>← Gate Exam</span><kbd class="gkey">G</kbd>
+      <nav class="rm-bar" aria-label="Lesson navigation">
+        <details class="rm-outline" id="rmOutline">
+          <summary title="Show all rooms">
+            <svg viewBox="0 0 18 18" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 4h2m2 0h10M2 9h2m2 0h10M2 14h2m2 0h10"/></svg>
+            <span id="rmPosition"></span>
+            <svg class="rm-chevron" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m2 4 4 4 4-4"/></svg>
+          </summary>
+          <div class="rm-directory">
+            <h2 id="rmLessonTitle"></h2>
+            <ol id="rmRoomList"></ol>
+            <p id="rmBossHint"></p>
+          </div>
+        </details>
+        <div class="rm-steps" id="rmSteps"></div>
+        <button type="button" class="rm-final" id="rmBossBtn">
+          <span class="bi" id="rmBossIcon" aria-hidden="true"></span>
+          <span id="rmBossLbl">Boss</span>
         </button>
       </nav>
-
-      <div class="rm-grid">
-        <article class="rm-read" id="rmRead">
-          <div class="rm-blind" id="rmBlind" hidden>
-            <div class="rm-veil-card">
-              <span class="rm-veil-kicker">
-                <svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><rect x="3" y="6.2" width="8" height="5.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4.8 6.2V4.5a2.2 2.2 0 0 1 4.4 0v1.7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
-                CLOSED BOOK // RECALL ONLY
-              </span>
-              <p class="rm-veil-title">Prove the mechanism from memory.</p>
-              <p class="rm-veil-sub">The monograph reopens the moment your gate answer is evaluated.</p>
-            </div>
-          </div>
-          <div class="rm-read-scroll" id="rmReadScroll">
+      <div class="rm-page">
+        <article class="rm-read" id="rmRead" aria-labelledby="rmTitle">
             <header class="rm-rhead">
-              <div class="rm-meta-line" id="rmMetaLine">
-                <span class="rm-idx" id="rmIdx">/01</span>
-                <span class="rm-ref" id="rmRef"></span>
-                <span class="rm-cleared-tag" id="rmClearedTag" hidden>
-                  <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.2 6.2L4.8 8.8 9.8 3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/></svg>
-                  CLEARED
-                </span>
-                <button type="button" class="rm-manim-btn" id="rmManimBtn" hidden title="Render a local Manim animation for this room">Render Manim</button>
-                <button type="button" class="rm-jump-gate" id="rmJumpGate">Gate Exam ↓</button>
-              </div>
-              <h1 class="rm-title" id="rmTitle"></h1>
+              <h1 class="rm-title" id="rmTitle" tabindex="-1"></h1>
               <p class="rm-sub" id="rmSub"></p>
-              <details class="rm-sources" id="rmSources" hidden></details>
+              <div class="rm-meta-line">
+                <span class="rm-ref" id="rmRef"></span>
+                <details class="rm-sources" id="rmSources" hidden></details>
+                <button type="button" class="rm-manim-btn" id="rmManimBtn" hidden title="Render a local Manim animation for this room">Render Manim</button>
+              </div>
             </header>
             <div class="rm-body-wrap">
               <div class="rm-body" id="rmBody">
@@ -387,19 +378,15 @@
                 <div class="rich rm-prose" id="rmProse"></div>
               </div>
             </div>
-          </div>
         </article>
-
-        <aside class="rm-gate" id="rmGate" aria-label="Gate exam">
+        <section class="rm-gate" id="rmGate" aria-labelledby="rmGateTitle" tabindex="-1">
           <div class="rm-ghead">
-            <h2 class="rm-gtitle">Gate Exam</h2>
-            <div class="rm-ghead-r">
-              <span class="rm-gstat" id="rmGStat">≥ 8/10</span>
-              <button type="button" class="rm-gtoggle" id="rmGateHide" title="Hide Gate panel while reading (G)" aria-label="Hide Gate panel">Hide →</button>
-            </div>
+            <h2 class="rm-gtitle" id="rmGateTitle">Gate</h2>
+            <span class="rm-gstat" id="rmGStat"></span>
+            <button type="button" id="rmReadAgain" hidden>Read again ↑</button>
           </div>
           <div class="rm-gbody" id="rmGBody"></div>
-        </aside>
+        </section>
       </div>
     </div>
   </section>

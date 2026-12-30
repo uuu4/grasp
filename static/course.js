@@ -14,14 +14,18 @@ function GraspCourses({ $, api, esc, fmt, configured, connect, runCompileJob, to
   const nextStart = i => i + 1 < pdf.chapters.length ? pdf.chapters[i + 1].start : pdf.pages.length + 1;
   const count = value => value.toLocaleString('en-US');
 
-  function evidence(refs) {
+  function evidence(refs, source) {
     const target = $('rmSources');
     target.open = false;
     target.hidden = !refs?.length;
     if (target.hidden) return target.replaceChildren();
     const pages = [...new Set(refs.map(ref => ref.page))];
-    target.innerHTML = '<summary>Check source · ' + (pages.length === 1 ? 'p. ' : 'pp. ') +
-      pages.map(esc).join(', ') + '</summary>' +
+    const name = (source || '').replace(/\s*·\s*pp?\.\s*\d+(?:\s*[–-]\s*\d+)?\s*$/i, '').trim();
+    const label = (name || 'PDF') + (pages.length === 1 ? ' · p. ' : ' · pp. ') + pages.join(', ');
+    target.innerHTML = '<summary aria-label="Check source · ' + esc(label) + '" title="Check source">' +
+      '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">' +
+      '<path d="M8 4Q5 2 1 3v10q4-1 7 1 3-2 7-1V3Q11 2 8 4v10"/></svg><span>' + esc(label) + '</span>' +
+      '<svg class="rm-chevron" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m2 4 4 4 4-4"/></svg></summary>' +
       refs.map(ref => '<blockquote><span class="lab">PDF page ' + esc(ref.page) + '</span>' +
         '<p>' + esc(ref.before) + '<mark>' + esc(ref.quote) + '</mark>' + esc(ref.after) +
         '</p></blockquote>').join('');

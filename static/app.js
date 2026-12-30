@@ -185,6 +185,7 @@ function attachMathPreview(ta) {
     clearTimeout(timer);
     timer = setTimeout(update, 150);
   });
+  if (ta.value) update();
 }
 window.addEventListener('load', function () { setTimeout(flushMath, 50); });
 
@@ -223,9 +224,8 @@ var videoUI = GraspVideo({
   }
 });
 var activeRoomId = null, selectedBurnedId = null, roomBusy = false, roomVisKind = null, roomVisSpec = null, roomAnimSrc = null, roomVisMode = 'anim';
-var gateCollapsed = false;
-try { gateCollapsed = localStorage.getItem('grasp.gateCollapsed') === '1'; } catch (e) { /* yok */ }
-var lastRenderedRoomId = null, lastGateSig = '', justEvalRoom = null, justUnlockedRoomId = null;
+var lastRenderedRoomId = null, lastGateSig = '', justEvalRoom = null;
+var gateDrafts = new Map();
 var roomVisTarget = 0, roomVisVal = 0, roomVisRaf = null;
 var reducedMotion = function () { return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; };
 var closeTimers = {};
@@ -349,6 +349,7 @@ function renderConfigBadge() {
     }
   }
   syncRoomManimButton();
+  syncGateAction();
 }
 function updateIndex(data) {
   lessons = data.lessons || [];
@@ -369,16 +370,11 @@ function myItems() {
 }
 function libraryItems() { return browsingSamples ? samples : myItems(); }
 function lastLessonKey() { return browsingSamples ? 'grasp.sample' : 'grasp.lesson'; }
-function activeRoom() {
-  if (!L || L.mode !== 'rooms' || !L.rooms || !L.rooms.length) return null;
-  return L.rooms.find(function (r) { return r.id === activeRoomId; }) || L.rooms[0];
-}
 function syncRoomManimButton() {
   var btn = $('rmManimBtn');
   if (!btn) return;
-  var room = activeRoom();
-  var blinded = $('rmRead') && $('rmRead').classList.contains('blinded');
-  var canRender = !!(room && !room.locked && !room.animation && !blinded && cfgState.manim_enabled && cfgState.manim_available && cfgState.can_edit_config);
+  var room = activeRoomObj();
+  var canRender = !!(room && !room.locked && !room.animation && !$('rmRead').hidden && cfgState.manim_enabled && cfgState.manim_available && cfgState.can_edit_config);
   btn.hidden = !canRender;
 }
 if ($('roomGenManim')) $('roomGenManim').onchange = function () { this.dataset.touched = '1'; };
@@ -536,7 +532,8 @@ function setLesson(d) {
   draft = S.vault_draft || null;
   pauseOpen = false; pauseStop = null; finishing = false; activeQid = null;
   selectedBurnedId = null; roomBusy = false; roomVisKind = null; roomVisSpec = null; roomAnimSrc = null; roomVisMode = 'anim';
-  lastRenderedRoomId = null; lastGateSig = ''; justEvalRoom = null; justUnlockedRoomId = null;
+  lastRenderedRoomId = null; lastGateSig = ''; justEvalRoom = null;
+  gateDrafts.clear();
   if (roomVisRaf) { cancelAnimationFrame(roomVisRaf); roomVisRaf = null; }
   $('pausePanel').hidden = true;
   $('shell').classList.remove('paused');
@@ -947,7 +944,6 @@ if ($('configForm')) $('configForm').onsubmit = function (e) {
     syncConfigFields();
     note.className = 'note'; note.textContent = 'Saved locally. Active: ' + cfgState.provider + (cfgState.model ? (' · ' + cfgState.model) : '');
     toast('LLM backend updated');
-    if (view === 'rooms' && L) renderRooms();
   }).catch(function (err) {
     note.className = 'note'; note.textContent = err.message;
   }).then(function () { saveBtn.disabled = !cfgState.can_edit_config; });
@@ -1145,21 +1141,20 @@ function compileRoom(payload, endpoint) {
 /* ---------- görünüm ---------- */
 function updateReadProgress() {
   var bar = $('readProgBar');
-  var sc = $('rmReadScroll');
   var st = $('vRooms');
   var top = $('top');
-  if (!bar || !st || view !== 'rooms') {
+  if (!bar || !st || view !== 'rooms' || $('rmRead').hidden) {
     if (top) top.classList.remove('scrolled');
+    if (bar) bar.style.transform = 'scaleX(0)';
     return;
   }
-  var el = (sc && sc.scrollHeight > sc.clientHeight + 20) ? sc : st;
-  if (top) top.classList.toggle('scrolled', el.scrollTop > 12);
-  var max = el.scrollHeight - el.clientHeight;
-  var ratio = max > 20 ? Math.min(1, Math.max(0, el.scrollTop / max)) : 0;
+  if (top) top.classList.toggle('scrolled', st.scrollTop > 12);
+  var max = $('rmRead').getBoundingClientRect().bottom - st.getBoundingClientRect().bottom + st.scrollTop;
+  var ratio = max > 20 ? Math.min(1, Math.max(0, st.scrollTop / max)) : 0;
   bar.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
 }
 if ($('vRooms')) $('vRooms').addEventListener('scroll', updateReadProgress, { passive: true });
-if ($('rmReadScroll')) $('rmReadScroll').addEventListener('scroll', updateReadProgress, { passive: true });
+if (window.ResizeObserver) new ResizeObserver(updateReadProgress).observe($('rmRead'));
 
 function setView(v) {
   if (v === 'boss' && !bossUnlocked()) v = homeView();
@@ -1173,7 +1168,8 @@ function setView(v) {
   $('vVault').hidden = v !== 'vault';
   $('returnBtn').hidden = (v === 'watch' || v === 'rooms');
   if ($('returnLbl')) $('returnLbl').textContent = isRoomMode() ? 'Back to rooms' : 'Back to video';
-  if ($('rmBossBtn')) $('rmBossBtn').hidden = v !== 'rooms';
+  $('rmOutline').open = false;
+  $('topNewBtn').hidden = v === 'rooms';
   if ($('rmQBtn')) $('rmQBtn').hidden = v !== 'rooms';
   if ($('readProg')) $('readProg').hidden = v !== 'rooms';
   closePop();
@@ -1519,7 +1515,8 @@ function renderQCount() {
   var openCnt = qsList.filter(function (x) { return !x.resolved; }).length;
   $('qCount').textContent = String(qsList.length);
   $('qCount').title = qsList.length ? (qsList.length + ' questions (' + openCnt + ' open)') : 'No parked questions yet';
-  if ($('rmQCount')) $('rmQCount').textContent = String(qsList.length);
+  $('rmQCount').hidden = !qsList.length;
+  $('rmQCount').textContent = String(qsList.length);
   if (!$('qDrawer').hidden) renderQDrawer();
 }
 function openQQuick() {
@@ -1738,132 +1735,150 @@ function syncRoomMenuCount() {
   renderMenu();
 }
 
+function goToRoom(room) {
+  if (roomBusy) { toast('Please wait for the result.'); return; }
+  if (room.locked) {
+    toast('Clear Room ' + (room.index - 1) + ' first.');
+    return;
+  }
+  $('rmOutline').open = false;
+  if (activeRoomId !== room.id) {
+    activeRoomId = room.id;
+    selectedBurnedId = null;
+    if (!PREVIEW) {
+      qs.set('room', room.id);
+      history.replaceState(null, '', '?' + qs);
+    }
+    renderRooms();
+  }
+  jumpToReading();
+}
+
+function jumpToReading() {
+  var closed = $('rmRead').hidden;
+  var target = closed ? $('rmGate') : $('rmTitle');
+  $('vRooms').scrollTop = 0;
+  target.focus({ preventScroll: true });
+  updateReadProgress();
+}
+
+function jumpToGate(instant) {
+  var gate = $('rmGate');
+  var answer = gate.querySelector('textarea');
+  if (answer) { answer.focus(); return; }
+  gate.focus({ preventScroll: true });
+  gate.scrollIntoView({ block: 'start', behavior: instant || reducedMotion() ? 'instant' : 'smooth' });
+}
+
+$('rmReadAgain').onclick = jumpToReading;
+function closeRoomOutline(event) {
+  if (!$('rmOutline').contains(event.target)) $('rmOutline').open = false;
+}
+document.addEventListener('pointerdown', closeRoomOutline);
+document.addEventListener('focusin', closeRoomOutline);
+
+function renderRoomPath(room) {
+  var list = roomsList();
+  var steps = $('rmSteps'), outline = $('rmRoomList');
+  steps.replaceChildren();
+  outline.replaceChildren();
+  $('rmPosition').textContent = 'Room ' + room.index + ' of ' + list.length;
+  $('rmLessonTitle').textContent = L.title;
+  list.forEach(function (r) {
+    var cleared = r.cleared || roomProgress(r.id).cleared;
+    var status = cleared ? 'Cleared' : r.locked ? 'Locked' : 'In progress';
+    var label = 'Room ' + r.index + ' · ' + r.title + ' · ' + status;
+    var step = document.createElement('button');
+    step.type = 'button';
+    step.className = 'rm-step';
+    step.setAttribute('aria-label', label);
+    step.title = label;
+    if (cleared) step.classList.add('cleared');
+    if (r.id === room.id) step.setAttribute('aria-current', 'step');
+    if (r.locked) step.setAttribute('aria-disabled', 'true');
+    var row = step.cloneNode();
+    row.className = 'rm-room-link';
+    row.innerHTML = '<span class="st-num">' + String(r.index).padStart(2, '0') + '</span>' +
+      '<span>' + esc(r.title) + '</span><span class="st-ico" aria-hidden="true">' +
+      (cleared ? ICONS.check : r.locked ? ICONS.lock : ICONS.dot) + '</span>';
+    row.onclick = step.onclick = function () { goToRoom(r); };
+    var li = document.createElement('li');
+    li.appendChild(row);
+    outline.appendChild(li);
+    steps.appendChild(step);
+  });
+
+  var boss = $('rmBossBtn'), unlocked = bossUnlocked();
+  var help = S.boss_defeated ? 'Boss defeated. Open your notes.' :
+    unlocked ? 'Enter the Boss, the final challenge for this lesson.' : 'Clear every room to unlock the Boss, your final challenge.';
+  $('rmBossHint').textContent = help;
+  boss.title = help;
+  boss.setAttribute('aria-label', help);
+  boss.setAttribute('aria-disabled', String(!unlocked));
+  boss.classList.toggle('open', unlocked && !S.boss_defeated);
+  boss.classList.toggle('done', !!S.boss_defeated);
+  $('rmBossIcon').innerHTML = S.boss_defeated ? ICONS.check : unlocked ? ICONS.unlock : ICONS.lock;
+  $('rmBossLbl').textContent = S.boss_defeated ? 'Notes' : 'Boss';
+}
+
+function renderReading(room, closed) {
+  var reader = $('rmRead'), prose = $('rmProse');
+  reader.hidden = closed;
+  $('rmVis').inert = closed;
+  $('readProg').hidden = closed;
+  courseUI.evidence(closed ? [] : room.source_evidence, L.source_ref);
+  if (closed) {
+    hideSelPark();
+    prose.replaceChildren();
+    stopSchematicPlayback();
+    manim.pause();
+    return;
+  }
+
+  $('rmTitle').textContent = room.title || '';
+  $('rmSub').textContent = room.subtitle || '';
+  $('rmSub').hidden = !room.subtitle;
+  $('rmRef').textContent = L.source_ref || '';
+  $('rmRef').hidden = !L.source_ref || !$('rmSources').hidden;
+  setRich(prose, room.lesson_md || '');
+  // A generated lesson can repeat its title as the first Markdown heading.
+  var first = prose.firstElementChild;
+  if (first && /^H[1-4]$/.test(first.tagName) &&
+      first.textContent.trim() === $('rmTitle').textContent.trim()) first.remove();
+
+  setupRoomVisual(room.visual || null, room.animation || null, room.visual_spec || null);
+  syncRoomManimButton();
+}
+
 function renderRooms() {
   if (!isRoomMode()) return;
-  var list = roomsList();
-  var fur = firstUnclearedRoom();
   var room = activeRoomObj();
   if (!room || room.locked) {
-    room = fur || list[0];
+    room = firstUnclearedRoom();
     activeRoomId = room ? room.id : null;
   }
   if (!room) return;
 
-  // Stepper
-  var stepsBox = $('rmSteps');
-  stepsBox.textContent = '';
-  list.forEach(function (r) {
-    var rp = roomProgress(r.id);
-    var isCleared = !!r.cleared || !!rp.cleared;
-    var isFrontier = !isCleared && fur && fur.id === r.id;
-    var b = document.createElement('button');
-    b.type = 'button';
-    var justClr = justEvalRoom && justEvalRoom.passed && justEvalRoom.roomId === r.id;
-    var justUnl = justUnlockedRoomId && justUnlockedRoomId === r.id;
-    b.className = 'rm-step' + (r.id === room.id ? ' on' : '') + (isCleared ? ' cleared' : '') + (isFrontier ? ' frontier' : '') + (r.locked ? ' locked' : '') + (justClr ? ' just-cleared' : '') + (justUnl ? ' just-unlocked' : '');
-    var shortT = r.short_title || (r.title || '').split(',')[0].slice(0, 22);
-    var stIco = isCleared ? ICONS.check : r.locked ? ICONS.lock : ICONS.dot;
-    var numStr = '/' + String(r.index).padStart(2, '0');
-    b.innerHTML = '<span class="rm-step-top"><span class="st-num">' + numStr + '</span><span class="st-ico">' + stIco + '</span></span><span class="st-lbl">' + esc(shortT) + '</span>';
-    b.onclick = function () {
-      if (r.locked) {
-        toast('Clear the previous room with at least ' + (L.pass_threshold || 8) + '/10 first');
-        return;
-      }
-      if (activeRoomId !== r.id) {
-        activeRoomId = r.id;
-        selectedBurnedId = null;
-        renderRooms();
-        var sc = $('rmReadScroll'), st = $('vRooms');
-        if (sc) sc.scrollTop = 0;
-        if (st) st.scrollTop = 0;
-        updateReadProgress();
-      }
-    };
-    stepsBox.appendChild(b);
-  });
-
-  var activeStepBtn = stepsBox.querySelector('.rm-step.on');
-  if (activeStepBtn && activeStepBtn.scrollIntoView) {
-    try { activeStepBtn.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', inline: 'center', block: 'nearest' }); } catch (e) { /* yok */ }
-  }
-
-  // Boss button in top bar
-  var rb = $('rmBossBtn');
-  var unlocked = bossUnlocked();
-  rb.classList.toggle('open', unlocked && !S.boss_defeated);
-  rb.classList.toggle('done', !!S.boss_defeated);
-  $('rmBossIcon').innerHTML = S.boss_defeated ? ICONS.check : unlocked ? ICONS.unlock : ICONS.lock;
-  $('rmBossLbl').textContent = S.boss_defeated ? 'Boss defeated · Notes' : unlocked ? 'Enter Boss' : 'Boss';
-  rb.setAttribute('aria-label', unlocked ? 'Enter Boss' : 'Boss locked');
-
-  // Reader pane
   var rp = roomProgress(room.id);
-  var isCleared = !!room.cleared || !!rp.cleared;
-  var thr = L.pass_threshold || 8;
-  var refTxt = L.source_ref || '';
-  if ($('rmIdx')) $('rmIdx').textContent = 'ROOM /' + String(room.index).padStart(2, '0');
-  $('rmRef').textContent = refTxt;
-  if ($('rmClearedTag')) $('rmClearedTag').hidden = !isCleared;
-  if ($('rmMetaLine')) $('rmMetaLine').hidden = false;
-  $('rmTitle').textContent = room.title || '';
-  $('rmSub').textContent = room.subtitle || '';
-  setRich($('rmProse'), room.lesson_md || '');
-  // CSS uppercase needs the content language: Turkish i becomes İ, not I.
+  var closed = !!(rp.active_question && !room.cleared && !rp.cleared);
+  var changed = lastRenderedRoomId !== room.id;
+  var enteringGate = closed && !$('rmRead').hidden;
+  var evaluated = !!(justEvalRoom && justEvalRoom.roomId === room.id);
+  lastRenderedRoomId = room.id;
+  renderRoomPath(room);
+  renderReading(room, closed);
   var contentLang = /[ğışĞİŞ]/.test((room.title || '') + (room.lesson_md || '')) ? 'tr' : 'en';
   ['rmProse', 'rmTitle', 'rmRef', 'rmVisTitle', 'schGrid', 'rmStageFlow', 'rmSliderLab'].forEach(function (id) { if ($(id)) $(id).lang = contentLang; });
-
-  var blinded = !!(rp.active_question && !isCleared);
-  courseUI.evidence(blinded ? [] : room.source_evidence);
-  if (blinded) gateCollapsed = false;
-  $('rmRead').classList.toggle('blinded', blinded);
-  $('rmBlind').hidden = !blinded;
-  if ($('rmGate')) $('rmGate').classList.toggle('live-trial', blinded);
-  var gridEl = document.querySelector('.rm-grid');
-  if (gridEl) {
-    gridEl.classList.toggle('gate-focus', blinded);
-    gridEl.classList.toggle('gate-collapsed', gateCollapsed && !blinded);
-  }
-  if ($('rmGateShow')) $('rmGateShow').hidden = !(gateCollapsed && !blinded);
-  if ($('rmGateHide')) $('rmGateHide').hidden = blinded;
-
-  var roomChanged = lastRenderedRoomId !== room.id;
-  lastRenderedRoomId = room.id;
-  if (roomChanged) {
-    var rd = $('rmRead'), gt = $('rmGate');
-    if (rd) { rd.classList.remove('entering'); void rd.offsetWidth; rd.classList.add('entering'); }
-    if (gt) { gt.classList.remove('entering'); void gt.offsetWidth; gt.classList.add('entering'); }
-  }
-
-  setupRoomVisual(room.visual || null, room.animation || null, blinded, room.visual_spec || null);
-  syncRoomManimButton();
-  renderRoomGate(room, rp, thr);
+  renderRoomGate(room, rp, L.pass_threshold || 8);
   justEvalRoom = null;
-  justUnlockedRoomId = null;
   syncRoomMenuCount();
+  if (changed || enteringGate) $('vRooms').scrollTop = 0;
+  if (evaluated) jumpToGate(true);
+  updateReadProgress();
 }
 
-function setGateCollapsed(collapsed) {
-  var blinded = $('rmRead') && $('rmRead').classList.contains('blinded');
-  if (blinded) collapsed = false;
-  gateCollapsed = !!collapsed;
-  try { localStorage.setItem('grasp.gateCollapsed', gateCollapsed ? '1' : '0'); } catch (e) { /* yok */ }
-  var gridEl = document.querySelector('.rm-grid');
-  if (gridEl) gridEl.classList.toggle('gate-collapsed', gateCollapsed);
-  if ($('rmGateShow')) $('rmGateShow').hidden = !gateCollapsed;
-  if (roomVisMode === 'lab' && (roomVisKind || (roomVisSpec && (roomVisSpec.kind === 'parametric_curve' || roomVisSpec.kind === 'schematic')))) {
-    setTimeout(function () { drawRoomVisual(roomVisVal); }, 360);
-    requestAnimationFrame(function () { drawRoomVisual(roomVisVal); });
-  }
-}
-if ($('rmGateHide')) $('rmGateHide').onclick = function () { setGateCollapsed(true); };
-if ($('rmGateShow')) $('rmGateShow').onclick = function () { setGateCollapsed(false); };
-if ($('rmJumpGate')) $('rmJumpGate').onclick = function () {
-  var g = $('rmGate');
-  if (g && g.scrollIntoView) g.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' });
-};
 if ($('rmManimBtn')) $('rmManimBtn').onclick = function () {
-  var room = activeRoom();
+  var room = activeRoomObj();
   if (!L || !room || this.disabled) return;
   var btn = this;
   var orig = btn.textContent;
@@ -1886,9 +1901,7 @@ if ($('rmManimBtn')) $('rmManimBtn').onclick = function () {
 
 $('rmBossBtn').onclick = function () {
   if (!bossUnlocked()) {
-    var b = this;
-    b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake');
-    toast('Clear all rooms with at least ' + ((L && L.pass_threshold) || 8) + '/10 first');
+    toast('Clear all rooms to unlock Boss.');
     return;
   }
   if (S.boss_defeated && vaultUnlocked() && PREVIEW !== 'boss') { setView('vault'); return; }
@@ -1922,6 +1935,12 @@ function axisShortfall(ev, thr, room) {
   if (Number(bd.math) < 3) low.push((room && room.rigor_label) || 'Rigor');
   return low.length ? low.join(' and ') + ' needs at least 3/4 to clear.' : '';
 }
+function syncGateAction() {
+  var button = $('rmGateStart');
+  if (!button || roomBusy) return;
+  button.innerHTML = (cfgState.configured ? 'Challenge Gate' : 'Connect model') + ' <span class="arr" aria-hidden="true">→</span>';
+  $('rmGateNote').textContent = cfgState.configured ? '' : 'Connect a model to grade your answer.';
+}
 function renderRoomGate(room, rp, thr) {
   var body = $('rmGBody');
   var burned = rp.burned || [];
@@ -1934,7 +1953,14 @@ function renderRoomGate(room, rp, thr) {
     body.classList.add('swapping');
   }
   body.textContent = '';
-  $('rmGStat').textContent = '≥ ' + thr + '/10' + (burned.length ? (' · ' + burned.length + ' burned') : '');
+  var ready = !isCleared && !rp.active_question && !burned.length;
+  $('rmGate').classList.toggle('ready', ready);
+  $('rmGate').classList.toggle('live-trial', !!rp.active_question && !isCleared);
+  $('rmGateTitle').textContent = ready ? 'Ready to test yourself?' : isCleared ? 'Gate cleared' :
+    rp.active_question ? 'Gate · ' + room.title : 'Gate feedback';
+  $('rmGStat').hidden = !rp.active_question;
+  $('rmGStat').textContent = 'Pass at ' + thr + '/10';
+  $('rmReadAgain').hidden = ready || !!rp.active_question;
 
   // Case 1: Cleared room
   if (isCleared) {
@@ -1962,18 +1988,16 @@ function renderRoomGate(room, rp, thr) {
     go.type = 'button';
     go.className = 'pill';
     if (nextRm) {
-      go.innerHTML = 'Next: Room ' + String(nextRm.index).padStart(2, '0') + ' <span class="arr" aria-hidden="true">→</span>';
-      go.onclick = function () {
-        activeRoomId = nextRm.id; selectedBurnedId = null; renderRooms();
-        var sc = $('rmReadScroll'), st = $('vRooms');
-        if (sc) sc.scrollTop = 0;
-        if (st) st.scrollTop = 0;
-        updateReadProgress();
-      };
+      go.innerHTML = 'Next room <span class="arr" aria-hidden="true">→</span>';
+      go.title = nextRm.title;
+      go.onclick = function () { goToRoom(nextRm); };
     } else {
-      go.innerHTML = S.boss_defeated ? 'Notebook <span class="arr" aria-hidden="true">→</span> Notes' : 'Enter Bloom Boss <span class="arr" aria-hidden="true">→</span>';
+      go.innerHTML = S.boss_defeated ? 'Open notes <span class="arr" aria-hidden="true">→</span>' : 'Enter Boss <span class="arr" aria-hidden="true">→</span>';
       go.onclick = function () { setView(S.boss_defeated ? 'vault' : 'boss'); };
     }
+    var nextLabel = document.createElement('span');
+    nextLabel.textContent = nextRm ? nextRm.title : S.boss_defeated ? 'Boss defeated' : 'Boss unlocked · Your final challenge';
+    nextRow.appendChild(nextLabel);
     nextRow.appendChild(go);
     body.appendChild(nextRow);
 
@@ -2027,8 +2051,14 @@ function renderRoomGate(room, rp, thr) {
     var subBtn = form.querySelector('button[type=submit]');
     var note = form.querySelector('.note');
     ta.placeholder = aq.placeholder || 'Explain the mechanism and reasoning in your own words...';
+    // Keep an unfinished answer in memory when reviewing another unlocked room.
+    ta.value = gateDrafts.get(room.id) || '';
     attachMathPreview(ta);
-    ta.oninput = function () { subBtn.disabled = roomBusy || ta.value.trim().length < 10; };
+    subBtn.disabled = roomBusy || ta.value.trim().length < 10;
+    ta.oninput = function () {
+      gateDrafts.set(room.id, ta.value);
+      subBtn.disabled = roomBusy || ta.value.trim().length < 10;
+    };
     ta.onkeydown = function (e) {
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); form.requestSubmit(); }
     };
@@ -2041,20 +2071,11 @@ function renderRoomGate(room, rp, thr) {
       note.className = 'note busy';
       note.textContent = 'Evaluating with 10-point rubric...';
       api('/api/lessons/' + L.id + '/rooms/' + encodeURIComponent(room.id) + '/submit', { answer: ans }).then(function (d) {
+        gateDrafts.delete(room.id);
         if (d.lesson) { L = d.lesson; S = L.state = normalizeState(d.lesson.state); }
         else if (d.state) { S = L.state = normalizeState(d.state); }
         selectedBurnedId = null;
-        if (d.evaluation && d.evaluation.passed) {
-          justEvalRoom = { roomId: room.id, passed: true };
-          var rlist = roomsList();
-          var ridx = rlist.findIndex(function (x) { return x.id === room.id; });
-          if (ridx >= 0 && ridx + 1 < rlist.length) justUnlockedRoomId = rlist[ridx + 1].id;
-          toast('Room ' + room.index + ' cleared (' + d.evaluation.score + '/10)');
-        } else if (d.evaluation) {
-          justEvalRoom = { roomId: room.id, passed: false };
-          var short = axisShortfall(d.evaluation, thr, room);
-          toast('Question burned (' + d.evaluation.score + '/10) · ' + (short || 'Debrief and draw a new angle'));
-        }
+        if (d.evaluation) justEvalRoom = { roomId: room.id, passed: !!d.evaluation.passed };
         roomBusy = false;
         renderRooms();
       }).catch(function (err) {
@@ -2064,7 +2085,7 @@ function renderRoomGate(room, rp, thr) {
       });
     };
     body.appendChild(form);
-    setTimeout(function () { try { ta.focus({ preventScroll: true }); } catch (e) { /* yok */ } }, 120);
+    $('rmGate').focus({ preventScroll: true });
     return;
   }
 
@@ -2091,7 +2112,7 @@ function renderRoomGate(room, rp, thr) {
     var bCard = document.createElement('div');
     bCard.className = 'rm-scorecard burn' + (freshBurn ? ' fresh-burn' : '');
     bCard.innerHTML =
-      '<div class="rm-sc-top"><span class="rm-badge burn">Burned · Disqualified</span><span class="rm-sc-num"><em class="sc-val" style="font-style:normal">' + esc(bRec.score) + '</em><small> / 10</small></span></div>' +
+      '<div class="rm-sc-top"><span class="rm-badge burn">Question burned</span><span class="rm-sc-num"><em class="sc-val" style="font-style:normal">' + esc(bRec.score) + '</em><small> / 10</small></span></div>' +
       renderAxes(bRec.breakdown, room);
     if (freshBurn) animateNumber(bCard.querySelector('.sc-val'), Number(bRec.score) || 0, 380);
     var shortTxt = axisShortfall(bRec, thr, room);
@@ -2122,7 +2143,7 @@ function renderRoomGate(room, rp, thr) {
     deb.className = 'rm-debrief';
     var debLab = document.createElement('p');
     debLab.className = 'lab';
-    debLab.textContent = 'Debrief your gap before drawing a new angle';
+    debLab.textContent = 'Discuss what you missed';
     deb.appendChild(debLab);
 
     var msgs = bRec.discussion || [];
@@ -2174,7 +2195,9 @@ function renderRoomGate(room, rp, thr) {
     var rBtn = document.createElement('button');
     rBtn.type = 'button';
     rBtn.className = 'pill';
-    rBtn.innerHTML = 'Draw Fresh Question <span class="arr" aria-hidden="true">→</span>';
+    rBtn.innerHTML = 'Reroll <span class="arr" aria-hidden="true">→</span>';
+    var rerollHint = document.createElement('span');
+    rerollHint.textContent = 'Try a new question on the same concept.';
     var rNote = document.createElement('p');
     rNote.className = 'note';
     rBtn.onclick = function () {
@@ -2182,7 +2205,7 @@ function renderRoomGate(room, rp, thr) {
       roomBusy = true;
       rBtn.disabled = true;
       rNote.className = 'note busy';
-      rNote.textContent = 'Burning previous angles and generating a fresh question...';
+      rNote.textContent = 'Generating a new question…';
       api('/api/lessons/' + L.id + '/rooms/' + encodeURIComponent(room.id) + '/reroll', {}).then(function (d) {
         if (d.state) S = L.state = normalizeState(d.state);
         roomBusy = false;
@@ -2193,42 +2216,32 @@ function renderRoomGate(room, rp, thr) {
         rNote.className = 'note'; rNote.textContent = err.message;
       });
     };
+    rRow.appendChild(rerollHint);
     rRow.appendChild(rBtn);
     rRow.appendChild(rNote);
     body.appendChild(rRow);
     return;
   }
 
-  // Case 4: Fresh untouched room -> Ready to challenge the Gate
-  var intro = document.createElement('p');
+  // Reading ends with a single, explicit transition to closed-book recall.
+  var intro = document.createElement('div');
   intro.className = 'rm-intro';
-  intro.textContent = 'Ready to prove you grasp this room? Open the gate.';
+  intro.innerHTML = '<span>Answer one question from memory. The text stays hidden until you submit.</span>' +
+    '<details><summary>How to pass</summary><p>Score at least ' + esc(thr) +
+    '/10, with at least 3/4 in both Intuition and ' + esc(room.rigor_label || L.rigor_label || 'Technical') +
+    '. If you miss, review the feedback and Reroll for a new question.</p></details>';
   body.appendChild(intro);
-
-  var rules = document.createElement('ul');
-  rules.className = 'rm-rules';
-  rules.innerHTML =
-    '<li><em>/01</em><span>Lesson is <b>veiled</b> the moment the gate opens (closed book).</span></li>' +
-    '<li><em>/02</em><span>Threshold <b>' + esc(thr) + '/10</b> — judged on mechanism, never keyword matching.</span></li>' +
-    '<li><em>/03</em><span>Misses <b>burn</b> the question; debrief your gap and draw a fresh angle.</span></li>';
-  body.appendChild(rules);
-
-  if (!cfgState.configured) {
-    var warn = document.createElement('div');
-    warn.className = 'cfg-banner';
-    warn.innerHTML = '<span>No LLM backend configured for grading.</span><button type="button" class="linkbtn inline">Configure →</button>';
-    warn.querySelector('button').onclick = function () { openConfigModal(this); };
-    body.appendChild(warn);
-  }
-
   var startBtn = document.createElement('button');
   startBtn.type = 'button';
+  startBtn.id = 'rmGateStart';
   startBtn.className = 'pill';
-  startBtn.innerHTML = 'Challenge Gate <span class="arr" aria-hidden="true">→</span>';
   var sNote = document.createElement('p');
+  sNote.id = 'rmGateNote';
   sNote.className = 'note';
+  sNote.setAttribute('role', 'status');
   startBtn.onclick = function () {
     if (roomBusy) return;
+    if (!cfgState.configured) { openConfigModal(startBtn); return; }
     roomBusy = true;
     startBtn.disabled = true;
     sNote.className = 'note busy';
@@ -2245,6 +2258,7 @@ function renderRoomGate(room, rp, thr) {
   };
   body.appendChild(startBtn);
   body.appendChild(sNote);
+  syncGateAction();
 }
 
 /* ---------- Oda içi 1-kontrollü etkileşimli görseller ---------- */
@@ -3703,9 +3717,8 @@ $('rmModeLab').onclick = function () {
   setRoomVisMode('lab', false);
 };
 
-function setupRoomVisual(kind, anim, blinded, spec) {
+function setupRoomVisual(kind, anim, spec) {
   var box = $('rmVis');
-  box.inert = !!blinded;
   var src = anim && anim.src || null;
   var roomSwitched = roomAnimSrc !== src;
   if (roomSwitched) {
@@ -3716,7 +3729,6 @@ function setupRoomVisual(kind, anim, blinded, spec) {
   var hasSpec = !!(spec && (spec.kind === 'schematic' || spec.kind === 'stage_flow' || spec.kind === 'parametric_curve'));
   var hasLab = hasSpec || !!(kind && KNOWN_VISUALS[kind]);
   var hasAnim = !!(anim && anim.src);
-  if (blinded) stopSchematicPlayback();
   if (!hasLab && !hasAnim) {
     stopSchematicPlayback();
     box.hidden = true;
@@ -3832,7 +3844,7 @@ function setupRoomVisual(kind, anim, blinded, spec) {
   }
 
   var targetMode = roomSwitched ? (hasAnim ? 'anim' : 'lab') : roomVisMode;
-  setRoomVisMode(targetMode, roomSwitched && !blinded);
+  setRoomVisMode(targetMode, roomSwitched);
 }
 
 function stepRoomVis() {
@@ -4479,7 +4491,7 @@ function checkProseSelection() {
   var btn = $('selPark');
   if (!btn) return;
   var fine = window.matchMedia && window.matchMedia('(hover:hover) and (pointer:fine)').matches;
-  if (!fine || view !== 'rooms' || !L || ($('rmRead') && $('rmRead').classList.contains('blinded'))) {
+  if (!fine || view !== 'rooms' || !L || $('rmRead').hidden) {
     hideSelPark(); return;
   }
   var sel = window.getSelection && window.getSelection();
@@ -4500,7 +4512,7 @@ document.addEventListener('mouseup', function (e) {
   if (e.target && e.target.closest && e.target.closest('#selPark')) return;
   setTimeout(checkProseSelection, 10);
 });
-if ($('rmReadScroll')) $('rmReadScroll').addEventListener('scroll', hideSelPark, { passive: true });
+$('vRooms').addEventListener('scroll', hideSelPark, { passive: true });
 if ($('selPark')) $('selPark').onclick = function (e) {
   e.stopPropagation();
   var quote = pendingSelectionQuote;
@@ -4522,6 +4534,11 @@ document.addEventListener('keydown', function (e) {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'Escape') {
     hideSelPark();
+    if ($('rmOutline').open) {
+      $('rmOutline').open = false;
+      $('rmOutline').querySelector('summary').focus();
+      return;
+    }
     if ($('configModal') && !$('configModal').hidden) { closeConfigModal(); return; }
     if ($('createModal') && !$('createModal').hidden) { closeCreateModal(); return; }
     closeMenu(); closePop(); closeQQuick(true); closeQDrawer(); return;
@@ -4531,7 +4548,12 @@ document.addEventListener('keydown', function (e) {
   if (tag === 'textarea' || (tag === 'input' && t.type !== 'range' && t.type !== 'file')) return;
   if (view === 'rooms' && L) {
     if (e.key === 'q' || e.key === 'Q') { e.preventDefault(); if (!e.repeat) openQDrawer(); }
-    else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); if (!e.repeat) setGateCollapsed(!gateCollapsed); }
+    else if ((e.key === 'g' || e.key === 'G') && $('qDrawer').hidden) {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (!$('rmRead').hidden && $('rmGate').contains(document.activeElement)) jumpToReading();
+      else jumpToGate();
+    }
     return;
   }
   if (view !== 'watch' || !L) return;
