@@ -11,7 +11,7 @@ Grasp is a local, zero-dependency, topic-agnostic **active-recall learning engin
     <td align="center" width="50%">
       <img src="assets/demo-math.gif" alt="Math & ML — MIT 6.S184 Flow Matching & Diffusion Manim animations and closed-book gate" width="100%" /><br/>
       <strong>Math &amp; ML · Flow Matching &amp; Diffusion</strong><br/>
-      <sub>Manim ODE &amp; Euler stability animations · closed-book frosted shutter</sub>
+      <sub>Manim ODE &amp; Euler stability animations · closed-book questions</sub>
     </td>
     <td align="center" width="50%">
       <img src="assets/demo-physics.gif" alt="Physics — Quantum Tunneling continuous Schrodinger wave and exponential STM lab" width="100%" /><br/>
@@ -41,7 +41,7 @@ Ships with **eight built-in English sample lessons** spanning Math, AI, Physics,
 
 | | ChatGPT / NotebookLM / AI Summarizers | Grasp |
 |---|---|---|
-| **Core loop** | Passive reading & summaries ("illusion of competence") | Closed-book frosted shutter gates — advance only when you prove mastery |
+| **Core loop** | Passive reading & summaries ("illusion of competence") | Clear a closed-book Gate to unlock the next room |
 | **On a wrong answer** | Hands you the answer immediately | **Burns (disqualifies)** the question, debriefs your mental gap, and rolls a fresh unseen angle |
 | **Visual intuition** | Wall of text | **Manim mathematical animations + live interactive sliders** inside each room |
 | **Question format** | Multiple-choice crutches or shallow recall | Free-form intuition + technical/edge-case defense (`0–10` calibrated rubric) |
@@ -152,11 +152,13 @@ See the [development roadmap](ROADMAP.md) for the next work on source accuracy a
 Topic and note lessons use two additional model requests by default to check facts and grading criteria. Set `GRASP_FACTCHECK=off` to skip these checks. PDF lessons use local source matching and local visual fallbacks to stay within the previewed budget.
 - Enter any topic, paste lecture notes, or drop a `.pdf` / `.md` / `.txt` file to compile **3–6 progressive conceptual rooms** with live stage progress and real server-side cancellation (works for CS, math, physics, biology, medicine, law, economics, history — in any language).
 - Each room teaches **intuition first, formalism second**, with KaTeX math, live interactive labs (automatic declarative `schematic` 2D vector mechanism animations with bit-strips, tables, memory/slot grids, live sparkline meters, animated data rails, and click-to-predict spatial checks — plus safe zero-`eval` `parametric_curve` plotters with mandatory **Predict First** prompts), and optional Manim animations (`samples/manim_scenes.py`).
-- Press `G` (or click **Hide →**) to collapse the Gate Exam panel for distraction-free reading, highlight any confusing sentence on desktop to **Park selection (`Q`)**, and type `$...$` in Gate/Boss answers for an automatic live KaTeX preview.
-- Click **Challenge Gate** to drop the closed-book frosted shutter over the lesson and defend the core mechanism in your own words.
+- In **Reading Mode**, open **Room 1 of 3** (or the current room number) to see the lesson outline. Jump to any unlocked room using the list or the progress bar. Expand a PDF page reference to check the original passage.
+- Press `G` to jump between the reading and the Gate. Choose **Challenge Gate** when you're ready to answer one question from memory. The reading and source passages stay hidden until you submit.
+- Press `Q` to open **Questions**. On desktop, highlight a confusing sentence to save it for later. Type `$...$` in Gate or Boss answers for a live KaTeX preview.
 - A calibrated 10-point judge (**Intuition 4 + Domain Rigor Axis 4 + Clarity 2**, pass threshold `≥ 8/10` with at least `3/4` on both 4-point axes) scores mechanism over keyword parroting with strict single-axis penalties.
-- Below that? The question is **burned immediately**. Debrief your blind spot inline, then click **Draw Fresh Question →** to face an unseen angle.
-- Clear every room to unlock the **3-Phase Bloom Boss**.
+- A missed question is **burned**. Open **Review answer and score** for the breakdown or **Discuss this mistake** for a follow-up. Choose **Read again** to revisit the room or **Reroll** for a new question on the same concept.
+- Clear every room to unlock the **3-Phase Bloom Boss**. Open the **Bloom Boss** menu to see your progress. **Strike** submits your answer. If you miss, use the hint to edit the same answer and **Strike again**. After the last phase, choose **Open notes**.
+- In both challenges, submit with `Ctrl+Enter` or `⌘+Enter`. Drafts stay in memory while you move between rooms and the Boss. Reloading or switching lessons clears them.
 - Open **Review mistakes** to revisit missed questions from cleared rooms in the current library. Sample reviews stay separate from your own lessons. Try the prompt from memory, then reveal the original feedback and compare it with your old answer. Practice never changes gate scores or Boss progress.
   - **Again** brings the card back in 10 minutes and restarts its schedule. **Remembered** spaces reviews by 1, 3, 7, 14 and then 30 days.
   - Reviews use no LLM calls. Your practice text stays in the browser. Grasp saves the schedule with your local progress, clears it on reset and leaves it out of curriculum exports.

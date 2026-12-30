@@ -92,8 +92,12 @@
 .budget-warning:empty,.page-review p:empty{display:none}
 .page-review select{width:auto;max-width:100%;margin:4px 0 8px}
 .page-review pre{margin:6px 0;max-height:200px;white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;padding:12px;background:var(--bg);font:14px/1.6 var(--font-sans)}
-.rm-sources{border-top:1px solid var(--line);margin-top:20px}
-.rm-sources blockquote{border-left:2px solid var(--amber);padding:0 16px;margin:10px 0 16px;overflow-wrap:anywhere;color:var(--mute)}
+.rm-sources{margin-top:6px;max-width:100%}
+.rm-sources summary{display:flex;align-items:center;gap:9px;list-style:none;overflow-wrap:anywhere;width:fit-content;min-height:42px}
+.rm-sources summary::-webkit-details-marker{display:none}
+.rm-sources summary svg{flex:none}
+.rm-sources summary:hover span{text-decoration:underline;text-underline-offset:4px}
+.rm-sources blockquote{border-left:1px solid var(--amber);padding:0 16px;margin:12px 0 16px;overflow-wrap:anywhere;color:var(--mute)}
 .rm-sources blockquote p{margin-top:5px;line-height:1.75}
 .rm-sources mark{color:var(--fg);background:rgba(229,168,59,.18)}
 #courseDelete{color:var(--dim);font-size:13px;padding:12px 0;margin-top:28px}
