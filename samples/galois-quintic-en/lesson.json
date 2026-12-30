@@ -1,0 +1,340 @@
+{
+  "id": "galois-quintic-en",
+  "mode": "rooms",
+  "video_id": null,
+  "title": "Galois Theory: Why the Quintic Has No Formula",
+  "subject": "math",
+  "short_name": "Why the Quintic Has No Formula",
+  "subtitle": "A formula must dismantle the symmetry of the roots, and five roots can hold a knot that never comes apart",
+  "source_ref": "University level · Topic-based",
+  "vault_folder": "Galois-theory-why-the-quintic-has-no-formula",
+  "rigor_label": "Math",
+  "pass_threshold": 8,
+  "duration_sec": 0,
+  "content_end_sec": 0,
+  "stops": [],
+  "rooms": [
+    {
+      "id": "room-1",
+      "index": 1,
+      "short_title": "Hidden Symmetry",
+      "title": "Roots You Cannot Tell Apart",
+      "subtitle": "The Galois group measures what the coefficients do not know",
+      "visual": null,
+      "rigor_label": "Math",
+      "concept_core": "The Galois group of a polynomial over a base field is the group of permutations of its roots that preserve every polynomial relation among the roots with base-field coefficients. It measures the ambiguity left by the known numbers. Solving means reducing that ambiguity to nothing. Extra algebraic relations shrink the group.",
+      "lesson_md": "### Two twins\n\nSolve $x^2 - 2 = 0$. You get two roots, $r_1$ and $r_2$. You call one $\\sqrt2$ and the other $-\\sqrt2$, but try to describe the difference using only rational numbers, addition and multiplication.\n\nYou cannot. Every true rational statement about $r_1$ stays true about $r_2$. Both satisfy $r^2 = 2$. The relation $r_1 + r_2 = 0$ survives a swap, and so does $r_1 r_2 = -2$. From the point of view of $\\mathbb{Q}$, the two roots are perfect twins.\n\n### When twins are not interchangeable\n\nNow take $(x^2-2)(x^2-3) = 0$, with roots $\\pm\\sqrt2, \\pm\\sqrt3$. Four objects can be shuffled in $4! = 24$ ways. Most of those shuffles tell lies.\n\nSending $\\sqrt2$ to $\\sqrt3$ is illegal: the true statement $r^2 = 2$ would become $3 = 2$. The legal moves are:\n\n- do nothing,\n- swap $\\sqrt2 \\leftrightarrow -\\sqrt2$,\n- swap $\\sqrt3 \\leftrightarrow -\\sqrt3$,\n- do both swaps.\n\nOnly 4 of the 24 shuffles survive.\n\n### Naming the object\n\nThe **Galois group** of a polynomial over a field $K$ is the set of permutations of its roots that keep every polynomial relation with coefficients in $K$ true. It is a group: doing one legal shuffle and then another is again legal, and every legal shuffle can be undone.\n\nThink of it as a **meter of ignorance**. A large group means the known numbers can barely distinguish the roots. The trivial group means every root is individually pinned down inside $K$.\n\n### Knowledge shrinks the group\n\nThe group depends on what you are allowed to know. Over $\\mathbb{Q}$, the twins of $x^2-2$ can be swapped. Enlarge your number system to include $\\sqrt2$, written $\\mathbb{Q}(\\sqrt2)$, and now the relation $r_1 - \\sqrt2 = 0$ is a legal sentence. Swapping would break it. The group collapses from size 2 to size 1.\n\n### The reframing\n\nA formula in radicals starts with the coefficients, which are blind to the order of the roots. For example, $r_1+r_2$ and $r_1r_2$ do not change when you swap. The formula must end by naming one particular root.\n\nSo a formula is a **symmetry-destroying machine**. It starts with the full group and must finish with the trivial one. Its only special tool is the extraction of $n$th roots.\n\nThat raises the real question: when you adjoin one radical, exactly how much symmetry can it destroy?",
+      "seed_question": {
+        "id": "q-galois-quintic-r1-seed",
+        "attempt_num": 1,
+        "angle": "Applying the relation-preservation test and seeing how enlarging the base field shrinks the group",
+        "rigor_label": "Math",
+        "prompt_md": "The polynomial $x^4 - 5x^2 + 6$ has roots $\\pm\\sqrt2, \\pm\\sqrt3$.\n\n1. Why can no legal shuffle over $\\mathbb{Q}$ send $\\sqrt2$ to $\\sqrt3$?\n2. If your base field is enlarged to $\\mathbb{Q}(\\sqrt6)$, which of the legal shuffles survive, and why?",
+        "placeholder": "Explain your reasoning in your own words...",
+        "rubric": {
+          "intuition": "4 pts: Sees that legal shuffles must preserve every true statement expressible with the known numbers, and that new known numbers add constraints that remove shuffles.",
+          "math": "4 pts: Uses r^2 = 2 (or equivalent) to rule out the swap to sqrt3. Identifies that over Q(sqrt6) only the identity and the simultaneous sign flip of sqrt2 and sqrt3 survive, because sqrt2 times sqrt3 = sqrt6 must stay fixed. Group size 2.",
+          "clarity": "2 pts: Concise, logically connected explanation that answers both parts."
+        }
+      },
+      "animation": {
+        "src": "/static/samples/galois-quintic-en/room1_symmetry.mp4",
+        "poster": "/static/samples/galois-quintic-en/room1_symmetry.png",
+        "title": "Destroying Symmetry, One Root at a Time",
+        "caption": "Only 4 of the 24 shuffles of ±√2, ±√3 keep every rational relation true. Learning √2, then √3, pins the roots until only the identity survives."
+      }
+    },
+    {
+      "id": "room-2",
+      "index": 2,
+      "short_title": "One Radical",
+      "title": "What a Single Radical Can Break",
+      "subtitle": "Each prime root extraction removes only a clockwork layer of symmetry",
+      "visual": null,
+      "rigor_label": "Math",
+      "concept_core": "With the needed roots of unity present, adjoining a p-th root (p prime) replaces the Galois group G by a normal subgroup H with G/H trivial or cyclic of order p. The reason is that the choices of p-th root differ by powers of a root of unity, which compose like a clock. The cubic formula follows this pattern: S3 to A3 to trivial.",
+      "lesson_md": "### A radical is a dial\n\nSuppose $a$ is a number you already know, $p$ is prime, and you adjoin $\\alpha$ with $\\alpha^p = a$. The equation has $p$ solutions:\n\n$$\\alpha,\\ \\zeta\\alpha,\\ \\zeta^2\\alpha,\\ \\dots,\\ \\zeta^{p-1}\\alpha$$\n\nwhere $\\zeta = e^{2\\pi i/p}$. Picture them as positions on a clock face. Assume $\\zeta$ is already known. Then a symmetry can only rotate the dial: $\\alpha \\mapsto \\zeta^k \\alpha$. Rotating by $k$ and then by $m$ rotates by $k+m$, so **the order does not matter**.\n\n### What this does to the root shuffles\n\nLet $G$ be the current Galois group of your polynomial. Each shuffle in $G$ either moves the dial by some amount or, if $\\alpha$ has nothing to do with the roots, does not register on it at all.\n\nAdjoining $\\alpha$ keeps only the shuffles that leave the dial at zero. Call this subgroup $H$. Two facts follow:\n\n1. $H$ is **normal** in $G$: relabeling the roots does not change which shuffles count as dial-preserving.\n2. The quotient $G/H$, meaning what the dial records, is trivial or cyclic of order $p$.\n\nSo one radical cuts the group by a factor of 1 or exactly $p$, and the part removed behaves like clock arithmetic.\n\n### Watch the cubic fall\n\nFor a general cubic with roots $r_1, r_2, r_3$, the starting group is $S_3$, all 6 shuffles.\n\n**Step 1: a square root.** Let $\\delta = (r_1-r_2)(r_1-r_3)(r_2-r_3)$. Any swap flips its sign, so $\\delta^2$ is fully symmetric and therefore computable from the coefficients. Taking $\\sqrt{\\delta^2}$ reveals $\\delta$. Only the 3 rotations of the roots survive. This group is $A_3$.\n\n**Step 2: a cube root.** Let $\\omega = e^{2\\pi i/3}$ and $u = r_1 + \\omega r_2 + \\omega^2 r_3$. Cycling $r_1 \\to r_2 \\to r_3 \\to r_1$ turns $u$ into $\\omega^2 u$. So $u^3$ is unchanged and already known, while $u$ itself detects the rotation. Taking the cube root destroys the last symmetry.\n\n$$S_3 \\supset A_3 \\supset 1, \\qquad \\text{factors } 2, 3$$\n\nThe square root and cube root in Cardano's formula are these two steps.\n\n### The fine print\n\nRoots of unity can themselves be built by radicals, and their symmetries also commute, so assuming them in advance does not cheat.\n\nA radical formula is therefore a staircase from $G$ down to $1$, where every step records only order-independent information. Which groups possess such a staircase? To answer that, we need a way to detect what a clock can never see.",
+      "seed_question": {
+        "id": "q-galois-quintic-r2-seed",
+        "attempt_num": 1,
+        "angle": "Why one radical can only remove a cyclic layer, and what this forbids in a single step",
+        "rigor_label": "Math",
+        "prompt_md": "Suppose the current Galois group is $S_3$ (all 6 shuffles of three roots).\n\n1. Why can no single prime radical take you directly from $S_3$ to the trivial group?\n2. Why must the first useful step be a square root and not a cube root?",
+        "placeholder": "Explain your reasoning in your own words...",
+        "rubric": {
+          "intuition": "4 pts: Understands that a radical records only a clock-like, order-independent quantity, so it can separate only a layer behaving that way.",
+          "math": "4 pts: A direct step to 1 would require S3 to be cyclic of prime order, which fails (order 6, non-commutative). A cube root first would require a normal subgroup of index 3, i.e. order 2, but the subgroups generated by a swap are not normal (relabeling changes them). The index 2 subgroup A3 is normal.",
+          "clarity": "2 pts: Clear and separates the two arguments."
+        }
+      }
+    },
+    {
+      "id": "room-3",
+      "index": 3,
+      "short_title": "Commutator Test",
+      "title": "The Moves a Radical Cannot See",
+      "subtitle": "Do, do, undo, undo: the probe that defines solvability",
+      "visual": null,
+      "rigor_label": "Math",
+      "concept_core": "A commutator g h g^-1 h^-1 registers zero on any abelian dial, so it survives any radical step when g and h were both available before. Iterating commutators of the whole group gives the derived series; a radical tower can exist only if it reaches the trivial group. S4 is solvable via S4, A4, V4, 1.",
+      "lesson_md": "### A move that fools every clock\n\nTake two shuffles $g$ and $h$. Undo $h$, undo $g$, then do $h$, then do $g$, written as\n\n$$[g,h] = g\\,h\\,g^{-1}h^{-1}$$\n\nread right to left. This is the **commutator**. A clock dial adds up the amounts contributed by each move:\n\n$$k_g + k_h - k_g - k_h = 0$$\n\nThe dial reads zero no matter what $g$ and $h$ are. Yet the roots may well have moved, because shuffles need not commute.\n\n### The consequence\n\nIf $g$ and $h$ are in the current group $G$, then $[g,h]$ survives the next radical: it lies in $H$. So after one radical, **all commutators of $G$ are still alive**. Call the group they generate $G'$.\n\nNow repeat. After a second radical, every commutator of elements of $G'$ is still alive. After $k$ radicals, the $k$-fold nested commutators remain:\n\n$$G \\supseteq G' \\supseteq G'' \\supseteq G''' \\supseteq \\cdots$$\n\nThis chain is the **derived series**. It is the fastest the symmetry can possibly die. If it stops above the trivial group, no number of radicals will finish the job.\n\n### Solvable groups\n\nA group is **solvable** when its derived series reaches $1$. Equivalently, it has a chain of normal steps whose quotients are all commutative. Galois's theorem, in characteristic zero, says:\n\n> A polynomial is solvable by radicals exactly when its Galois group is solvable.\n\nWe have argued the direction we need: radicals force solvability. The converse builds the radicals using resolvents like the $u$ from the cubic.\n\n### Why degree 4 still works\n\n$S_4$ has 24 shuffles, yet it unravels:\n\n- Commutators of $S_4$ give $A_4$, the 12 even shuffles.\n- Commutators of $A_4$ give $V_4$: the identity plus the three double swaps such as $(12)(34)$.\n- $V_4$ is commutative, so its commutators give only $1$.\n\n$$24 \\to 12 \\to 4 \\to 1$$\n\nThe miracle has a picture. Four roots can be split into two pairs in exactly **3** ways. Shuffling the roots shuffles those 3 pairings, so the quartic secretly contains a cubic. Ferrari's method solves that cubic first.\n\n### The cliff edge\n\nDegrees 2, 3 and 4 all succeed, so it is tempting to expect degree 5 to be merely messier. But commutators ask a sharp yes or no question: can the group keep regenerating itself? With five objects there is finally enough room for two 3-cycles to overlap in just one point. That small fact changes everything.",
+      "seed_question": {
+        "id": "q-galois-quintic-r3-seed",
+        "attempt_num": 1,
+        "angle": "Why commutators survive radicals, and what a self-regenerating group would imply",
+        "rigor_label": "Math",
+        "prompt_md": "Imagine a Galois group $G$ (not the trivial group) in which the commutators generate all of $G$.\n\n1. Explain what the first radical you adjoin can do to $G$, and why.\n2. What follows for any longer tower of radicals?",
+        "placeholder": "Explain your reasoning in your own words...",
+        "rubric": {
+          "intuition": "4 pts: Sees that a commutative dial is blind to commutators, so a group built entirely from commutators cannot be dented.",
+          "math": "4 pts: All commutators lie in H, they generate G, so H = G and the quotient is trivial. By induction every later radical also leaves G unchanged, so it never reaches 1 and the polynomial is not solvable by radicals.",
+          "clarity": "2 pts: States the one-step argument and the induction cleanly."
+        }
+      }
+    },
+    {
+      "id": "room-4",
+      "index": 4,
+      "short_title": "Five Roots",
+      "title": "The Unbreakable Core",
+      "subtitle": "Inside S5 the three-cycles rebuild themselves forever",
+      "visual": null,
+      "rigor_label": "Math",
+      "concept_core": "In S5 every 3-cycle is a commutator of two 3-cycles sharing one point, so 3-cycles survive every level of the derived series. The series is S5, A5, A5, ... and S5 is not solvable. A concrete quintic with group S5 is x^5 - 4x + 2: irreducible by Eisenstein at 2 and has exactly three real roots. The result forbids a radical formula, not the existence or numerical computation of roots.",
+      "lesson_md": "### One calculation\n\nLabel five roots 1 to 5. Take two rotations of three roots that share only the root 3: $g = (123)$ and $h = (345)$. Compute, reading right to left:\n\n$$[(123),(345)] = (143)$$\n\nCheck one entry: follow root 1 through $h^{-1}$, $g^{-1}$, $h$, $g$. It goes $1 \\to 1 \\to 3 \\to 4 \\to 4$. So 1 lands on 4.\n\nThe result is **another 3-cycle**. By renaming the labels, every 3-cycle in $S_5$ arises as a commutator of two other 3-cycles.\n\n### The loop that never ends\n\nStart with $S_5$, which contains all 3-cycles.\n\n- $S_5'$ contains all commutators of them, so it contains all 3-cycles.\n- $S_5''$ therefore contains all 3-cycles.\n- The same holds at every level.\n\nThe 3-cycles generate $A_5$, the 60 even shuffles. So the derived series is\n\n$$S_5 \\to A_5 \\to A_5 \\to A_5 \\to \\cdots$$\n\nOne square root can take you from 120 to 60. After that, every radical bounces off. $S_5$ is **not solvable**. With only four letters, two different 3-cycles must share at least two points, and this regeneration fails.\n\n### A quintic you can hold\n\nIs $S_5$ realized by actual numbers? Take $f(x) = x^5 - 4x + 2$.\n\n- Eisenstein's criterion at 2 shows $f$ cannot be factored over $\\mathbb{Q}$. So its group moves any root to any other, its order is divisible by 5, and it contains a 5-cycle.\n- The graph has one local maximum above zero and one local minimum below zero, so there are exactly **three real roots**.\n- Complex conjugation is then a legal shuffle that swaps the two non-real roots and fixes the rest.\n\nA 5-cycle and a single swap generate all of $S_5$. Therefore no root of $f$ can be written using rationals, $+,-,\\times,\\div$ and radicals.\n\n### What the theorem does not say\n\nThe roots **exist**. You can compute them to a million digits. They can even be expressed using richer functions, such as elliptic modular functions.\n\nSome quintics are perfectly solvable: $x^5 - 2 = 0$ has the root $\\sqrt[5]{2}$, and its group is small and solvable.\n\nWhat cannot exist is one radical formula in the coefficients that works for every quintic, since the general quintic has group $S_5$. The obstruction is structural: radicals peel away only commutative layers, and $A_5$ has no such layer to peel.",
+      "seed_question": {
+        "id": "q-galois-quintic-r4-seed",
+        "attempt_num": 1,
+        "angle": "Why the regeneration argument needs five letters and what it rules out",
+        "rigor_label": "Math",
+        "prompt_md": "1. Explain why the identity $[(123),(345)] = (143)$ is enough to block every radical tower for a polynomial with group $S_5$.\n2. Why does the same trick fail to block the quartic?",
+        "placeholder": "Explain your reasoning in your own words...",
+        "rubric": {
+          "intuition": "4 pts: Sees that 3-cycles regenerate from commutators of 3-cycles, so no commutative dial can ever eliminate them.",
+          "math": "4 pts: By relabeling, every 3-cycle is a commutator of 3-cycles, so by induction all 3-cycles lie in every derived subgroup, which never becomes trivial. With four letters two 3-cycles share at least two points so the construction is unavailable, and indeed S4 descends 24, 12, 4, 1.",
+          "clarity": "2 pts: Clear inductive logic with both parts addressed."
+        }
+      },
+      "visual_spec": {
+        "kind": "schematic",
+        "version": 1,
+        "title": "Peeling S5: where the staircase stalls",
+        "predict": "S5 has 120 shuffles. After taking commutators twice, how many must still be alive?",
+        "elements": {
+          "m": {
+            "type": "meter",
+            "title": "Surviving symmetry",
+            "value": 120.0,
+            "max": 120.0,
+            "unit": "shuffles",
+            "tone": "accent",
+            "history": true
+          },
+          "log": {
+            "type": "table",
+            "title": "Derived series",
+            "cols": [
+              "Level",
+              "Group",
+              "Order"
+            ],
+            "rows": [
+              [
+                "0",
+                "S5",
+                "120"
+              ],
+              [
+                "1",
+                "?",
+                "?"
+              ],
+              [
+                "2",
+                "?",
+                "?"
+              ]
+            ]
+          },
+          "pick": {
+            "type": "slots",
+            "title": "Possible order at level 2",
+            "count": 3,
+            "cols": 3,
+            "index": false,
+            "prefix": "F",
+            "initial": [
+              {
+                "slot": 0,
+                "value": "1",
+                "tone": "neutral",
+                "state": "idle"
+              },
+              {
+                "slot": 1,
+                "value": "12",
+                "tone": "neutral",
+                "state": "idle"
+              },
+              {
+                "slot": 2,
+                "value": "60",
+                "tone": "neutral",
+                "state": "idle"
+              }
+            ]
+          }
+        },
+        "layout": [
+          [
+            "m"
+          ],
+          [
+            "log"
+          ],
+          [
+            "pick"
+          ]
+        ],
+        "links": [],
+        "steps": [
+          {
+            "caption": "Start: all 120 shuffles of five roots are legal.",
+            "ops": [
+              {
+                "op": "focus",
+                "targets": [
+                  "m",
+                  "log"
+                ],
+                "p": 1
+              }
+            ]
+          },
+          {
+            "caption": "Commutators are always even, and they produce every 3-cycle. Level 1 is A5.",
+            "ops": [
+              {
+                "op": "set",
+                "target": "log.r1.c1",
+                "p": 1,
+                "value": "A5",
+                "tone": "warn"
+              },
+              {
+                "op": "set",
+                "target": "log.r1.c2",
+                "p": 1,
+                "value": "60",
+                "tone": "warn"
+              },
+              {
+                "op": "meter",
+                "target": "m",
+                "value": 60.0,
+                "p": 1,
+                "tone": "warn"
+              }
+            ]
+          },
+          {
+            "caption": "Now take commutators inside A5. What order remains?",
+            "ops": [
+              {
+                "op": "set",
+                "target": "pick.s2",
+                "p": 1,
+                "tone": "bad",
+                "state": "active"
+              },
+              {
+                "op": "set",
+                "target": "log.r2.c1",
+                "p": 2,
+                "value": "A5",
+                "tone": "bad"
+              },
+              {
+                "op": "set",
+                "target": "log.r2.c2",
+                "p": 2,
+                "value": "60",
+                "tone": "bad"
+              },
+              {
+                "op": "meter",
+                "target": "m",
+                "value": 60.0,
+                "p": 2,
+                "tone": "bad"
+              }
+            ],
+            "ask": {
+              "pick": "pick",
+              "answer": "pick.s2",
+              "hint": "The commutator of two 3-cycles sharing one point is a 3-cycle, and both lie in A5."
+            }
+          },
+          {
+            "caption": "Level 2 equals level 1, so every later level does too. The staircase never reaches 1.",
+            "ops": [
+              {
+                "op": "focus",
+                "targets": [
+                  "log",
+                  "m"
+                ],
+                "p": 1
+              }
+            ]
+          }
+        ],
+        "teaches": "The derived series of S5 drops once to A5 and then stays at 60 forever."
+      }
+    }
+  ],
+  "boss": {
+    "title": "The Quintic Gatekeeper",
+    "phases": [
+      {
+        "id": "phase-1",
+        "bloom_label": "Phase 1 · Apply",
+        "title": "Judge a Quintic",
+        "prompt_md": "Decide whether the roots of $f(x) = x^5 - 6x + 3$ can be expressed by radicals over $\\mathbb{Q}$. Justify each step, from facts about the polynomial to facts about its group to your conclusion.",
+        "placeholder": "Build the argument step by step...",
+        "rubric": "Accept if the answer: (1) shows irreducibility (Eisenstein at 3) and concludes the group has order divisible by 5, hence contains a 5-cycle; (2) shows exactly three real roots, e.g. via f'(x) = 5x^4 - 6 with a positive local maximum and negative local minimum; (3) identifies complex conjugation as a transposition; (4) concludes the group is S5, which is not solvable, so the roots are not expressible by radicals. Partial credit if the group is asserted without justification."
+      },
+      {
+        "id": "phase-2",
+        "bloom_label": "Phase 2 · Analyze · Transfer",
+        "title": "Two Puzzle Toys",
+        "prompt_md": "A puzzle is solved in stages, where each stage reads one dial that simply adds up a value for every move (so move order never affects the reading), and the next stage may only use move sequences that leave all earlier dials at zero; the goal is for staged dials to distinguish every position until only doing nothing remains. Toy A's moves form the 8 symmetries of a square, while Toy B's moves form the 60 rotations of a dodecahedron, which has the same structure as $A_5$.\n\nWhich toy can be fully resolved this way? Explain the mechanism for both.",
+        "placeholder": "Analyze Toy A and Toy B...",
+        "rubric": "Accept if the answer: maps dials to commutative quotients and staged restriction to descending normal subgroups; shows Toy A is resolvable (e.g. square symmetries D4: commutators give only the identity and the 180 degree rotation, which is commutative, so the chain is 8, 2, 1, or an equivalent chain 8, 4, 2, 1); shows Toy B is not, because every element of A5 is generated by commutators (3-cycles from 3-cycles), so every dial on the full group reads zero on all moves and the first stage learns nothing. Should not rely on size alone."
+      },
+      {
+        "id": "phase-3",
+        "bloom_label": "Phase 3 · Evaluate",
+        "title": "Expose the Flaws",
+        "prompt_md": "Find the flaw in **both** claims.\n\n**Claim A:** 'Since there is no radical formula for the general quintic, no quintic with rational coefficients has roots expressible by radicals.'\n\n**Claim B:** 'The quintic fails because $S_5$ is non-commutative, and radicals can only handle commutative groups.'",
+        "placeholder": "Diagnose Claim A and Claim B...",
+        "rubric": "Claim A: confuses nonexistence of a uniform formula with unsolvability of each instance; the Galois group depends on the polynomial and can be a proper solvable subgroup of S5, e.g. x^5 - 2 or x^5 - 1. Claim B: non-commutativity is not the obstruction, since S3 and S4 are non-commutative yet solvable; radicals handle any group that decomposes into commutative layers, and the obstruction is that the derived series of S5 stalls at A5. Full credit requires both flaws with a counterexample or mechanism for each."
+      }
+    ]
+  },
+  "state": {
+    "max_watched_sec": 0,
+    "video_completed": false,
+    "rooms_completed": false,
+    "passed_stops": {},
+    "room_progress": {},
+    "boss_phase_idx": 0,
+    "boss_defeated": false,
+    "boss_breaks": [],
+    "questions": [],
+    "frames": [],
+    "notebook_pages": [],
+    "vault_draft": null,
+    "vault_committed": false
+  }
+}

@@ -631,6 +631,19 @@ input[type=range]::-moz-range-thumb{
   transition:border-color var(--t-hover) ease,background-color var(--t-hover) ease;
 }
 .rm-jump-gate:hover{border-color:var(--fg);background:var(--soft2)}
+.rm-manim-btn{
+  margin-left:auto;padding:6px 10px;min-height:28px;border:1px solid var(--line2);background:var(--bg-chamber);
+  font:500 10px/1 var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+  cursor:pointer;transition:border-color var(--t-hover) ease,color var(--t-hover) ease,opacity var(--t-hover) ease;
+}
+.rm-manim-btn:hover:not(:disabled){border-color:var(--amber);color:var(--amber)}
+.rm-manim-btn:disabled{opacity:.65;cursor:wait}
+.mcheck{
+  display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);background:var(--bg-chamber);
+  font:400 12.5px/1.4 var(--font-sans);color:var(--fg);cursor:pointer;user-select:none;
+}
+.mcheck input{accent-color:var(--amber);width:14px;height:14px;margin:0;cursor:pointer}
+.mcheck .opt{color:var(--dim);font:400 11px/1 var(--font-mono)}
 
 /* Left Reading Monograph Chamber */
 .rm-read{position:relative;height:100%;min-height:0;min-width:0;overflow:hidden;background:var(--bg)}
@@ -843,7 +856,7 @@ input[type=range]::-moz-range-thumb{
 }
 .sch-el-title{
   font:500 9.5px/1.15 var(--font-mono);letter-spacing:.12em;text-transform:uppercase;
-  color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--mute);min-width:0;overflow-wrap:anywhere;
 }
 .sch-el-tag{font:500 9px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
 
@@ -1005,6 +1018,11 @@ input[type=range]::-moz-range-thumb{
 .rm-prose{font-size:16.5px;line-height:1.82;color:var(--fg-soft);max-width:68ch}
 .rm-prose h3{font-family:var(--font-sans);font-size:19.5px;font-weight:500;letter-spacing:-.025em;margin:2.1em 0 .65em;color:var(--fg)}
 .rm-prose h3:first-child{margin-top:0}
+.md-table{overflow-x:auto;margin:1.3em 0;border:1px solid rgba(244,243,239,.14)}
+.md-table table{width:100%;border-collapse:collapse;font-size:.88em;line-height:1.5}
+.md-table th,.md-table td{padding:8px 12px;text-align:left;vertical-align:top;border-bottom:1px solid rgba(244,243,239,.08)}
+.md-table th{font-weight:500;color:var(--fg);background:rgba(244,243,239,.03)}
+.md-table tr:last-child td{border-bottom:0}
 
 /* Right Chamber — Full-Height Gate Examination Bay */
 .rm-gate{
@@ -1467,6 +1485,8 @@ input[type=range]::-moz-range-thumb{
   .sch-slots{gap:4px;padding:6px}
   .sch-slot{min-height:40px}
   .sch-seg{padding:6px 7px}
+  .sch-segs{flex-wrap:wrap}
+  .sch-seg{min-width:72px}
   .sch-seg-v{font-size:12.5px}
   .sch-tbl td,.sch-tbl th{padding:4px 4px;font-size:10.5px}
   .rm-prose{font-size:15.5px;line-height:1.74}

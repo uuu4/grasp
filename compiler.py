@@ -7,6 +7,7 @@ Anthropic API, and Google Gemini API.
 """
 from __future__ import annotations
 
+import ast
 import base64
 import glob
 import importlib.util
@@ -26,6 +27,7 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
@@ -406,11 +408,16 @@ _EXPR_TOKEN_RE = re.compile(
 )
 
 
+# Keep in step with the same limits in static/app.js (tokenizeMathExpr).
+MAX_EXPR_CHARS = 240
+MAX_EXPR_TOKENS = 160
+
+
 def _tokenize_math_expr(expr: str) -> list[tuple[str, str]]:
     if not isinstance(expr, str):
         raise ValueError("Expression must be a string.")
     expr = expr.strip()
-    if not expr or len(expr) > 120:
+    if not expr or len(expr) > MAX_EXPR_CHARS:
         raise ValueError("Expression length out of bounds.")
     if not expr.isascii():
         raise ValueError("Expression must be ASCII-only.")
@@ -430,7 +437,7 @@ def _tokenize_math_expr(expr: str) -> list[tuple[str, str]]:
             tokens.append(("id", ident))
         else:
             tokens.append(("op", m.group(3)))
-    if len(tokens) > 64:
+    if len(tokens) > MAX_EXPR_TOKENS:
         raise ValueError("Expression too complex.")
     return tokens
 
@@ -683,6 +690,13 @@ def validate_schematic_spec_detailed(spec: Any) -> tuple[dict[str, Any] | None, 
         teaches = teaches[:220]
 
     raw_els = spec.get("elements")
+    if isinstance(raw_els, list) and 1 <= len(raw_els) <= 8:
+        coerced: dict[str, Any] = {}
+        for item in raw_els:
+            if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
+                coerced[item["id"].strip()] = {k: v for k, v in item.items() if k != "id"}
+        if len(coerced) == len(raw_els):
+            raw_els = coerced
     if not isinstance(raw_els, dict) or not (1 <= len(raw_els) <= 8):
         errors.append("elements: must be an object with 1..8 entries")
         return None, errors
@@ -853,7 +867,9 @@ def validate_schematic_spec_detailed(spec: Any) -> tuple[dict[str, Any] | None, 
             if mtone not in _SCHEMATIC_TONES:
                 errors.append(f"elements.{eid}.tone: invalid '{mtone}'")
                 mtone = "ok"
-            unit = str(raw_el.get("unit") or "").strip()[:6]
+            unit = str(raw_el.get("unit") or "").strip()
+            if len(unit) > 10:
+                errors.append(f"elements.{eid}.unit: {len(unit)}ch > 10ch")
             elements[eid] = {
                 "type": "meter",
                 "title": etitle,
@@ -1334,6 +1350,37 @@ def _degrade_schematic_to_stage_flow(raw_spec: Any) -> dict[str, Any] | None:
     })
 
 
+def _repair_schematic_spec(
+    raw_spec: dict[str, Any],
+    errors: list[str],
+    room_title: str,
+    cancel_event: threading.Event | None = None,
+) -> dict[str, Any] | None:
+    """Ask once for a corrected schematic: a cell one letter too long should not cost the whole lab."""
+    prompt = f"""This JSON is a `schematic` visual_spec for the lesson room "{room_title}". It was rejected by the validator.
+
+ERRORS:
+{chr(10).join("- " + e for e in errors[:20])}
+
+SPEC:
+{json.dumps(raw_spec, ensure_ascii=False)}
+
+Fix every error with the smallest possible change and keep the meaning, language, ids and steps.
+- Limits: element titles 1..28 chars; labels, values, table headers, table cells, `text` and `unit` at most 10 chars. Shorten to a real word or common abbreviation, never cut a word in half.
+- A shortened value must stay the same everywhere it appears.
+- `transfer` needs a non-empty source and an empty destination; one write per target and phase `p` (1, 2 or 3).
+- Check the whole spec for further violations of the same limits.
+
+Return ONLY the corrected JSON object."""
+    try:
+        fixed = _extract_json_block(call_claude_cli(prompt, timeout=90, cancel_event=cancel_event))
+    except CompileCancelledError:
+        raise
+    except Exception:
+        return None
+    return validate_visual_spec(fixed) if isinstance(fixed, dict) else None
+
+
 def _log_visual_gap(lesson_id: str, room_id: str, topic: str, reason: str) -> None:
     """Append local telemetry when compiler reports a room cannot fit schematic/parametric_curve."""
     reason = (reason or "").strip()[:240]
@@ -1352,6 +1399,15 @@ def _log_visual_gap(lesson_id: str, room_id: str, topic: str, reason: str) -> No
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except OSError:
         pass
+
+
+def _clip_words(text: Any, limit: int) -> str:
+    """Trim to `limit` characters at a word boundary."""
+    text = str(text or "").strip()
+    if len(text) <= limit:
+        return text
+    head = text[: limit + 1].rsplit(" ", 1)[0]
+    return head if len(head) >= limit // 2 and len(head) <= limit else text[:limit]
 
 
 def validate_visual_spec(spec: Any) -> dict[str, Any] | None:
@@ -1438,7 +1494,7 @@ def validate_visual_spec(spec: Any) -> dict[str, Any] | None:
         for cv in raw_curves:
             if not isinstance(cv, dict):
                 return None
-            clbl = str(cv.get("label") or "").strip()[:40]
+            clbl = _clip_words(cv.get("label"), 40)
             expr = str(cv.get("expr") or "").strip()
             col = str(cv.get("color") or "fg").strip().lower()
             if col not in allowed_col:
@@ -1474,12 +1530,12 @@ def validate_visual_spec(spec: Any) -> dict[str, Any] | None:
             "y_range": [y0, y1],
             "param": {
                 "name": str(pm.get("name") or "p").strip()[:16],
-                "label": str(pm.get("label") or "Parameter p").strip()[:32],
+                "label": _clip_words(pm.get("label") or "Parameter p", 40),
                 "min": pmin,
                 "max": pmax,
                 "step": pstep,
                 "default": pdef,
-                "unit": str(pm.get("unit") or "").strip()[:16],
+                "unit": re.sub(r"^1\s*/", "/", str(pm.get("unit") or "").strip())[:16],
             },
             "curves": curves,
         }
@@ -1596,6 +1652,7 @@ def get_provider_info() -> dict[str, Any]:
         has_key = bool((os.environ.get("GEMINI_API_KEY") or "").strip())
     elif prov in ("claude-cli", "ollama"):
         has_key = True
+    runner = detect_manim_runner()
     return {
         "provider": prov,
         "configured_provider": explicit or "auto",
@@ -1606,6 +1663,9 @@ def get_provider_info() -> dict[str, Any]:
         "ollama_host": _ollama_host(),
         "cli_available": bool(shutil.which(CLAUDE_BIN)),
         "ollama_reachable": _ollama_reachable(timeout=0.35),
+        "manim_enabled": is_manim_enabled(),
+        "manim_available": runner is not None,
+        "manim_runner": ("uv" if runner and Path(runner[0]).name == "uv" else ("manim" if runner else "")),
     }
 
 
@@ -2180,6 +2240,10 @@ Return ONLY the response as Markdown + LaTeX (no JSON wrapper)."""
     return call_claude_cli(prompt, timeout=75)
 
 
+# A gate needs the total AND this much on both 4-point axes, so 2+4+2 with the core idea missing does not clear.
+GATE_AXIS_MIN = 3
+
+
 def evaluate_room_answer(
     room: dict[str, Any],
     question: dict[str, Any],
@@ -2189,7 +2253,8 @@ def evaluate_room_answer(
     """Calibrated 10-point (4+4+2) roguelike room gate evaluator.
 
     Scoring is computed server-side from the 3 breakdown integers so arithmetic drift cannot occur.
-    Enforces strict single-axis penalty (no triple-counting one slip), rewards mechanism over
+    The judge first marks each thing the question asks as answered or open; an open part caps the
+    second axis below the pass mark. Enforces strict single-axis penalty (no triple-counting one slip), rewards mechanism over
     keyword parroting, and requires evidence from the learner's actual text before deducting.
     """
     rigor_label = (
@@ -2207,7 +2272,7 @@ def evaluate_room_answer(
     else:
         rubric_txt = str(rubric)
 
-    prompt = f"""You are the Roguelike Room Gate evaluator in Grasp. The learner must score at least {pass_threshold}/10 to unlock the next room; below {pass_threshold}, this question is BURNED (disqualified), followed by a debrief and a brand-new angle.
+    prompt = f"""You are the Roguelike Room Gate evaluator in Grasp. The learner must score at least {pass_threshold}/10 in total, with at least {GATE_AXIS_MIN}/4 on both `intuition` and `math`, to unlock the next room; otherwise this question is BURNED (disqualified), followed by a debrief and a brand-new angle.
 
 Room: {room['title']}
 Concept core: {room.get('concept_core', '')}
@@ -2219,36 +2284,50 @@ Hidden 10-point rubric (conceptual guide, NOT a literal keyword checklist):
 Learner's answer:
 {answer}
 
+FIRST, BEFORE ANY SCORE, FILL `parts`: list every separate thing the gate question itself explicitly asks for. "What happens and why?" is two parts: the outcome and the reason. Never list something only the rubric mentions. For each part copy the words of the answer that settle it into `quote`, then set `status`:
+- "ok": answered; where the question asks why/how, the answer gives an actual cause or mechanism, in any wording, however short or informal. A plain description of what something does or turns into counts as its role or name; a missing technical term, symbol or number the question did not demand never makes a part open.
+- "restated": the question asks why/how, but the answer only repeats the outcome in other words, names a term, or appeals to the lesson ("as we saw").
+- "missing": the answer never addresses it. Do not fill the gap from your own knowledge or from what the learner probably meant.
+  A sentence that settles another part counts here only if it also states THIS answer outright. If the reader has to draw the conclusion, compare two facts or say "so that is why" for the learner, the part is missing.
+- "wrong": addressed, but incorrect.
+A part that is "restated" or "missing" is OPEN. With any open part the answer does not pass, however good the rest is.
+
 CALIBRATION & EVALUATION RULES:
 1. FULL-MARKS STANDARD: 4/4 and 2/2 mean "this learner genuinely understands the core mechanism", NOT "polished textbook prose". Award full marks when the learner nails the reasoning in casual everyday words, metaphors, or plain text without LaTeX.
-2. NO RUBRIC KEYWORD PARROTING: If the learner clearly explains the right idea in their own words, NEVER deduct points solely because they omitted a specific rubric symbol, term, or sub-clause verbatim.
+2. NO RUBRIC KEYWORD PARROTING: The rubric can never demand more than the question asks; ignore any rubric item the question did not request. If the learner clearly explains the right idea in their own words, NEVER deduct points solely because they omitted a specific rubric symbol, term, or sub-clause verbatim.
 3. SINGLE-AXIS PENALTY (NO DOUBLE/TRIPLE COUNTING): Deduct a single mistake or omission from ONE axis only, never across multiple axes at once!
-   - Skipped an explicitly requested calculation/derivation or made an arithmetic slip -> deduct from `math` ({rigor_label}) only (`intuition` and `clarity` stay intact).
+   - An OPEN part (skipped sub-question, or a requested why/how left unexplained) -> `math` ({rigor_label}) is at most {GATE_AXIS_MIN - 1}; the other axes stay intact.
+   - An arithmetic slip -> deduct from `math` only.
    - One fast-typing terminology/symbol slip where the rest of the answer proves conceptual understanding -> deduct 1 pt from `clarity` only (`intuition` and `math` stay intact).
    - Genuine conceptual misconception (inverted mechanism) or missing the core point -> deduct heavily from `intuition`.
 4. CLARITY (`clarity`, 0-2) RULE: Default is 2/2. Typos, informal spoken style, brevity, or skipping LaTeX syntax NEVER cost clarity points. Only give 1/2 or 0/2 for an actual contradiction, conflating two core concepts, or unreadable ambiguity.
 5. EVIDENCE REQUIREMENT (NO HALLUCINATIONS): Never accuse the learner of missing or believing the opposite of something they explicitly got right. Ground every deduction in their actual text or a genuinely unanswered sub-question.
-6. RIGOR BALANCE: Do not be lenient on real conceptual errors, hand-waving, or skipped core sub-questions — score < {pass_threshold} and burn it. Conversely, when the core mechanism is solid with just one minor slip, do NOT shave 3+3+1=7 to burn it; pass at 8-9/10 with a crisp one-sentence correction.
+6. RIGOR BALANCE: Do not be lenient on real conceptual errors, hand-waving, or skipped core sub-questions — score < {pass_threshold} and burn it. Conversely, when every part is answered and the core mechanism is solid with just one minor slip, do NOT shave 3+3+1=7 to burn it; pass at 8-9/10 with a crisp one-sentence correction. Score each axis on its own evidence; never raise or lower an axis to reach a pass or a burn.
 7. Score each axis as an integer:
    - intuition: 0..4 (Intuition & Mechanism)
    - math: 0..4 ({rigor_label})
    - clarity: 0..2 (Clarity & Consistency)
 8. LANGUAGE RULE: Write `feedback_md` and `gap_summary` in the same language as the gate question and the learner's answer (Turkish if Turkish, English if English).
-9. If total >= {pass_threshold}: in 2 short sentences confirm what they nailed; if there was a minor slip, fix it in one crisp sentence, otherwise leave one subtle deepening note. Set `gap_summary` to empty string.
-10. If total < {pass_threshold}: since this question is now burned, clearly explain in 2-4 intuitive sentences EXACTLY where the answer broke and the intuition behind the right reasoning. Summarize the real gap in 1 short sentence in `gap_summary`.
+9. If the answer passes (no open part, total >= {pass_threshold} and both 4-point axes >= {GATE_AXIS_MIN}): in 2 short sentences confirm what they nailed; if there was a minor slip, fix it in one crisp sentence, otherwise leave one subtle deepening note. Set `gap_summary` to empty string.
+10. If it does not pass (an open part, total < {pass_threshold}, or either 4-point axis < {GATE_AXIS_MIN}): since this question is now burned, clearly explain in 2-4 intuitive sentences EXACTLY where the answer broke (name the open part if there is one) and the intuition behind the right reasoning. Summarize the real gap in 1 short sentence in `gap_summary`.
 11. Use clean LaTeX ($...$ or $$...$$) where math is needed. Do not use em dashes (—).
 
 Return ONLY valid JSON (escape all LaTeX backslashes as \\\\):
-{{"breakdown": {{"intuition": 0, "math": 0, "clarity": 0}}, "feedback_md": "...", "gap_summary": "..."}}"""
+{{"parts": [{{"ask": "...", "quote": "...", "status": "ok"}}], "breakdown": {{"intuition": 0, "math": 0, "clarity": 0}}, "feedback_md": "...", "gap_summary": "..."}}"""
 
     raw = call_claude_cli(prompt, timeout=65)
     data = _extract_json_with_repair(raw)
     bd = data.get("breakdown") or {}
+    parts = [p for p in data.get("parts") or [] if isinstance(p, dict)] if isinstance(data.get("parts"), list) else []
+    has_open_part = any(str(p.get("status") or "").strip().lower() in ("restated", "missing") for p in parts)
     intuition = max(0, min(4, int(round(float(bd.get("intuition", 0))))))
     math_pt = max(0, min(4, int(round(float(bd.get("math", 0))))))
     clarity = max(0, min(2, int(round(float(bd.get("clarity", 0))))))
+    if has_open_part:
+        # An unanswered sub-question never passes, whatever the judge's arithmetic says.
+        math_pt = min(math_pt, GATE_AXIS_MIN - 1)
     score = intuition + math_pt + clarity
-    passed = score >= pass_threshold
+    passed = score >= pass_threshold and min(intuition, math_pt) >= GATE_AXIS_MIN
     return {
         "score": score,
         "pass_threshold": pass_threshold,
@@ -2451,30 +2530,31 @@ def _build_room_compile_prompt(
     visual_schema = ""
     if include_visuals:
         visual_rule = """
-7. OPTIONAL INTERACTIVE LAB (`visual_spec`, MUST BE THE LAST KEY IN EACH ROOM):
+8. OPTIONAL INTERACTIVE LAB (`visual_spec`, MUST BE THE LAST KEY IN EACH ROOM):
    - For an exact concept match, use one existing Manim scene by setting `manim_scene` to "flow_transport" (ODE flow matching), "euler_decay" (Euler stability for x' = -2x), "brownian_scaling" (random walk step scaling), or "quantum_barrier" (finite-barrier tunneling). Set visual_spec to null in that case. Otherwise leave manim_scene null.
    - Emit `null` unless a genuine spatial or quantitative visual illuminates the mechanism better than prose alone. Never emit boxes-of-text.
    - If a room genuinely needs a custom geometry (e.g. 3D field, fluid/biology motion) that neither primitive below expresses well, set `"visual_spec": null` and add `"needs_custom": "<one-line reason>"`.
    - Allowed kinds:
      a) `"schematic"` (preferred for OS, systems, networking, DB, compilers, hardware, causal mechanisms — Tech with Nikola / BitLemon spatial model):
         LLM authors ONLY topology & state diffs (ZERO pixel coordinates, ZERO hex colors).
-        Fields: `kind: "schematic"`, `version: 1`, `title`, `predict` (REQUIRED active prediction prompt), `teaches` (1-sentence spatial invariant), `elements` (1..8 named entities of 4 types ONLY:
+        Fields: `kind: "schematic"`, `version: 1`, `title`, `predict` (REQUIRED active prediction prompt), `teaches` (1-sentence spatial invariant), `elements` (MUST be a JSON object/dict keyed by short ID, e.g. `{"addr": {...}, "cache": {...}}`, NOT an array; 1..8 entries of 4 types ONLY; EVERY element needs a non-empty `title` (<=28ch):
           - `strip`: `{type:"strip", title, segs:[{id, label(<=10ch), value(<=10ch), w(1..3), tone}]}` -> anchors `el.segId`
-          - `table`: `{type:"table", title, cols:[2..4], rows:[1..8]}` -> anchors `el.r<i>`, `el.r<i>.c<j>`
-          - `slots`: `{type:"slots", title, count(1..16), cols(1..8), index:true, prefix:"F", initial:[{slot,value,tone}]}` -> anchors `el.s<i>`
-          - `meter`: `{type:"meter", title, value, max, unit, tone, history:true}` -> anchor `el`
+          - `table`: `{type:"table", title, cols:[2..4 headers, each <=10ch], rows:[1..8 rows, each cell <=10ch]}` -> anchors `el.r<i>`, `el.r<i>.c<j>`
+          - `slots`: `{type:"slots", title, count(1..16), cols(1..8), index:true, prefix:"F", initial:[{slot,value(<=10ch),tone}]}` -> anchors `el.s<i>`
+          - `meter`: `{type:"meter", title, value, max, unit(<=10ch), tone, history:true}` -> anchor `el`
         ), `layout` (1..4 rows of 1..3 element IDs), `links` (0..4 persistent rails `{id, from, to, tone, label}`), `steps` (2..14 steps `{caption(<=140ch), ask?:{pick,answer,hint}, ops:[<=8]}`).
         6 closed ops (phase `p`: 1|2|3 runs ops with same `p` simultaneously):
-          - `send`: `{op:"send", from, to, text?, tone?, via?, path?, merge?, p}` (flies pill; if `merge:true`, writes into leaf `to`)
+          - `send`: `{op:"send", from, to, text?(<=10ch), tone?, via?, path?, merge?, p}` (flies pill; if `merge:true`, writes into leaf `to`)
           - `transfer`: `{op:"transfer", from, to, tone?, via?, p}` (moves leaf value from non-empty `from` into EMPTY `to` — evict first!)
-          - `set`: `{op:"set", target, value?, tone?, state?("idle"|"active"|"dim"|"fault"), p}`
+          - `set`: `{op:"set", target, value?(<=10ch), tone?, state?("idle"|"active"|"dim"|"fault"), p}`
           - `meter`: `{op:"meter", target, value, tone?, p}`
           - `link`: `{op:"link", id, state("on"|"off"|"pulse"), p}`
           - `focus`: `{op:"focus", targets:[elIds], p}`
         Allowed semantic tones ONLY: `"neutral"|"accent"|"ok"|"warn"|"bad"|"muted"|"p1"|"p2"|"p3"|"p4"`.
-        Use `ask: {pick: "<elId>", answer: "<childAnchor>", hint: "..."}` (1 per schematic) to pause and ask the learner to click the predicted slot/cell before revealing!
-     b) `"parametric_curve"`: quantitative curve/threshold explorer (`1-3` curves). Fields: `kind`, `title`, `predict` (REQUIRED), `x_label`, `y_label`, `x_range: [x0, x1]`, `y_range: [y0, y1]`, `param: {name, label, min, max, step, default, unit}`, `curves: [{label, expr, color: "fg"|"amber"|"green"|"red", dashed}]`, optional `threshold: {y or x, label}`.
-   - STRICT ASCII ONLY inside `visual_spec` (ZERO LaTeX backslashes!). `expr` may ONLY use `x`, `p`, `pi`, `e`, `+ - * / ^`, `sin cos tan exp log ln sqrt abs min max pow clamp`."""
+        Use `ask: {pick: "<elId>", answer: "<childAnchor>", hint: "..."}` (1 per schematic) to pause and ask the learner to click the predicted slot/cell before revealing! `answer` must be a `el.segId`, `el.s<i>` or `el.r<i>` anchor inside `pick`. The ops of an ask step play only AFTER the learner answers, so put any setup in the step before it, and never state the answer in that step's `caption` or in `predict`.
+        HARD LIMIT: values over 10 characters are rejected. Shorten to a real word or abbreviation, never cut a word in half.
+     b) `"parametric_curve"`: quantitative curve/threshold explorer (`1-3` curves). Fields: `kind`, `title`, `predict` (REQUIRED), `x_label`, `y_label`, `x_range: [x0, x1]`, `y_range: [y0, y1]`, `param: {name, label(<=32ch), min, max, step, default, unit}` (`unit` is printed right after the number: "kg", "%", "/h", never "1/h"), `curves: [{label(<=24ch), expr, color: "fg"|"amber"|"green"|"red", dashed}]`, optional `threshold: {y or x, label}`.
+   - Write every learner-facing string in `visual_spec` in the lesson's language with its normal letters (Turkish: ç ğ ı İ ö ş ü, never "dusunce" for "düşünce"). ZERO LaTeX or backslashes inside `visual_spec`; ids and `expr` are ASCII only. `expr` may ONLY use `x`, `p`, `pi`, `e`, `+ - * / ^`, `sin cos tan exp log ln sqrt abs min max pow clamp`, at most 240 characters and 6 nested parentheses."""
         visual_schema = ',\n      "manim_scene": null,\n      "visual_spec": null'
 
     return f"""You are a world-class educator and cognitive learning designer across all disciplines.
@@ -2492,11 +2572,15 @@ PEDAGOGY & DESIGN RULES:
 2. PROGRESSIVE CHAIN: Each room unpacks one foundational threshold deeply (~350-650 words, clear `### ...` subheadings, concrete examples) and ends by naturally motivating the next room's question.
 3. DOMAIN-FIT SECOND AXIS (`rigor_label`): Pick a short label suited to the domain (e.g., `"Math"` for math/physics/ML, `"Technical"` for CS/systems, `"Mechanism"` for biology/medicine, `"Evidence"` for history/law/social science). Never invent fake arithmetic for conceptual rooms!
 4. GATE QUESTION (`seed_question`): NO multiple choice. At most 2 focused sub-questions cleanly answerable in 3-5 sentences. Test genuine comprehension and application, not recall. The 3-part hidden rubric (`intuition`: 4 pts, `math`: 4 pts, `clarity`: 2 pts) must judge mechanism, not verbatim keywords.
+   - First list in `asks` every separate thing `prompt_md` explicitly asks for ("what and why" is two). Then write the rubric so that every criterion scores one of those `asks` and rests on something taught in this room or an earlier one. A criterion for something the question does not ask is a defect: drop it, or ask for it in `prompt_md`.
+   - Check the question's own premise: its numbers and labels must describe the situation it claims, in every sub-question.
 5. 3-PHASE BLOOM BOSS (zero multiple choice):
    - Phase 1 (`Phase 1 · Apply`): Real application, boundary case, derivation, or bug/failure diagnosis.
    - Phase 2 (`Phase 2 · Analyze · Transfer`): A transfer problem in a fresh, self-contained domain introduced in 2 sentences (independent of prior personal notes).
    - Phase 3 (`Phase 3 · Evaluate`): Present 2 subtle, plausible-sounding flawed claims and ask the learner to expose the technical/logical flaw in both.
-6. LANGUAGE RULE: Match the language of the user's topic and source material (if English, write everything in crisp, natural English; if Turkish, write everything in crisp, natural Turkish; etc.). Use clean LaTeX ($...$ / $$...$$) where relevant, escape every LaTeX backslash as `\\\\` inside JSON strings, and do not use em dashes (—).{visual_rule}
+   - Everything a full-marks answer needs must be taught in the rooms or stated in the prompt itself. Never let a rubric require a term, fact or mechanism the lesson does not contain, or a point (a fix, a name, an extra case) the prompt does not ask for. Any code in a rubric must run as written.
+6. LANGUAGE RULE: Match the language of the user's topic and source material (if English, write everything in crisp, natural English; if Turkish, write everything in crisp, natural Turkish; etc.). Use clean LaTeX ($...$ / $$...$$) where relevant, escape every LaTeX backslash as `\\\\` inside JSON strings, and do not use em dashes (—).
+7. TRUE BEFORE VIVID: Build examples on facts you are certain of. If a detail (what a particular work, law, study or product actually does, a date, a figure) is not certain, pick a textbook example you are sure of instead. Write "only", "always", "never", "none", "the fastest" only after looking for a common counterexample. In an analogy, check who owes, causes or moves what: every role must point the same way as in the real thing.{visual_rule}
 
 Return ONLY valid JSON matching this schema:
 {{
@@ -2521,6 +2605,7 @@ Return ONLY valid JSON matching this schema:
         "attempt_num": 1,
         "angle": "Angle tested by this question",
         "prompt_md": "Focused gate question (max 2 sub-questions)...",
+        "asks": ["each separate thing prompt_md asks for"],
         "placeholder": "Explain your reasoning in your own words...",
         "rubric": {{
           "intuition": "4-point criteria...",
@@ -2573,6 +2658,114 @@ def _detailed_pdf_prompt(pdf: pdf_source.Selection, visual: bool) -> str:
                                       block, include_visuals=visual, evidence=True)
 
 
+_FACT_CHECK_FIELDS = ("title", "subtitle", "concept_core", "lesson_md", "seed_question", "visual_spec")
+
+
+def _replace_in_strings(obj: Any, old: str, new: str) -> tuple[Any, int]:
+    """Replace `old` in every string value of a JSON tree; return the new tree and the hit count."""
+    if isinstance(obj, str):
+        return obj.replace(old, new), obj.count(old)
+    if isinstance(obj, list):
+        pairs = [_replace_in_strings(v, old, new) for v in obj]
+        return [p[0] for p in pairs], sum(p[1] for p in pairs)
+    if isinstance(obj, dict):
+        out, hits = {}, 0
+        for k, v in obj.items():
+            out[k], n = _replace_in_strings(v, old, new)
+            hits += n
+        return out, hits
+    return obj, 0
+
+
+def _fact_check_rooms(
+    topic: str,
+    rooms: list[dict[str, Any]],
+    phases: list[dict[str, Any]],
+    source_block: str,
+    **cli_kw: Any,
+) -> int:
+    """Two readers for a fresh lesson, one for facts and one for questions against rubrics.
+
+    One reader asked to look for everything misses a different error each time, so the jobs are split
+    and run side by side. Their small quoted corrections are applied in place; returns how many landed.
+    Only text that appears verbatim is replaced, so a bad reply cannot rewrite the lesson. Any
+    failure leaves the lesson as compiled.
+    """
+    package = {
+        "rooms": [{"id": rm["id"], **{k: rm[k] for k in _FACT_CHECK_FIELDS if rm.get(k)}} for rm in rooms],
+        "boss": [{"id": ph["id"], "prompt_md": ph["prompt_md"], "rubric": ph["rubric"]} for ph in phases],
+    }
+    facts_job = """You are a subject-matter expert reading this lesson for the first time. Find statements that would teach the learner something FALSE.
+
+LOOK FOR:
+- Wrong facts, dates, names, statute numbers, quantities or units; claims of "only", "always", "never", "none" that have a common counterexample.
+- What a named work, law, study, person or product actually says or does: recall the real thing before accepting the lesson's account of it.
+- Terms used against their standard definition, and analogies whose roles point the wrong way (who owes whom, what drives what).
+- Recompute every number, worked example and formula, including those in `visual_spec`.
+- Reversed directions or mechanisms (faster/slower, upper/lower bound, cause/effect).
+- Disagreement between lesson text and lab (`visual_spec` captions, values, hints).
+Deliberate simplification, style and missing detail are NOT errors. The two claims in the boss's evaluate phase are flawed on purpose: leave them alone.
+
+Before `fixes`, fill `checked` with the 12-16 claims most likely to be false, spread over every room, the labs and the boss. Take them from: every superlative or "only/none/all" sentence, every statement about a named work, law, study or product, every technical term applied to an example, every direction or bound, every computed value, and the roles in every analogy. In `test`, write what you know or recompute independently of the lesson's wording (max 25 words), then the verdict. Every false verdict needs a fix. If the lesson is sound, `fixes` is empty."""
+    rubric_job = """You are an exam moderator. A learner who answers exactly what is asked, using only what the lesson taught, must get full marks. Find where these questions and rubrics break that promise.
+
+For every `seed_question` and every boss phase, silently list what the prompt explicitly asks, then test each rubric criterion:
+- It requires something the prompt never asks for (an extra fix, name, example, case). Remove that requirement or mark it optional.
+- It requires a term, fact or step not taught in that room or an earlier one (for the boss: in any room) and not stated in the prompt. Remove it, or state the missing piece in the prompt.
+- It contradicts the prompt's setup, the lesson, another criterion or another phase, or would mark a correct answer wrong.
+- Its worked solution, number or code is wrong. Recompute it; run code in your head line by line.
+Then test the prompt itself: do its numbers and labels describe the situation it claims, in every sub-question?
+The two claims in the boss's evaluate phase are flawed on purpose.
+
+Before `fixes`, fill `checked` with one entry per question and boss phase: `claim` is its most doubtful criterion or premise, `test` is a complete correct answer in at most 25 words, `verdict` is false only if that answer would lose 2 or more points, or if the premise, number or code is wrong. Fix only false verdicts, by removing the unasked demand or stating the missing piece in the prompt. Never relax a criterion the question does ask for, never add "optional" notes, and leave wording, difficulty and style alone. Usually 0-2 fixes."""
+    prompt_tail = f"""
+
+Topic: {topic}
+{source_block}
+
+LESSON:
+{json.dumps(package, ensure_ascii=False)}
+
+For each error give the smallest replacement. `old` must be copied character for character from one string of the lesson and be long enough to be unique; `new` keeps the language, tone, Markdown and LaTeX. If the same error appears in several places, give one entry per place. In `visual_spec`, values and cells stay within 10 characters.
+
+Return ONLY valid JSON (escape LaTeX backslashes as \\\\):
+{{"checked": [{{"id": "room-1", "claim": "...", "test": "...", "verdict": "true"}}], "fixes": [{{"id": "room-1", "old": "...", "new": "...", "why": "..."}}]}}"""
+
+    def _read(job: str) -> list[Any]:
+        try:
+            data = _extract_json_block(call_claude_cli(job + prompt_tail, **cli_kw))
+        except CompileCancelledError:
+            raise
+        except Exception:
+            return []
+        found = data.get("fixes") if isinstance(data, dict) else None
+        return found[:20] if isinstance(found, list) else []
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fixes = [fx for found in pool.map(_read, (facts_job, rubric_job)) for fx in found]
+    targets = {x["id"]: x for x in [*rooms, *phases]}
+    applied = 0
+    for fx in fixes:
+        if not isinstance(fx, dict):
+            continue
+        target = targets.get(str(fx.get("id") or ""))
+        old, new = str(fx.get("old") or ""), str(fx.get("new") or "")
+        if target is None or len(old) < 4 or not new.strip() or old == new:
+            continue
+        fields = [k for k in (*_FACT_CHECK_FIELDS, "prompt_md", "rubric") if k in target]
+        changed, hits = _replace_in_strings({k: target[k] for k in fields}, old, new)
+        if hits == 0 or (hits > 1 and len(old) < 12):
+            continue
+        if "visual_spec" in changed and changed["visual_spec"] != target["visual_spec"]:
+            checked = validate_visual_spec(changed["visual_spec"])
+            if checked is None:
+                continue
+            changed["visual_spec"] = checked
+        target.update(changed)
+        applied += 1
+    return applied
+
+
 def compile_room_lesson(
     topic: str,
     source_text: str = "",
@@ -2581,6 +2774,7 @@ def compile_room_lesson(
     num_rooms: int = 4,
     level: str = "",
     vault_folder: str = "",
+    generate_manim: bool = False,
     cancel_event: threading.Event | None = None,
     on_stage: Callable[[str, int], None] | None = None,
     course_chapter: dict[str, Any] | None = None,
@@ -2692,10 +2886,19 @@ def compile_room_lesson(
         sq = rm.get("seed_question") or {}
         rub = sq.get("rubric") or {}
         rm_rigor = str(rm.get("rigor_label") or lesson_rigor).strip()
-        raw_vs = rm.get("visual_spec")
+        raw_vs = rm.get("visual_spec") if not pdf or want_visuals else None
         v_spec = validate_visual_spec(raw_vs)
         if v_spec is None and isinstance(raw_vs, dict) and str(raw_vs.get("kind") or "").lower() == "schematic":
-            v_spec = _degrade_schematic_to_stage_flow(raw_vs)
+            _, vs_errors = validate_schematic_spec_detailed(raw_vs)
+            # A PDF preview budgets one request. A rejected lab can still use its local fallback.
+            if not pdf:
+                _stage("Repairing an interactive lab", 2)
+                v_spec = _repair_schematic_spec(raw_vs, vs_errors, str(rm.get("title") or ""), cancel_event)
+            if v_spec is None:
+                _log_visual_gap(lesson_id, rid, topic, "schematic_rejected: " + "; ".join(vs_errors[:3]))
+                v_spec = _degrade_schematic_to_stage_flow(raw_vs)
+        elif v_spec is None and isinstance(raw_vs, dict):
+            _log_visual_gap(lesson_id, rid, topic, f"{raw_vs.get('kind') or 'visual'}_rejected")
         if v_spec is None and rm.get("needs_custom"):
             _log_visual_gap(lesson_id, rid, topic, str(rm.get("needs_custom")))
         room_obj: dict[str, Any] = {
@@ -2722,12 +2925,12 @@ def compile_room_lesson(
                 },
             },
         }
-        if pdf and not want_visuals:
-            v_spec = None
         if v_spec is not None:
             room_obj["visual_spec"] = v_spec
         elif want_visuals:
             _attach_manim(room_obj, rm.get("manim_scene"))
+        if rm.get("needs_custom"):
+            room_obj["_needs_custom"] = str(rm.get("needs_custom"))[:240]
         rooms_norm.append(room_obj)
 
     boss = plan.get("boss") or {}
@@ -2742,6 +2945,11 @@ def compile_room_lesson(
             "placeholder": str(ph.get("placeholder") or "Write your answer..."),
             "rubric": str(ph.get("rubric") or ""),
         })
+
+    # PDF lessons verify citations against the selected pages below, without extra model passes.
+    if not pdf and (os.environ.get("GRASP_FACTCHECK") or "on").strip().lower() != "off":
+        _stage("Fact-checking the lesson", 2)
+        _fact_check_rooms(topic, rooms_norm, phases_norm, source_block if (source_text or source_pdf_bytes) else "", **cli_kw)
 
     lesson = {
         "id": lesson_id,
@@ -2775,7 +2983,21 @@ def compile_room_lesson(
         lesson["source_ref"] = source_name
     if course_chapter:
         lesson["course_chapter"] = course_chapter
-    _stage("Saving compiled lesson", 3)
+    want_manim = not pdf and bool(generate_manim) and is_manim_enabled() and (detect_manim_runner() is not None)
+    if want_manim and rooms_norm:
+        _stage("Rendering local Manim concept animation", 3)
+        target_rm = _pick_manim_candidate_room(rooms_norm)
+        try:
+            anim = render_room_manim_animation(lesson, target_rm, cancel_event=cancel_event)
+            if anim:
+                target_rm["animation"] = anim
+        except CompileCancelledError:
+            raise
+        except Exception as exc:
+            _log_visual_gap(lesson_id, target_rm["id"], topic, f"manim_render_failed: {str(exc)[:220]}")
+    for rm in rooms_norm:
+        rm.pop("_needs_custom", None)
+    _stage("Saving compiled lesson", 4 if want_manim else 3)
     save_lesson(lesson)
     return lesson
 
@@ -3506,3 +3728,325 @@ def list_lessons(*, samples: bool = False) -> list[dict[str, Any]]:
             "open_gaps": open_gaps[-3:],
         })
     return out
+
+
+# ---------- Opt-in Local Manim Concept Animation Hook (AST-Gated) ----------
+
+_MANIM_ALLOWED_IMPORTS = {"manim", "numpy", "math"}
+_MANIM_FORBIDDEN_NAMES = {
+    "__import__", "__builtins__", "__loader__", "__spec__", "__file__", "__cached__",
+    "eval", "exec", "compile", "open", "input", "breakpoint", "globals", "locals",
+    "vars", "getattr", "setattr", "delattr", "memoryview", "help", "exit", "quit",
+    "os", "sys", "subprocess", "shutil", "pathlib", "socket", "urllib", "http",
+    "ctypes", "importlib", "pickle", "marshal", "builtins", "io",
+}
+_MANIM_FORBIDDEN_CALL_ATTRS = {
+    "system", "popen", "spawn", "fork", "execv", "execve", "unlink", "remove",
+    "rmdir", "rmtree", "mkdir", "makedirs", "write_text", "write_bytes",
+    "read_text", "read_bytes", "expanduser", "resolve", "open", "load", "loads",
+}
+_MANIM_SCENE_BASES = {"Scene", "MovingCameraScene", "ThreeDScene", "ZoomedScene"}
+_SUBPROCESS_SECRET_PREFIXES = (
+    "OPENAI_", "ANTHROPIC_", "GEMINI_", "GOOGLE_", "CLAUDE_", "AWS_",
+    "GITHUB_", "GH_", "HF_", "HUGGINGFACE_", "GROQ_", "DEEPSEEK_", "OPENROUTER_",
+)
+
+
+def is_manim_enabled() -> bool:
+    """Return True only when user explicitly opted in via --manim or GRASP_MANIM=1."""
+    return (os.environ.get("GRASP_MANIM") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def detect_manim_runner() -> list[str] | None:
+    """Find a local Manim invocation (`GRASP_MANIM_BIN`, `manim`, or `uv run --with manim manim`)."""
+    custom = (os.environ.get("GRASP_MANIM_BIN") or "").strip()
+    if custom:
+        resolved = shutil.which(custom) or (custom if Path(custom).is_file() else None)
+        if resolved:
+            return [resolved]
+    m = shutil.which("manim")
+    if m:
+        return [m]
+    uv = shutil.which("uv")
+    if uv:
+        return [uv, "run", "--with", "manim", "manim"]
+    return None
+
+
+def _sanitized_subprocess_env() -> dict[str, str]:
+    """Strip API keys and tokens before spawning local Manim rendering subprocesses."""
+    out: dict[str, str] = {}
+    for k, v in os.environ.items():
+        ku = k.upper()
+        if any(ku.startswith(pref) for pref in _SUBPROCESS_SECRET_PREFIXES):
+            continue
+        if ku.endswith("_API_KEY") or ku.endswith("_SECRET") or ku.endswith("_TOKEN"):
+            continue
+        out[k] = v
+    return out
+
+
+def validate_manim_source(code: str) -> str:
+    """Static AST safety gate for LLM-generated Manim Python scenes.
+
+    Allows ONLY `manim`, `numpy`, and `math` imports, blocks dunder attribute traversal,
+    dynamic execution, filesystem/network access, and requires a Scene subclass with `construct`.
+    Returns the validated Scene class name or raises ValueError.
+    """
+    if not isinstance(code, str) or not code.strip():
+        raise ValueError("Manim source code is empty.")
+    if len(code) > 25_000:
+        raise ValueError("Manim source exceeds 25,000-character safety cap.")
+    try:
+        tree = ast.parse(code, filename="grasp_scene.py", mode="exec")
+    except SyntaxError as exc:
+        raise ValueError(f"Manim syntax error at line {exc.lineno}: {exc.msg}") from exc
+
+    scene_classes: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = (alias.name or "").split(".", 1)[0]
+                if root not in _MANIM_ALLOWED_IMPORTS:
+                    raise ValueError(f"Forbidden import in Manim scene: '{alias.name}'")
+        elif isinstance(node, ast.ImportFrom):
+            if node.level and node.level > 0:
+                raise ValueError("Relative imports are forbidden in Manim scenes.")
+            root = (node.module or "").split(".", 1)[0]
+            if root not in _MANIM_ALLOWED_IMPORTS:
+                raise ValueError(f"Forbidden import in Manim scene: 'from {node.module}'")
+        elif isinstance(node, ast.Attribute):
+            if node.attr.startswith("__"):
+                raise ValueError(f"Forbidden dunder attribute access: '.{node.attr}'")
+        elif isinstance(node, ast.Name):
+            if node.id in _MANIM_FORBIDDEN_NAMES:
+                raise ValueError(f"Forbidden symbol in Manim scene: '{node.id}'")
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute) and node.func.attr in _MANIM_FORBIDDEN_CALL_ATTRS:
+                raise ValueError(f"Forbidden method call in Manim scene: '.{node.func.attr}()'")
+            if isinstance(node.func, ast.Name) and node.func.id == "type" and len(node.args) >= 3:
+                raise ValueError("Dynamic class construction via type() is forbidden.")
+        elif isinstance(node, ast.ClassDef):
+            base_names = set()
+            for b in node.bases:
+                if isinstance(b, ast.Name):
+                    base_names.add(b.id)
+                elif isinstance(b, ast.Attribute):
+                    base_names.add(b.attr)
+            if base_names & _MANIM_SCENE_BASES:
+                has_construct = any(
+                    isinstance(item, ast.FunctionDef) and item.name == "construct"
+                    for item in node.body
+                )
+                if has_construct:
+                    scene_classes.append(node.name)
+
+    if not scene_classes:
+        raise ValueError("Manim source must define a Scene subclass with a construct(self) method.")
+    return scene_classes[0]
+
+
+def _extract_python_code(raw: str) -> str:
+    txt = (raw or "").strip()
+    m = re.search(r"```(?:python|py)?\s*\n(.*?)```", txt, flags=re.DOTALL | re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+    return txt
+
+
+def _pick_manim_candidate_room(rooms: list[dict[str, Any]]) -> dict[str, Any]:
+    """Choose the single highest-value room for automatic Manim rendering (continuous/3D concepts first)."""
+    unrendered = [rm for rm in rooms if not rm.get("animation")] or rooms
+    for rm in unrendered:
+        if rm.get("_needs_custom"):
+            return rm
+    for rm in unrendered:
+        if not rm.get("visual_spec"):
+            return rm
+    for rm in unrendered:
+        vs = rm.get("visual_spec") or {}
+        if vs.get("kind") != "schematic":
+            return rm
+    return unrendered[0]
+
+
+def _build_manim_scene_prompt(lesson: dict[str, Any], room: dict[str, Any], prev_error: str = "") -> str:
+    err_block = ""
+    if prev_error:
+        err_block = (
+            "\nPREVIOUS ATTEMPT FAILED WITH THIS ERROR — FIX IT COMPLETELY:\n"
+            f"```\n{prev_error[-1500:]}\n```\n"
+        )
+    return f"""Write a clean, self-contained **Manim Community v0.19+** Python scene (`1280x560`, 30 fps) that builds deep visual/geometric/spatial intuition for this Grasp room.
+
+Lesson: {lesson.get('title', '')}
+Room: {room.get('title', '')} — {room.get('subtitle', '')}
+Core concept: {room.get('concept_core', '')}
+Room excerpt:
+{(room.get('lesson_md') or '')[:2600]}
+{err_block}
+STRICT VISUAL & TECHNICAL RULES:
+1. Allowed imports ONLY: `from manim import *`, `import numpy as np`, `import math`. ZERO other imports (no os, sys, pathlib, subprocess, etc.) and ZERO dunder attributes (`__...__`).
+2. Define ONE `class GraspConceptScene(Scene):` (or `ThreeDScene`) with `def construct(self):`.
+3. Visual palette (Swiss dark editorial — match Grasp UI `#08090B` seamlessly):
+   - Set `self.camera.background_color = "#08090B"`
+   - Primary warm ivory `#ECE9E2`, dim slate `#8E8B83`, amber accent `#E0A43E`, cyan `#63B3ED`, emerald `#4ADE80`, crimson `#F87171`.
+4. **NO LaTeX / NO `MathTex` / NO `Tex`!** Use `Text(..., font="Monospace")` or `Text(...)` with clean Unicode math (`λ`, `ψ`, `Δ`, `→`, `e^(-κx)`, `²`) so rendering NEVER fails on machines without TeX Live installed!
+5. Keep total duration **6 to 9 seconds**, high visual signal, smooth continuous motion (waves, 3D projected helices/curves, vector fields, fields, geometric deformations — NOT boring boxed slide text!).
+6. Keep generous margins inside the 16:7 wide frame (`frame_width ~ 14.2`, `frame_height ~ 6.2`) so zero text overlaps or clips at the edges.
+7. Output ONLY the Python code inside a single ```python ... ``` block."""
+
+
+def _run_manim_render(
+    code: str,
+    scene_class: str,
+    out_mp4: Path,
+    out_poster: Path,
+    cancel_event: threading.Event | None = None,
+    timeout: int = 120,
+) -> tuple[Path, Path | None]:
+    runner = detect_manim_runner()
+    if not runner:
+        raise RuntimeError("Manim is not installed locally. Install `manim` or `uv` first.")
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="grasp-manim-") as td:
+        td_path = Path(td)
+        scene_py = td_path / "scene.py"
+        cfg_file = td_path / "manim.cfg"
+        media_dir = td_path / "media"
+        scene_py.write_text(code, encoding="utf-8")
+        cfg_file.write_text(
+            "[CLI]\nbackground_color = #08090B\npixel_width = 1280\npixel_height = 560\nframe_rate = 30\n",
+            encoding="utf-8",
+        )
+        cmd = [
+            *runner,
+            "-c", str(cfg_file),
+            "--format", "mp4",
+            "--disable_caching",
+            "--media_dir", str(media_dir),
+            str(scene_py),
+            scene_class,
+        ]
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(td_path),
+            env=_sanitized_subprocess_env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        t0 = time.monotonic()
+        while proc.poll() is None:
+            if cancel_event and cancel_event.is_set():
+                proc.kill()
+                proc.wait(timeout=5)
+                raise CompileCancelledError("Manim rendering cancelled.")
+            if time.monotonic() - t0 > timeout:
+                proc.kill()
+                proc.wait(timeout=5)
+                raise RuntimeError(f"Manim rendering timed out after {timeout}s.")
+            time.sleep(0.2)
+        stdout, stderr = proc.communicate(timeout=5)
+        if proc.returncode != 0:
+            err_tail = (stderr or stdout or "Manim exited with non-zero status").strip()[-1200:]
+            raise RuntimeError(f"Manim render error: {err_tail}")
+
+        mp4s = [p for p in media_dir.rglob("*.mp4") if "partial_movie_files" not in p.parts]
+        if not mp4s:
+            raise RuntimeError("Manim finished without producing an MP4 file.")
+        raw_mp4 = sorted(mp4s, key=lambda p: p.stat().st_mtime)[-1]
+
+        ffmpeg_bin = shutil.which("ffmpeg")
+        poster_out: Path | None = None
+        if ffmpeg_bin:
+            tmp_mp4 = out_mp4.with_suffix(".tmp.mp4")
+            r_enc = subprocess.run(
+                [
+                    ffmpeg_bin, "-y", "-v", "error", "-i", str(raw_mp4),
+                    "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+                    "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp_mp4),
+                ],
+                capture_output=True, text=True, timeout=40,
+            )
+            if r_enc.returncode == 0 and tmp_mp4.exists() and tmp_mp4.stat().st_size > 2000:
+                os.replace(tmp_mp4, out_mp4)
+            else:
+                tmp_mp4.unlink(missing_ok=True)
+                shutil.copy2(raw_mp4, out_mp4)
+
+            tmp_png = out_poster.with_suffix(".tmp.png")
+            r_png = subprocess.run(
+                [
+                    ffmpeg_bin, "-y", "-v", "error", "-ss", "2.0", "-i", str(out_mp4),
+                    "-frames:v", "1", str(tmp_png),
+                ],
+                capture_output=True, text=True, timeout=20,
+            )
+            if r_png.returncode != 0 or not tmp_png.exists() or tmp_png.stat().st_size < 1000:
+                r_png = subprocess.run(
+                    [
+                        ffmpeg_bin, "-y", "-v", "error", "-i", str(out_mp4),
+                        "-frames:v", "1", str(tmp_png),
+                    ],
+                    capture_output=True, text=True, timeout=20,
+                )
+            if r_png.returncode == 0 and tmp_png.exists() and tmp_png.stat().st_size > 1000:
+                os.replace(tmp_png, out_poster)
+                poster_out = out_poster
+            else:
+                tmp_png.unlink(missing_ok=True)
+        else:
+            shutil.copy2(raw_mp4, out_mp4)
+        return out_mp4, poster_out
+
+
+def render_room_manim_animation(
+    lesson: dict[str, Any],
+    room: dict[str, Any],
+    cancel_event: threading.Event | None = None,
+) -> dict[str, Any]:
+    """Generate, AST-verify, and locally render a Manim animation for any Grasp room (1-shot auto-repair)."""
+    if not is_manim_enabled():
+        raise PermissionError("Local Manim rendering is disabled. Start Grasp with `--manim` or set GRASP_MANIM=1.")
+    if detect_manim_runner() is None:
+        raise RuntimeError("No local Manim runner found. Install `manim` or `uv` first.")
+
+    lid = lesson["id"]
+    rid = room["id"]
+    manim_dir = DATA_DIR / lid / "manim"
+    out_mp4 = manim_dir / f"{rid}.mp4"
+    out_poster = manim_dir / f"{rid}.png"
+    out_src = manim_dir / f"{rid}.py"
+
+    last_err = ""
+    for attempt in range(2):
+        if cancel_event and cancel_event.is_set():
+            raise CompileCancelledError("Manim rendering cancelled.")
+        prompt = _build_manim_scene_prompt(lesson, room, prev_error=last_err)
+        raw = call_claude_cli(prompt, timeout=120, cancel_event=cancel_event)
+        code = _extract_python_code(raw)
+        try:
+            scene_cls = validate_manim_source(code)
+            mp4_path, poster_path = _run_manim_render(
+                code, scene_cls, out_mp4, out_poster, cancel_event=cancel_event
+            )
+            out_src.parent.mkdir(parents=True, exist_ok=True)
+            out_src.write_text(code, encoding="utf-8")
+            ver = int(time.time())
+            anim: dict[str, Any] = {
+                "src": f"/media/{lid}/manim/{mp4_path.name}?v={ver}",
+                "title": str(room.get("title") or "Concept Animation")[:80],
+                "caption": f"Local Manim animation generated for {room.get('short_title') or room.get('title')}.",
+                "generated": True,
+            }
+            if poster_path is not None and poster_path.exists():
+                anim["poster"] = f"/media/{lid}/manim/{poster_path.name}?v={ver}"
+            return anim
+        except CompileCancelledError:
+            raise
+        except Exception as exc:
+            last_err = str(exc)
+            if attempt >= 1:
+                raise RuntimeError(f"Manim scene generation failed after repair retry: {last_err}") from exc
+    raise RuntimeError(f"Manim scene generation failed: {last_err}")

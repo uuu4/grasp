@@ -1,5 +1,7 @@
 # Grasp (Grasp of Knowledge)
 
+[![CI](https://github.com/uuu4/grasp/actions/workflows/ci.yml/badge.svg)](https://github.com/uuu4/grasp/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-e0a43e.svg)](LICENSE)
+
 **Don't consume lectures. Beat them.**
 
 Grasp is a local, zero-dependency, topic-agnostic **active-recall learning engine** that refuses to let you fake understanding. Instead of passive summaries, podcasts, or multiple-choice quizzes, Grasp turns any topic, PDF, notes, or YouTube lecture into **roguelike closed-book mastery rooms**, **Manim & interactive concept labs**, **3-phase Bloom's Taxonomy Boss fights**, and **atomic Markdown study notes**.
@@ -31,7 +33,7 @@ Grasp is a local, zero-dependency, topic-agnostic **active-recall learning engin
   </tr>
 </table>
 
-Ships with **four built-in English sample lessons** spanning Math/ML, Physics, Molecular Biology, and Computer Systems — *MIT 6.S184 · Flow Matching & Diffusion* (3 reproducible Manim animations + interactive labs), *Quantum Mechanics · Quantum Tunneling & Potential Barriers* (continuous Manim Schrödinger wave + exponential STM curve + STM feedback `schematic`), *Molecular Biology · CRISPR-Cas9 Gene Editing* (3D DNA double-helix Manim animations for PAM/R-loop cleavage & NHEJ vs. HDR + off-target cliff curve), and *Operating Systems · Virtual Memory & Paging* (2D vector `schematic` MMU translation & thrashing simulations + EAT `parametric_curve`) — so you can run Grasp in **30 seconds** with zero setup. Works with **OpenAI, OpenRouter, Groq, DeepSeek, local Ollama, Claude Code CLI, Anthropic API, or Gemini API**, with in-app diagnostics and `Test Connection`.
+Ships with **eight built-in English sample lessons** spanning Math, AI, Physics, Chemistry, Molecular Biology, and Computer Systems. Four are showcase lessons — *MIT 6.S184 · Flow Matching & Diffusion* (3 reproducible Manim animations + interactive labs), *Quantum Mechanics · Quantum Tunneling & Potential Barriers* (continuous Manim Schrödinger wave + exponential STM curve + STM feedback `schematic`), *Molecular Biology · CRISPR-Cas9 Gene Editing* (3D DNA double-helix Manim animations for PAM/R-loop cleavage & NHEJ vs. HDR + off-target cliff curve), and *Operating Systems · Virtual Memory & Paging* (2D vector `schematic` MMU translation & thrashing simulations + EAT `parametric_curve`). Four more were compiled by Grasp itself from a one-line topic with `--manim`, then reviewed and corrected before bundling — *Galois Theory: Why the Quintic Has No Formula*, *How Does a Hash Table Stay Fast as It Grows?*, *Transformers: How Words Learn to Look at Each Other*, and *Why Does Soap Clean Grease?* — so you can run Grasp in **30 seconds** with zero setup. Custom topics you compile automatically generate interactive 2D `schematic` and `parametric_curve` labs; start with `python3 server.py --manim` to also render on-demand local Manim animations for your own rooms. Works with **OpenAI, OpenRouter, Groq, DeepSeek, local Ollama, Claude Code CLI, Anthropic API, or Gemini API**, with in-app diagnostics and `Test Connection`.
 
 ---
 
@@ -76,11 +78,23 @@ Open **http://127.0.0.1:8765**. Optional CLI flags include `--port 8765`, `--pro
 
 **My lessons** starts empty. Choose **PDF or notes** to preview a document, **YouTube** for a video, or type a topic. You can also import a `.grasp.json` file. Grasp chooses local cover art by subject without an extra API call.
 
-**Sample library** has four ready-to-open lessons. Opening one leaves your personal library untouched. Grasp keeps saved sample progress under the original lesson ID, including progress from earlier versions. Use the lesson menu to reset a sample.
+**Sample library** has eight ready-to-open lessons. Opening one leaves your personal library untouched. Grasp keeps saved sample progress under the original lesson ID, including progress from earlier versions. Use the lesson menu to reset a sample.
 
 To try **Interactive Manim**, open **Flow Matching & Diffusion**, select **t = 0.5**, then switch to **Live lab**. The slider starts at the selected time. You can also scrub a clip, step one frame at a time, or change playback speed. The clips are pre-rendered. The companion labs run in your browser. New room lessons can reuse bundled scenes for flow transport, Euler stability, Brownian scaling, or quantum tunneling when the topic matches.
 
 Use **Configure** → **Test Connection** in the lesson menu to check your LLM backend. Configuration is saved locally to `.env` and can only be changed from localhost.
+
+### Optional: Local Manim Hook for Custom Topics (`--manim`)
+
+The bundled samples ship with pre-rendered Manim MP4s and interactive labs out of the box (zero extra installs). When you compile **your own** topics, Grasp automatically builds interactive 2D `schematic` and `parametric_curve` labs. If you also want locally rendered Manim animations for custom rooms (e.g., waves, 3D molecules, geometric flows), launch Grasp with `--manim` (or set `GRASP_MANIM=1` in `.env`):
+
+```bash
+python3 server.py --manim --open
+```
+
+- Automatically detects a local `manim` binary or `uv` (`uv run --with manim manim`) — still zero `pip install` inside Grasp.
+- Adds a **Render Manim** button inside unlocked rooms and a checkbox when creating a lesson from a topic or pasted notes. PDF generation only uses the selected pages and a single model request. You can request a render separately after opening a room.
+- **Safety-gated by default:** opt-in only, localhost + CSRF token required, strict Python AST gate (allows only `manim`, `numpy`, `math`; blocks filesystem, network, subprocess, `eval`/`exec`, and dunder escapes), and strips API keys from the render subprocess environment.
 
 ### Connect Any LLM Backend (`.env` or environment)
 
@@ -134,12 +148,14 @@ By default the CLI allows 120 seconds without new content and 480 seconds total,
 See the [development roadmap](ROADMAP.md) for the next work on source accuracy and the study interface.
 
 ### 1. Roguelike Room Mode (Any Topic, Notes, or PDF)
+
+Topic and note lessons use two additional model requests by default to check facts and grading criteria. Set `GRASP_FACTCHECK=off` to skip these checks. PDF lessons use local source matching and local visual fallbacks to stay within the previewed budget.
 - Enter any topic, paste lecture notes, or drop a `.pdf` / `.md` / `.txt` file to compile **3–6 progressive conceptual rooms** with live stage progress and real server-side cancellation (works for CS, math, physics, biology, medicine, law, economics, history — in any language).
 - Each room teaches **intuition first, formalism second**, with KaTeX math, live interactive labs (automatic declarative `schematic` 2D vector mechanism animations with bit-strips, tables, memory/slot grids, live sparkline meters, animated data rails, and click-to-predict spatial checks — plus safe zero-`eval` `parametric_curve` plotters with mandatory **Predict First** prompts), and optional Manim animations (`samples/manim_scenes.py`).
 - Press `G` (or click **Hide →**) to collapse the Gate Exam panel for distraction-free reading, highlight any confusing sentence on desktop to **Park selection (`Q`)**, and type `$...$` in Gate/Boss answers for an automatic live KaTeX preview.
 - Click **Challenge Gate** to drop the closed-book frosted shutter over the lesson and defend the core mechanism in your own words.
-- A calibrated 10-point judge (**Intuition 4 + Domain Rigor Axis 4 + Clarity 2**, pass threshold `≥ 8/10`) scores mechanism over keyword parroting with strict single-axis penalties.
-- Score `< 8/10`? The question is **burned immediately**. Debrief your blind spot inline, then click **Draw Fresh Question →** to face an unseen angle.
+- A calibrated 10-point judge (**Intuition 4 + Domain Rigor Axis 4 + Clarity 2**, pass threshold `≥ 8/10` with at least `3/4` on both 4-point axes) scores mechanism over keyword parroting with strict single-axis penalties.
+- Below that? The question is **burned immediately**. Debrief your blind spot inline, then click **Draw Fresh Question →** to face an unseen angle.
 - Clear every room to unlock the **3-Phase Bloom Boss**.
 - Open **Review mistakes** to revisit missed questions from cleared rooms in the current library. Sample reviews stay separate from your own lessons. Try the prompt from memory, then reveal the original feedback and compare it with your old answer. Practice never changes gate scores or Boss progress.
   - **Again** brings the card back in 10 minutes and restarts its schedule. **Remembered** spaces reviews by 1, 3, 7, 14 and then 30 days.
@@ -191,7 +207,7 @@ Zero third-party Python dependencies. Pure stdlib server + vanilla JS frontend:
 - `courses.py`, `pdf_source.py` and `static/course.js` handle PDF plans, source matching, input estimates and chapter generation. The [PDF.js license](static/vendor/pdfjs/LICENSE) covers the two bundled legacy modules from `pdfjs-dist@6.5.438`.
 - `server.py` — `ThreadingHTTPServer`, strict server-side room/stop/Boss gating, hidden rubric sanitization, per-route body caps, localhost + Host + CSRF-guarded `/api/config` & `/api/config/test`, background compile jobs with real cancel (`/api/jobs/*`), portable `.grasp.json` export/import, and LAN mobile upload (`/m/<lesson_id>`).
 - `compiler.py` — Multi-provider stdlib LLM router (`claude-cli`, `openai`, `ollama`, `anthropic`, `gemini`), LaTeX-safe JSON extraction + fallback repair ladder, atomic locked `lesson.json` writes, declarative `visual_spec` validator + safe ASCII math parser, Room Mode & YouTube compilers, calibrated judge, library index, and multimodal Markdown note synthesizer.
-- `samples/` — Four bundled English samples across disciplines (`flow-matching-en`, `quantum-tunneling-en`, `crispr-cas9-en`, and `virtual-memory-en`), combining reproducible Manim animations in `manim_scenes.py` (continuous ODE flows, Schrödinger wave tunneling, 3D rotating DNA double helices) with declarative 2D `schematic` hardware/protocol simulations and `parametric_curve` explorers.
+- `samples/` — Eight bundled English samples across disciplines (`flow-matching-en`, `quantum-tunneling-en`, `crispr-cas9-en`, `virtual-memory-en`, `galois-quintic-en`, `hash-table-en`, `transformers-en`, and `soap-grease-en`), combining reproducible Manim animations in `manim_scenes.py` (continuous ODE flows, Schrödinger wave tunneling, 3D rotating DNA double helices) with declarative 2D `schematic` hardware/protocol simulations and `parametric_curve` explorers.
 - `static/` — Minimal Swiss dark architectural workspace (`Instrument Sans` + `IBM Plex Mono` + `Newsreader` + KaTeX + responsive desktop/tablet/mobile layout + unified Swiss `mobile.html`).
 - `tests/test_grasp.py` — Self-contained end-to-end backend, security, provider, visual-validator, job-cancel, and import/export test suite (no live LLM calls required).
 - `tests/test_courses.py` covers reader order, type suggestions, page boundaries, concurrent jobs, cancellation, retries and the exact pages in model requests.

@@ -1,0 +1,351 @@
+{
+  "id": "transformers-en",
+  "mode": "rooms",
+  "video_id": null,
+  "title": "Transformers: How Words Learn to Look at Each Other",
+  "subject": "ai",
+  "short_name": "How Transformers Read 'It'",
+  "subtitle": "How can a pile of dot products work out what 'it' refers to?",
+  "source_ref": "University level · Topic-based",
+  "vault_folder": "transformers",
+  "rigor_label": "Math",
+  "pass_threshold": 8,
+  "duration_sec": 0,
+  "content_end_sec": 0,
+  "stops": [],
+  "rooms": [
+    {
+      "id": "room-1",
+      "index": 1,
+      "short_title": "Soft Lookup",
+      "title": "Attention: A Lookup That Never Fully Commits",
+      "subtitle": "Each token asks a question and blends the answers",
+      "visual": null,
+      "rigor_label": "Math",
+      "concept_core": "Self-attention is a differentiable soft dictionary lookup. Each token emits a query, key and value through learned linear projections. Query-key dot products give scores, softmax turns them into weights that sum to 1, and the output is the weighted average of values. Keys and queries decide where to look, values decide what is retrieved. Scaling by sqrt(d_k) keeps score variance near 1 so softmax does not saturate.",
+      "lesson_md": "### A sentence with a puzzle\n\nRead this: *The animal didn't cross the street because it was too tired.*\n\nYou instantly know that 'it' means the animal. To get there, you let 'it' glance back at the other words and pull meaning from the relevant ones. A transformer needs the same move, because a word's starting vector (its **embedding**) is the same in every sentence. On its own, 'it' knows nothing about animals.\n\n### A library with blurry search\n\nIn a Python dictionary, a query matches exactly one key and returns its value. Now make the lookup *soft*: compare the query with **every** key, and return a blend of all values, weighted by how well each key matched.\n\nEach token produces three vectors:\n\n- **Query**: what am I looking for? ('it' might ask for a thing that can be tired.)\n- **Key**: what do I advertise? ('animal' announces that it is a living noun.)\n- **Value**: what do I hand over if chosen?\n\nThe split matters. What makes a word *findable* is not necessarily what it should *contribute*. And what a word seeks usually differs from what it is.\n\n### Do it with numbers\n\nSuppose 'it' scores three words: animal $= 3$, street $= 1$, tired $= 2$. **Softmax** exponentiates and normalizes:\n\n$$\\text{weights} = \\frac{(e^3, e^1, e^2)}{e^3 + e^1 + e^2} \\approx (0.67, 0.09, 0.24)$$\n\nThe new information for 'it' is $0.67\\,v_{\\text{animal}} + 0.09\\,v_{\\text{street}} + 0.24\\,v_{\\text{tired}}$. Mostly animal, a little tiredness, barely any street.\n\n### Now the formalism\n\nThe three vectors come from learned matrices: $q = xW_Q$, $k = xW_K$, $v = xW_V$. Stack all tokens as rows and every lookup happens in parallel:\n\n$$\\text{Attention}(Q,K,V) = \\text{softmax}\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right)V$$\n\nNobody programs the rule 'pronouns seek nouns'. Gradient descent shapes $W_Q, W_K, W_V$ until useful matches score highly.\n\n### Why divide by $\\sqrt{d_k}$?\n\nA dot product adds up $d_k$ terms. If the components are independent with mean 0 and variance 1, the sum has variance $d_k$, so its typical size is $\\sqrt{d_k}$. With $d_k = 64$, scores swing by about 8 units. Softmax then puts almost all weight on one winner, and its gradient nearly vanishes, so learning stalls. Dividing by $\\sqrt{d_k}$ brings the spread back to about 1.\n\n### The catch\n\nLook at the formula again. Where does it say which word came *first*? Nowhere. 'Dog bites man' and 'man bites dog' contain the same keys and values. And one blurry lookup is hardly a mind. What else must we build around it?",
+      "seed_question": {
+        "id": "q-transformers-r1-seed",
+        "attempt_num": 1,
+        "angle": "Separating the role of values from keys and queries, and the behavior of softmax under shifts",
+        "rigor_label": "Math",
+        "prompt_md": "Take the lookup by 'it' with scores (3, 1, 2) for animal, street and tired.\n\n1. You change **only** the value vector of 'animal'. What happens to the attention weights, and what happens to the output for 'it'? Why?\n2. Instead, you add 5 to **all three** scores. What happens to the weights, and why?",
+        "placeholder": "Explain your reasoning in your own words...",
+        "rubric": {
+          "intuition": "4 points: explains that queries and keys decide where to look while values decide what is retrieved (2), so changing a value leaves weights unchanged but changes the blended output, in proportion to animal's weight of about 0.67 (2).",
+          "math": "4 points: states that the weights are unchanged under a constant shift (2) and justifies it: the factor e^5 appears in numerator and denominator and cancels, so only score differences matter (2).",
+          "clarity": "2 points: both parts answered directly with a coherent causal chain in about 3 to 5 sentences."
+        }
+      },
+      "visual_spec": {
+        "kind": "parametric_curve",
+        "title": "Why scale the dot product?",
+        "predict": "Two keys compete and x is the score gap in typical-spread units. As dimension d grows, what happens to the unscaled curve compared with the scaled one?",
+        "x_label": "score gap (spread units)",
+        "y_label": "weight on key A",
+        "x_range": [
+          -4.0,
+          4.0
+        ],
+        "y_range": [
+          0.0,
+          1.0
+        ],
+        "param": {
+          "name": "p",
+          "label": "key dimension d",
+          "min": 1.0,
+          "max": 256.0,
+          "step": 1.0,
+          "default": 64.0,
+          "unit": ""
+        },
+        "curves": [
+          {
+            "label": "scaled by sqrt(d)",
+            "expr": "1/(1+exp(-x))",
+            "color": "green",
+            "dashed": false
+          },
+          {
+            "label": "unscaled",
+            "expr": "1/(1+exp(-x*sqrt(p)))",
+            "color": "red",
+            "dashed": false
+          }
+        ]
+      },
+      "animation": {
+        "src": "/static/samples/transformers-en/room1_attention.mp4",
+        "poster": "/static/samples/transformers-en/room1_attention.png",
+        "title": "Attention as a Soft Lookup",
+        "caption": "Turn the query of 'it' and watch softmax weights pull the output between three values. Large scores saturate the blend; dividing by √d_k softens it again."
+      }
+    },
+    {
+      "id": "room-2",
+      "index": 2,
+      "short_title": "The Block",
+      "title": "The Transformer Block: Talk, Then Think",
+      "subtitle": "Order, masking, many heads and a shared running notebook",
+      "visual": null,
+      "rigor_label": "Math",
+      "concept_core": "Unmasked self-attention is permutation equivariant, so positional information must be injected. A transformer block alternates communication (multi-head attention across positions) with computation (an MLP applied to each position independently), each added to a residual stream. A causal mask sets future scores to negative infinity before softmax so a language model cannot see the tokens it must predict. Stacking blocks composes information across positions.",
+      "lesson_md": "### The shuffled meeting\n\nPicture people in a meeting where anyone can hear anyone, but there are no seats and no speaking order. Shuffle them and each person hears exactly the same things. Unmasked self-attention is like that: reorder the input tokens and the outputs are reordered the same way, with identical contents. This is **permutation equivariance**.\n\nSo 'dog' in *dog bites man* and in *man bites dog* would get the same vector. The fix is to give everyone a seat number: add **positional information** to the embeddings, or (as in rotary embeddings) build relative position into how queries and keys are compared.\n\n### Several conversations at once\n\nOne softmax makes one blend. But 'bit' may need to know *who* bit and *whom* at the same time. **Multi-head attention** runs several smaller lookups in parallel, each with its own projections, then concatenates and mixes the results. Each head is free to learn a different kind of relationship.\n\n### Talk, then think\n\nThink of each position as holding a notebook, called the **residual stream**. A block writes into it twice:\n\n1. **Talk** (attention): gather information from other positions.\n2. **Think** (MLP): process your own notes, alone, using the same small network at every position.\n\n$$h' = h + \\text{Attn}(\\text{LN}(h)), \\qquad h'' = h' + \\text{MLP}(\\text{LN}(h'))$$\n\nThe $+$ matters. Each sublayer *adds an edit* instead of replacing the notes, so information and gradients have a direct path through dozens of layers. **LN** (layer normalization) keeps the numbers in a stable range.\n\n### Depth means relays\n\nIn *The keys to the old cabinet are lost*, one layer might let 'cabinet' absorb 'old'. A later layer can then read an already enriched 'cabinet'. Stacking lets meaning travel in hops and be transformed between them.\n\n### No peeking\n\nA language model learns by predicting the next token at *every* position simultaneously. If position 2 could attend to position 3, it would simply copy the answer. The **causal mask** sets every future score to $-\\infty$ before softmax:\n\n$$\\alpha_{ij} = 0 \\quad \\text{for all } j > i$$\n\nOne forward pass over $n$ tokens then yields $n$ honest training examples.\n\n### The price\n\nEvery token compares itself with every token it may see, so work and weight storage in the standard form grow like $n^2$. Doubling the context roughly quadruples attention cost. That is the pressure behind much of modern transformer engineering.\n\nYou now have the whole machine: lookup, position, heads, thinking, and a mask. The boss will test whether you can break it and repair it.",
+      "seed_question": {
+        "id": "q-transformers-r2-seed",
+        "attempt_num": 1,
+        "angle": "Order blindness and the division of labor between attention and the MLP",
+        "rigor_label": "Math",
+        "prompt_md": "1. Remove all positional information from an **unmasked** transformer. Why can't adding 50 more layers make it distinguish who bit whom in *dog bites man* versus *man bites dog*?\n2. The MLP never mixes positions. So how can the MLP at position 3 end up computing something that depends on token 1?",
+        "placeholder": "Explain your reasoning in your own words...",
+        "rubric": {
+          "intuition": "4 points: explains that attention first writes information from token 1 into position 3's residual stream (2), and the MLP then processes that enriched vector locally (2).",
+          "math": "4 points: argues that every layer (attention, position-wise MLP, residual, layer norm) is permutation equivariant (2), so their composition is too, and each word receives the same vector in both sentences at any depth (2).",
+          "clarity": "2 points: both parts answered with a clear mechanism in about 3 to 5 sentences."
+        }
+      },
+      "visual_spec": {
+        "kind": "schematic",
+        "version": 1,
+        "title": "Causal talk, private think",
+        "predict": "When the middle token updates, which tokens may it read?",
+        "elements": {
+          "tok": {
+            "type": "strip",
+            "title": "Keys and values by position",
+            "segs": [
+              {
+                "id": "dog",
+                "label": "pos 1",
+                "value": "dog",
+                "w": 1,
+                "tone": "p1",
+                "state": "idle"
+              },
+              {
+                "id": "bit",
+                "label": "pos 2",
+                "value": "bit",
+                "w": 1,
+                "tone": "p2",
+                "state": "idle"
+              },
+              {
+                "id": "man",
+                "label": "pos 3",
+                "value": "man",
+                "w": 1,
+                "tone": "p3",
+                "state": "idle"
+              }
+            ]
+          },
+          "res": {
+            "type": "strip",
+            "title": "Residual stream",
+            "segs": [
+              {
+                "id": "r1",
+                "label": "pos 1",
+                "value": "dog",
+                "w": 1,
+                "tone": "neutral",
+                "state": "idle"
+              },
+              {
+                "id": "r2",
+                "label": "pos 2",
+                "value": "bit",
+                "w": 1,
+                "tone": "neutral",
+                "state": "idle"
+              },
+              {
+                "id": "r3",
+                "label": "pos 3",
+                "value": "man",
+                "w": 1,
+                "tone": "neutral",
+                "state": "idle"
+              }
+            ]
+          }
+        },
+        "layout": [
+          [
+            "tok"
+          ],
+          [
+            "res"
+          ]
+        ],
+        "links": [],
+        "steps": [
+          {
+            "caption": "Each position starts with its own notes: token identity plus position.",
+            "ops": [
+              {
+                "op": "focus",
+                "targets": [
+                  "tok",
+                  "res"
+                ],
+                "p": 1
+              }
+            ]
+          },
+          {
+            "caption": "Position 2 ('bit') is about to attend. The causal mask hides one token from it.",
+            "ops": [
+              {
+                "op": "set",
+                "target": "tok.man",
+                "p": 1,
+                "state": "dim"
+              }
+            ],
+            "ask": {
+              "pick": "tok",
+              "answer": "tok.man",
+              "hint": "Which token lies in the future of position 2?"
+            }
+          },
+          {
+            "caption": "Talk: 'bit' reads 'dog' and itself, then ADDS the blend to its own stream.",
+            "ops": [
+              {
+                "op": "send",
+                "from": "tok.dog",
+                "to": "res.r2",
+                "p": 1,
+                "merge": false,
+                "text": "who",
+                "tone": "p1"
+              },
+              {
+                "op": "send",
+                "from": "tok.bit",
+                "to": "res.r2",
+                "p": 1,
+                "merge": false,
+                "text": "self",
+                "tone": "p2"
+              },
+              {
+                "op": "set",
+                "target": "res.r2",
+                "p": 2,
+                "value": "bit+dog",
+                "tone": "accent"
+              }
+            ]
+          },
+          {
+            "caption": "Think: the MLP transforms position 2 alone. No other position is read.",
+            "ops": [
+              {
+                "op": "set",
+                "target": "res.r2",
+                "p": 1,
+                "value": "dog bit",
+                "tone": "ok",
+                "state": "active"
+              }
+            ]
+          },
+          {
+            "caption": "Position 3 may read all three tokens, so 'man' can learn it was the one bitten.",
+            "ops": [
+              {
+                "op": "set",
+                "target": "tok.man",
+                "p": 1,
+                "state": "idle"
+              },
+              {
+                "op": "send",
+                "from": "tok.dog",
+                "to": "res.r3",
+                "p": 2,
+                "merge": false,
+                "text": "dog",
+                "tone": "p1"
+              },
+              {
+                "op": "send",
+                "from": "tok.bit",
+                "to": "res.r3",
+                "p": 2,
+                "merge": false,
+                "text": "bit",
+                "tone": "p2"
+              },
+              {
+                "op": "send",
+                "from": "tok.man",
+                "to": "res.r3",
+                "p": 2,
+                "merge": false,
+                "text": "self",
+                "tone": "p3"
+              },
+              {
+                "op": "set",
+                "target": "res.r3",
+                "p": 3,
+                "value": "man+ctx",
+                "tone": "accent"
+              }
+            ]
+          }
+        ],
+        "teaches": "Attention moves information only from current and earlier positions, while the MLP works inside one position."
+      }
+    }
+  ],
+  "boss": {
+    "title": "The Architect's Trial",
+    "phases": [
+      {
+        "id": "phase-1",
+        "bloom_label": "Phase 1 · Apply",
+        "title": "The too-perfect model",
+        "prompt_md": "A next-token model reaches almost zero training loss very quickly, yet generates nonsense. You find that it has **no causal mask**.\n\n1. Explain the mechanism that produces both symptoms.\n2. A teammate proposes computing the ordinary softmax and then setting future weights to zero, **without renormalizing**. Is any future information still getting through? Explain.",
+        "placeholder": "Diagnose the failure...",
+        "rubric": "Accept if: (a) during training each position can attend to later tokens, including the very token it must predict, so it learns to copy the answer; (b) at generation time the future does not exist, so the learned strategy fails; (c) identifies that the softmax denominator still includes future scores, so the total weight remaining on past tokens depends on future content and leaks information; (d) proposes setting future scores to negative infinity before softmax (renormalizing after zeroing is also mathematically valid)."
+      },
+      {
+        "id": "phase-2",
+        "bloom_label": "Phase 2 · Analyze · Transfer",
+        "title": "The sensor warehouse",
+        "prompt_md": "A warehouse has temperature sensors at fixed 3D locations, all reporting at the same instant, and some are faulty. You want a transformer to output a corrected reading for every sensor, and the order of sensors in the data file is arbitrary.\n\nWhat is a token, what positional information would you supply, and would you use a causal mask? Then say what happens to attention cost if you go from 500 to 5,000 sensors.",
+        "placeholder": "Design your model and justify each choice...",
+        "rubric": "Accept if: each sensor is a token carrying its reading (optionally with a sensor ID or status); physical 3D coordinates or pairwise distances are encoded, not the file index; no causal mask because there is no prediction order and every sensor may use all others, with permutation equivariance being desirable; cost of standard all-pairs attention grows about 100 times for a 10-fold increase. A bonus insight such as restricting attention to nearby sensors or hiding some readings during training is welcome but not required."
+      },
+      {
+        "id": "phase-3",
+        "bloom_label": "Phase 3 · Evaluate",
+        "title": "Two tempting claims",
+        "prompt_md": "Expose the flaw in **both** claims.\n\n**Claim A:** 'The attention heatmap shows that this output token put 90% of its weight on one input word, so that word caused 90% of the prediction.'\n\n**Claim B:** 'With model width fixed and the usual head size $d_k = d_{\\text{model}}/h$, doubling the number of heads $h$ doubles the attention parameters, so the model is strictly more powerful.'",
+        "placeholder": "Refute Claim A, then Claim B...",
+        "rubric": "Accept if Claim A is rejected with a mechanism: a weight is not a causal contribution, because the size and direction of value vectors matter, and other heads, residual stream, MLPs and later layers also shape the output; attended positions in deeper layers already mix many words; causal claims need interventions such as ablation or patching. Accept if Claim B is rejected: each head's dimension halves as heads double, so total projection parameters stay essentially the same; it is a trade of more distinct attention patterns for less capacity per head, with no strict gain guaranteed."
+      }
+    ]
+  },
+  "state": {
+    "max_watched_sec": 0,
+    "video_completed": false,
+    "rooms_completed": false,
+    "passed_stops": {},
+    "room_progress": {},
+    "boss_phase_idx": 0,
+    "boss_defeated": false,
+    "boss_breaks": [],
+    "questions": [],
+    "frames": [],
+    "notebook_pages": [],
+    "vault_draft": null,
+    "vault_committed": false
+  }
+}

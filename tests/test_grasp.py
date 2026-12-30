@@ -6,6 +6,7 @@ import copy
 import http.client
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -306,7 +307,7 @@ class TestHttpFlow(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(index["lessons"], [])
             samples = {s["id"]: s for s in index["samples"]}
-            self.assertEqual(len(samples), 4)
+            self.assertEqual(len(samples), 8)
             self.assertTrue(samples["flow-matching-en"]["has_manim"])
             self.assertEqual(samples["virtual-memory-en"]["subject"], "computing")
             url = "/api/lessons/flow-matching-en"
@@ -332,7 +333,7 @@ class TestHttpFlow(unittest.TestCase):
             self.assertEqual(personal["subject"], "ai")
             _, result = self.req("POST", f"/api/lessons/{personal['id']}/delete", {})
             self.assertEqual(result["lessons"], [])
-            self.assertEqual(len(result["samples"]), 4)
+            self.assertEqual(len(result["samples"]), 8)
 
     def test_manim_seeking(self):
         path = "/static/samples/flow-matching-en/room1_flow.mp4"
@@ -1094,6 +1095,18 @@ class TestProvidersAndBundledSamples(unittest.TestCase):
             norm, errs = compiler.validate_schematic_spec_detailed(phys["rooms"][2]["visual_spec"])
             self.assertEqual(errs, [])
             self.assertIsNotNone(norm)
+
+            # Lessons compiled by Grasp itself with --manim, then corrected by hand before bundling
+            for sid, animated in (("galois-quintic-en", 0), ("hash-table-en", 1), ("transformers-en", 0), ("soap-grease-en", 0)):
+                with self.subTest(sample=sid), mock.patch.object(compiler, "DATA_DIR", tmp / "lessons"):
+                    self.assertIn(sid, bundled)
+                    extra = compiler.load_lesson(sid)
+                    self.assertEqual(len(extra["boss"]["phases"]), 3)
+                    self.assertEqual(extra["state"]["room_progress"], {})
+                    e_anim = extra["rooms"][animated]["animation"]
+                    for key, floor in (("src", 20_000), ("poster", 5_000)):
+                        self.assertTrue(e_anim[key].startswith(f"/static/samples/{sid}/"))
+                        self.assertGreater((ROOT / e_anim[key].lstrip("/")).stat().st_size, floor)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -1109,6 +1122,7 @@ class TestLessonLibrary(unittest.TestCase):
             self.assertEqual(compiler.lesson_subject({"title": title, "subject": "../bad"}), subject)
         self.assertEqual(compiler.lesson_subject({"title": "Notes", "subject": "law"}), "law")
 
+    @mock.patch.dict(os.environ, {"GRASP_FACTCHECK": "off"})
     def test_compilation_selects_only_bundled_manim_scenes(self):
         plan = {"title": "Numerical integration", "subject": "math", "rooms": [
             {"title": "Euler", "manim_scene": "euler_decay"},
@@ -1184,6 +1198,7 @@ class TestCouncilReleaseFeatures(unittest.TestCase):
         self.assertTrue(compiler.math.isnan(compiler.eval_safe_math_expr("2 ^ 999", 1.0, 1.0)))
         self.assertTrue(compiler.math.isnan(compiler.eval_safe_math_expr("1 / (x - x)", 2.0, 1.0)))
 
+    @mock.patch.dict(os.environ, {"GRASP_FACTCHECK": "off"})
     def test_compile_fallback_ladder_strips_visuals_on_broken_json(self):
         tmp = Path(tempfile.mkdtemp(prefix="grasp-fb-"))
         valid_plan = {
@@ -1390,6 +1405,14 @@ class TestCouncilReleaseFeatures(unittest.TestCase):
             self.assertIsNotNone(norm)
             self.assertEqual(norm["kind"], "schematic")
 
+        # 1b) Coerce elements array with explicit ids into dict (common LLM shape)
+        as_list = copy.deepcopy(vm["rooms"][0]["visual_spec"])
+        as_list["elements"] = [{"id": k, **v} for k, v in as_list["elements"].items()]
+        norm_l, errs_l = compiler.validate_schematic_spec_detailed(as_list)
+        self.assertEqual(errs_l, [])
+        self.assertIsNotNone(norm_l)
+        self.assertIsInstance(norm_l["elements"], dict)
+
         # 2) Reject unknown key at root / op level
         bad_key = copy.deepcopy(vm["rooms"][0]["visual_spec"])
         bad_key["pixel_width"] = 900
@@ -1442,6 +1465,381 @@ class TestCouncilReleaseFeatures(unittest.TestCase):
                 self.assertIn("Navier-Stokes", rec["reason"])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestLocalManimHook(unittest.TestCase):
+    """Tests for opt-in local --manim hook: AST safety gate, env stripping, HTTP CSRF/403, and graceful fallback."""
+
+    def test_ast_safety_gate_accepts_clean_scene_and_blocks_escapes(self):
+        good = (
+            "from manim import *\n"
+            "import numpy as np\n"
+            "import math\n\n"
+            "class WaveDemo(Scene):\n"
+            "    def construct(self):\n"
+            "        self.camera.background_color = '#08090B'\n"
+            "        dot = Dot(np.array([math.sin(0.5), 0.0, 0.0]))\n"
+            "        self.play(FadeIn(dot))\n"
+        )
+        self.assertEqual(compiler.validate_manim_source(good), "WaveDemo")
+
+        bad_cases = [
+            "import os\nfrom manim import *\nclass S(Scene):\n    def construct(self): os.system('id')\n",
+            "from subprocess import Popen\nfrom manim import *\nclass S(Scene):\n    def construct(self): pass\n",
+            "from manim import *\nclass S(Scene):\n    def construct(self): open('/etc/passwd').read()\n",
+            "from manim import *\nclass S(Scene):\n    def construct(self): eval('1+1')\n",
+            "from manim import *\nclass S(Scene):\n    def construct(self): ().__class__.__bases__\n",
+            "from manim import *\nclass S(Scene):\n    def construct(self): type('X', (), {})\n",
+            "from manim import *\ndef helper(): return 1\n",
+        ]
+        for bad in bad_cases:
+            with self.assertRaises(ValueError, msg=f"AST gate failed to reject: {bad!r}"):
+                compiler.validate_manim_source(bad)
+
+    def test_sanitized_subprocess_env_strips_secrets(self):
+        with mock.patch.dict("os.environ", {
+            "OPENAI_API_KEY": "sk-secret",
+            "ANTHROPIC_API_KEY": "sk-ant-secret",
+            "GEMINI_API_KEY": "gm-secret",
+            "GITHUB_TOKEN": "ghp_secret",
+            "CUSTOM_SECRET": "topsecret",
+            "PATH": "/usr/bin:/bin",
+        }, clear=True):
+            env = compiler._sanitized_subprocess_env()
+        self.assertEqual(env.get("PATH"), "/usr/bin:/bin")
+        for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GITHUB_TOKEN", "CUSTOM_SECRET"):
+            self.assertNotIn(k, env)
+
+    def test_manim_endpoint_opt_in_csrf_render_media_and_export_isolation(self):
+        tmp = Path(tempfile.mkdtemp(prefix="grasp-manim-http-"))
+        data_dir = tmp / "data"
+        (data_dir / ROOMS_LESSON_ID).mkdir(parents=True)
+        (data_dir / ROOMS_LESSON_ID / "lesson.json").write_text(
+            json.dumps(_sample_rooms_lesson(), ensure_ascii=False), encoding="utf-8"
+        )
+        patches = [
+            mock.patch.object(compiler, "DATA_DIR", data_dir),
+            mock.patch.object(compiler, "BASE_DIR", tmp),
+        ]
+        for p in patches:
+            p.start()
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.GraspHandler)
+        port = httpd.server_address[1]
+        th = threading.Thread(target=httpd.serve_forever, daemon=True)
+        th.start()
+
+        def req(method, path, body=None, extra_headers=None):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            try:
+                data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
+                hdrs = {}
+                if data is not None:
+                    hdrs["Content-Type"] = "application/json"
+                if extra_headers:
+                    hdrs.update(extra_headers)
+                conn.request(method, path, body=data, headers=hdrs)
+                r = conn.getresponse()
+                raw = r.read()
+                try:
+                    return r.status, json.loads(raw.decode("utf-8"))
+                except ValueError:
+                    return r.status, raw
+            finally:
+                conn.close()
+
+        good_code = (
+            "```python\n"
+            "from manim import *\n"
+            "class GraspConceptScene(Scene):\n"
+            "    def construct(self):\n"
+            "        self.wait(1)\n"
+            "```"
+        )
+
+        def fake_render(code, scene_cls, out_mp4, out_poster, cancel_event=None, timeout=120):
+            out_mp4.parent.mkdir(parents=True, exist_ok=True)
+            out_mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 1024)
+            out_poster.write_bytes(PNG_1x1)
+            return out_mp4, out_poster
+
+        try:
+            url = f"/api/lessons/{ROOMS_LESSON_ID}/rooms/room-1/manim"
+            # 1) Missing CSRF token -> 403
+            with mock.patch.dict("os.environ", {"GRASP_MANIM": "1"}, clear=False):
+                st, _ = req("POST", url, {})
+                self.assertEqual(st, 403)
+
+            # 2) Opt-in disabled -> 403 even with CSRF token
+            with mock.patch.dict("os.environ", {"GRASP_MANIM": "0"}, clear=False):
+                st, _ = req("POST", url, {}, extra_headers={"X-Grasp-Token": server.CSRF_TOKEN})
+                self.assertEqual(st, 403)
+
+            # 3) Enabled + CSRF + mocked Manim runner -> 200, serves /media/<id>/manim/room-1.mp4, stripped on export
+            with mock.patch.dict("os.environ", {"GRASP_MANIM": "1"}, clear=False), \
+                 mock.patch.object(compiler, "detect_manim_runner", return_value=["manim"]), \
+                 mock.patch.object(compiler, "call_claude_cli", return_value=good_code), \
+                 mock.patch.object(compiler, "_run_manim_render", side_effect=fake_render):
+                st, cfg = req("GET", "/api/config")
+                self.assertEqual(st, 200)
+                self.assertTrue(cfg["manim_enabled"])
+                self.assertTrue(cfg["manim_available"])
+
+                st, res = req("POST", url, {}, extra_headers={"X-Grasp-Token": server.CSRF_TOKEN})
+                self.assertEqual(st, 200, res)
+                anim = res["animation"]
+                self.assertTrue(anim["src"].startswith(f"/media/{ROOMS_LESSON_ID}/manim/room-1.mp4"))
+                self.assertTrue((data_dir / ROOMS_LESSON_ID / "manim" / "room-1.py").exists())
+
+                # Serve rendered MP4 over HTTP
+                mp4_url = anim["src"].split("?", 1)[0]
+                st_m, raw_mp4 = req("GET", mp4_url)
+                self.assertEqual(st_m, 200)
+                self.assertTrue(raw_mp4.startswith(b"\x00\x00\x00\x18ftypmp42"))
+
+                # Portable export strips local /media/ animation links so shared files stay valid
+                st_e, pkg = req("GET", f"/api/lessons/{ROOMS_LESSON_ID}/export")
+                self.assertEqual(st_e, 200)
+                self.assertNotIn("animation", pkg["lesson"]["rooms"][0])
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            th.join(5)
+            for p in reversed(patches):
+                p.stop()
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_compile_room_lesson_manim_failure_never_breaks_lesson(self):
+        tmp = Path(tempfile.mkdtemp(prefix="grasp-manim-fb-"))
+        valid_plan = {
+            "title": "Wave Mechanics",
+            "short_name": "Waves",
+            "rigor_label": "Math",
+            "rooms": [
+                {
+                    "id": "room-1", "index": 1, "short_title": "Wave",
+                    "title": "Standing Waves", "subtitle": "Nodes", "concept_core": "Standing waves",
+                    "lesson_md": "### Nodes\n\nWave interference.",
+                    "seed_question": {"prompt_md": "Why nodes?", "rubric": {"intuition": "i", "math": "m", "clarity": "c"}},
+                },
+                {
+                    "id": "room-2", "index": 2, "short_title": "Harmonics",
+                    "title": "Harmonics", "subtitle": "Modes", "concept_core": "Discrete modes",
+                    "lesson_md": "### Harmonics\n\nQuantized modes.",
+                    "seed_question": {"prompt_md": "Why discrete?", "rubric": {"intuition": "i", "math": "m", "clarity": "c"}},
+                },
+            ],
+            "boss": {"title": "Boss", "phases": [{"id": "p1", "bloom_label": "Phase 1 · Apply", "title": "T", "prompt_md": "P", "rubric": "R"}]},
+        }
+        try:
+            with mock.patch.object(compiler, "DATA_DIR", tmp / "lessons"), \
+                 mock.patch.dict("os.environ", {"GRASP_MANIM": "1"}, clear=False), \
+                 mock.patch.object(compiler, "detect_manim_runner", return_value=["manim"]), \
+                 mock.patch.object(compiler, "call_claude_cli", return_value=json.dumps(valid_plan)), \
+                 mock.patch.object(compiler, "render_room_manim_animation", side_effect=RuntimeError("manim boom")):
+                les = compiler.compile_room_lesson("Wave Mechanics", num_rooms=2, generate_manim=True)
+            self.assertEqual(len(les["rooms"]), 2)
+            self.assertNotIn("animation", les["rooms"][0])
+            gap_file = tmp / "lessons" / "_visual_gaps.jsonl"
+            self.assertTrue(gap_file.exists())
+            self.assertIn("manim_render_failed", gap_file.read_text(encoding="utf-8"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _tiny_schematic(cell="Hız"):
+    return {
+        "kind": "schematic", "version": 1, "title": "Döngü", "predict": "Önce hangisi değişir?",
+        "elements": {
+            "t": {"type": "table", "title": "Durum", "cols": ["Ad", "Değer"], "rows": [[cell, "1"], ["Yük", "2"]]},
+        },
+        "layout": [["t"]], "links": [],
+        "steps": [
+            {"caption": "Başlangıç.", "ops": [{"op": "focus", "targets": ["t"], "p": 1}]},
+            {"caption": "Hangisi artar?", "ask": {"pick": "t", "answer": "t.r1", "hint": "Yüke bak."},
+             "ops": [{"op": "focus", "targets": ["t"], "p": 1},
+                     {"op": "set", "target": "t.r1.c1", "value": "9", "tone": "bad", "p": 2}]},
+        ],
+    }
+
+
+class CustomTopicRobustnessTest(unittest.TestCase):
+    """Failures found by compiling unfamiliar topics end to end."""
+
+    def _plan(self, visual_spec):
+        room = {
+            "title": "Oda", "lesson_md": "### Giriş\n\nIşık hızı 300 km/s kadardır.",
+            "seed_question": {"prompt_md": "Neden?", "rubric": {"intuition": "a", "math": "b", "clarity": "c"}},
+            "visual_spec": visual_spec,
+        }
+        return {"title": "Ders", "subject": "physics", "rooms": [room], "boss": {"phases": []}}
+
+    def _compile(self, *replies):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(compiler, "DATA_DIR", Path(tmp)), \
+                mock.patch.object(compiler, "call_claude_cli", side_effect=list(replies)) as cli:
+            return compiler.compile_room_lesson("Işık", num_rooms=2), cli
+
+    def test_prompt_states_the_limits_the_validator_enforces(self):
+        prompt = compiler._build_room_compile_prompt("Işık", "lise", 3, "", "")
+        self.assertIn("each cell <=10ch", prompt)
+        self.assertIn("unit(<=10ch)", prompt)
+        self.assertIn("play only AFTER the learner answers", prompt)
+        self.assertNotIn("STRICT ASCII ONLY inside `visual_spec`", prompt)
+
+    def test_long_unit_is_reported_instead_of_cut_mid_word(self):
+        spec = _tiny_schematic()
+        spec["elements"]["m"] = {"type": "meter", "title": "Kalan", "value": 1, "max": 2, "unit": "shuffles"}
+        spec["layout"].append(["m"])
+        self.assertEqual(compiler.validate_visual_spec(spec)["elements"]["m"]["unit"], "shuffles")
+        spec["elements"]["m"]["unit"] = "permutations"
+        self.assertIn("unit", compiler.validate_schematic_spec_detailed(spec)[1][0])
+
+    def test_rejected_schematic_is_repaired_once(self):
+        bad = _tiny_schematic("çok uzun bir hücre")
+        lesson, cli = self._compile(
+            json.dumps(self._plan(bad)), json.dumps(_tiny_schematic()), '{"fixes": []}')
+        self.assertEqual(lesson["rooms"][0]["visual_spec"]["kind"], "schematic")
+        self.assertIn("18ch > 10ch", cli.call_args_list[1].args[0])
+
+    def test_failed_schematic_repair_never_breaks_the_lesson(self):
+        lesson, _ = self._compile(
+            json.dumps(self._plan(_tiny_schematic("çok uzun bir hücre"))), RuntimeError("down"), RuntimeError("down"))
+        self.assertEqual(lesson["rooms"][0]["lesson_md"].count("300 km/s"), 1)
+
+    def test_fact_check_applies_only_verbatim_fixes(self):
+        fixes = {"fixes": [
+            {"id": "room-1", "old": "300 km/s", "new": "300.000 km/s"},
+            {"id": "room-1", "old": "derste olmayan cümle", "new": "x"},
+            {"id": "room-1", "old": "Yük", "new": "x"},
+            {"id": "room-9", "old": "300 km/s", "new": "x"},
+        ]}
+        lesson, _ = self._compile(json.dumps(self._plan(_tiny_schematic())), json.dumps(fixes))
+        room = lesson["rooms"][0]
+        self.assertIn("300.000 km/s", room["lesson_md"])
+        self.assertEqual(room["visual_spec"]["elements"]["t"]["rows"][1][0], "Yük")
+
+    def test_fact_check_cannot_break_a_valid_lab(self):
+        rooms = [{"id": "room-1", "lesson_md": "m", "visual_spec": compiler.validate_visual_spec(_tiny_schematic("Hızlanma"))}]
+        reply = '{"fixes": [{"id": "room-1", "old": "Hızlanma", "new": "Çok uzun ivmelenme"}]}'
+        with mock.patch.object(compiler, "call_claude_cli", return_value=reply):
+            self.assertEqual(compiler._fact_check_rooms("t", rooms, [], ""), 0)
+        self.assertEqual(rooms[0]["visual_spec"]["elements"]["t"]["rows"][0][0], "Hızlanma")
+
+    def test_fact_check_can_be_disabled(self):
+        with mock.patch.dict(os.environ, {"GRASP_FACTCHECK": "off"}):
+            _, cli = self._compile(json.dumps(self._plan(None)))
+        self.assertEqual(cli.call_count, 1)
+
+    def test_gate_needs_three_on_both_main_axes(self):
+        room = {"title": "R", "concept_core": "c"}
+        q = {"prompt_md": "q", "rubric": {}}
+        cases = {(4, 4, 2): True, (3, 4, 2): True, (4, 3, 1): True, (3, 3, 2): True,
+                 (2, 4, 2): False, (4, 2, 2): False, (3, 3, 1): False}
+        for (i, m, c), expected in cases.items():
+            raw = json.dumps({"breakdown": {"intuition": i, "math": m, "clarity": c},
+                              "feedback_md": "f", "gap_summary": "the gap"})
+            with mock.patch.object(compiler, "call_claude_cli", return_value=raw):
+                res = compiler.evaluate_room_answer(room, q, "an answer")
+            self.assertEqual(res["passed"], expected, (i, m, c))
+            self.assertEqual(res["gap_summary"], "" if expected else "the gap")
+
+    def test_gate_never_passes_an_open_part(self):
+        room = {"title": "R", "concept_core": "c"}
+        q = {"prompt_md": "q", "rubric": {}}
+        for status, expected in {"ok": True, "wrong": True, "missing": False, "Restated ": False}.items():
+            raw = json.dumps({"parts": [{"ask": "a", "quote": "x", "status": "ok"}, {"ask": "b", "status": status}],
+                              "breakdown": {"intuition": 4, "math": 4, "clarity": 2},
+                              "feedback_md": "f", "gap_summary": "the gap"})
+            with mock.patch.object(compiler, "call_claude_cli", return_value=raw):
+                res = compiler.evaluate_room_answer(room, q, "an answer")
+            self.assertEqual(res["passed"], expected, status)
+            self.assertEqual(res["score"], 10 if expected else 8)
+
+    def test_fact_check_runs_two_readers_and_survives_one_failing(self):
+        rooms = [{"id": "room-1", "lesson_md": "The tab is the bar's debt."}]
+        phases = [{"id": "phase-1", "prompt_md": "Why?", "rubric": "Why, and proposes a fix."}]
+
+        def reader(prompt, **kw):
+            if "exam moderator" in prompt:
+                return '{"fixes": [{"id": "phase-1", "old": "Why, and proposes a fix.", "new": "Explains why."}]}'
+            raise RuntimeError("down")
+
+        with mock.patch.object(compiler, "call_claude_cli", side_effect=reader) as cli:
+            self.assertEqual(compiler._fact_check_rooms("t", rooms, phases, ""), 1)
+        self.assertEqual(cli.call_count, 2)
+        self.assertEqual(phases[0]["rubric"], "Explains why.")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_burn_card_explains_an_axis_shortfall(self):
+        src = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+        fn = re.search(r"^function axisShortfall\(.*?^}", src, re.M | re.S).group(0)
+        js = fn + """
+const ev = (i, m, c) => ({score: i + m + c, breakdown: {intuition: i, math: m, clarity: c}});
+console.log(JSON.stringify([axisShortfall(ev(2,4,2), 8, {}), axisShortfall(ev(4,2,2), 8, {rigor_label: 'Yapı'}),
+  axisShortfall(ev(2,3,2), 8, {}), axisShortfall(ev(3,3,2), 8, {}), axisShortfall(null, 8, {})]));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ["Intuition needs at least 3/4 to clear.", "Yapı needs at least 3/4 to clear.", "", "", ""])
+
+    def test_damped_oscillation_expression_fits_and_limits_match_js(self):
+        # A second-order step response, the standard PID picture, is 121 characters and 96 tokens.
+        expr = ("1-exp(-((0.4+p)/2)*x)*(cos(2*sqrt(1-((0.4+p)/4)^2)*x)+(((0.4+p)/4)/sqrt(1-((0.4+p)/4)^2))"
+                "*sin(2*sqrt(1-((0.4+p)/4)^2)*x))")
+        self.assertGreater(len(expr), 120)
+        self.assertAlmostEqual(compiler.eval_safe_math_expr(expr, 0, 0.6), 0.0)
+        self.assertAlmostEqual(compiler.eval_safe_math_expr(expr, 40, 0.6), 1.0, places=3)
+        with self.assertRaises(ValueError):
+            compiler.eval_safe_math_expr("x+" * 119 + "x+x+x", 1, 1)
+        with self.assertRaises(ValueError):
+            compiler.eval_safe_math_expr("+".join(["x"] * 81), 1, 1)
+        js = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn(f"expr.length > {compiler.MAX_EXPR_CHARS})", js)
+        self.assertIn(f"toks.length > {compiler.MAX_EXPR_TOKENS})", js)
+
+    def test_curve_labels_and_units_stay_readable(self):
+        curve = {
+            "kind": "parametric_curve", "title": "Direnç", "predict": "Hangi eğri önce yükselir?",
+            "x_range": [0, 1], "y_range": [0, 1],
+            "param": {"min": 0, "max": 2, "unit": "1/saat", "label": "Duyarlılar üzerindeki ilaç baskısı"},
+            "curves": [{"label": "Göreli mikrodurum sayısı (büyük N yaklaşımı)", "expr": "x*p"}],
+        }
+        spec = compiler.validate_visual_spec(curve)
+        self.assertEqual(spec["param"]["unit"], "/saat")
+        self.assertEqual(spec["param"]["label"], "Duyarlılar üzerindeki ilaç baskısı")
+        self.assertEqual(spec["curves"][0]["label"], "Göreli mikrodurum sayısı (büyük N")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_markdown_tables_and_spaced_superscripts_render(self):
+        src = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+        fns = "\n".join(re.search(rf"^function {n}\(.*?^}}", src, re.M | re.S).group(0)
+                        for n in ("esc", "inline", "mdToHtml", "formatSchUnit"))
+        md = "Önce\n| Ad | **Değer** |\n|---|:--:|\n| $|x|$ | $-10\\,^\\circ$ |\nSonra"
+        js = f"var L = null, S = {{}};\n{fns}\nconsole.log(JSON.stringify([mdToHtml({json.dumps(md)}), formatSchUnit('kg'), formatSchUnit('şok'), formatSchUnit('%')]));"
+        html, kg, sok, pct = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertIn("<th>Ad</th><th><b>Değer</b></th>", html)
+        self.assertIn("<td>$|x|$</td><td>$-10\\,{}^\\circ$</td>", html)
+        self.assertTrue(html.startswith("<p>Önce</p>") and html.endswith("<p>Sonra</p>"))
+        self.assertEqual((kg, sok, pct), (" kg", " şok", "%"))
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_ask_step_hides_the_answer_until_it_is_given(self):
+        src = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+        names = ("cloneSchState", "buildSchematicBaseState", "resolveSchAnchorRef", "clearTransientStates",
+                 "applySchOp", "computeSchematicSnapshots", "schematicAskState", "schematicStepReveals", "schematicBusyElements",
+                 "schematicAnchorLabel", "formatLabTick", "niceLabStep")
+        fns = "\n".join(re.search(rf"^function {n}\(.*?^}}", src, re.M | re.S).group(0) for n in names)
+        spec = compiler.validate_visual_spec(_tiny_schematic())
+        js = fns + f"""
+        var spec = {json.dumps(spec)}, snaps = computeSchematicSnapshots(spec);
+        var cell = function (st) {{ return resolveSchAnchorRef(st, 't.r1.c1').obj; }};
+        var asked = schematicAskState(spec.steps[1], snaps.before[1]);
+        console.log(JSON.stringify([cell(asked).value, cell(asked).tone, cell(snaps.after[1]).value, asked.focus,
+          schematicStepReveals(spec.steps[0]), schematicStepReveals(spec.steps[1]),
+          schematicAnchorLabel(spec, 't.r1'), formatLabTick(0.25, 0.25), formatLabTick(75, 25), formatLabTick(-0.001, 0.1),
+          [75 / 4, 0.625, 10, 0.25, 160 / 4].map(niceLabStep),
+          schematicBusyElements({{ask: {{pick: 'a'}}, ops: [{{op: 'send', from: 'b.x', to: 'c.y'}}, {{op: 'focus', targets: ['d']}}]}})]));"""
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), ["2", "neutral", "9", ["t"], False, True, "Yük", "0.25", "75", "0.0", [20, 0.5, 10, 0.25, 50],
+                                           {"a": True, "b": True, "c": True}])
 
 
 if __name__ == "__main__":

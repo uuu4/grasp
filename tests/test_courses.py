@@ -117,10 +117,10 @@ class CourseRequests(unittest.TestCase):
         self.addCleanup(self.http.shutdown)
         threading.Thread(target=self.http.serve_forever, args=(0.02,), daemon=True).start()
 
-    def request(self, path, body=None, status=200):
+    def request(self, path, body=None, status=200, extra_headers=None):
         client = http.client.HTTPConnection(*self.http.server_address, timeout=5)
         try:
-            headers = {}
+            headers = dict(extra_headers or {})
             if isinstance(body, bytes):
                 headers["Content-Type"] = "application/pdf"
             elif body is not None:
@@ -328,6 +328,42 @@ class CourseRequests(unittest.TestCase):
         self.assertNotIn("Cover", prompt)
         self.assertEqual(re.findall("END_PAGE_[0-9]", prompt), ["END_PAGE_2", "END_PAGE_3", "END_PAGE_4", "END_PAGE_5"])
         self.assertTrue(callable(self.model.call_args.kwargs["on_progress"]))
+
+    def test_rejected_pdf_lab_uses_local_fallback_without_extra_model_calls(self):
+        body = {"title": "Motion", "document_type": "notes", "pages": ["Page one"],
+                "num_rooms": 3, "detailed": True}
+        plan = json.loads(answer())
+        plan["rooms"][0]["visual_spec"] = {
+            "kind": "schematic", "title": "Motion", "predict": "Where will the cart stop?",
+            "steps": [{"caption": s} for s in ("At rest", "Moving", "Stopped")],
+        }
+        self.model.return_value = json.dumps(plan)
+        with mock.patch.dict(os.environ, {"GRASP_FACTCHECK": "on", "GRASP_MANIM": "1"}), \
+                mock.patch.object(compiler, "detect_manim_runner", return_value=["manim"]), \
+                mock.patch.object(compiler, "render_room_manim_animation") as render:
+            self.request("/api/jobs/compile-pdf", dict(body, generate_manim=True), 400)
+            job = self.request("/api/jobs/compile-pdf", body, 202)
+            lesson = self.wait_job(job["job_id"])
+            self.assertEqual(len(job["stages"]), 4)
+            self.assertEqual(lesson["rooms"][0]["visual_spec"]["kind"], "stage_flow")
+            self.assertEqual(lesson["rooms"][0]["source_evidence"][0]["page"], 1)
+            self.model.assert_called_once()
+            render.assert_not_called()
+
+    def test_topic_compilation_keeps_optional_manim_and_review_passes(self):
+        body = {"topic": "Motion", "num_rooms": 3, "generate_manim": True}
+        with mock.patch.dict(os.environ, {"GRASP_FACTCHECK": "on", "GRASP_MANIM": "1"}), \
+                mock.patch.object(compiler, "detect_manim_runner", return_value=["manim"]), \
+                mock.patch.object(compiler, "render_room_manim_animation", return_value={"src": "clip.mp4"}) as render:
+            for path in ("/api/compile-rooms", "/api/jobs/compile-rooms"):
+                self.request(path, body, 403)
+            self.model.assert_not_called()
+            job = self.request("/api/jobs/compile-rooms", body, 202, {"X-Grasp-Token": server.CSRF_TOKEN})
+            lesson = self.wait_job(job["job_id"])
+            self.assertEqual(len(job["stages"]), 5)
+            self.assertEqual(self.model.call_count, 3)
+            render.assert_called_once()
+            self.assertEqual(lesson["rooms"][0]["animation"]["src"], "clip.mp4")
 
     def test_room_count_is_local_to_this_chapter_and_incomplete_answers_are_rejected(self):
         course = courses.create(self.plan(["Page one"]))

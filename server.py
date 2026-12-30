@@ -400,8 +400,8 @@ class GraspHandler(BaseHTTPRequestHandler):
         if re.fullmatch(r"/m/[A-Za-z0-9_-]+", path):
             return self._send_file(STATIC_DIR / "mobile.html")
 
-        # Serve captured frames & uploaded notebook photos
-        m_media = re.fullmatch(r"/media/([A-Za-z0-9_-]+)/(frames|notebook)/([A-Za-z0-9_.-]+)", path)
+        # Serve captured frames, uploaded notebook photos & locally rendered Manim animations
+        m_media = re.fullmatch(r"/media/([A-Za-z0-9_-]+)/(frames|notebook|manim)/([A-Za-z0-9_.-]+)", path)
         if m_media:
             lid, kind, fname = m_media.groups()
             target = (compiler.DATA_DIR / lid / kind / fname).resolve()
@@ -588,6 +588,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                 if not isinstance(body, dict):
                     raise ValueError("Expected lesson options.")
                 cid = None
+                gen_manim = False
                 if is_pdf:
                     if is_chapter != ("course_id" in body):
                         raise ValueError("Choose a valid PDF or chapter.")
@@ -602,6 +603,9 @@ class GraspHandler(BaseHTTPRequestHandler):
                     level = str(body.get("level", "")).strip()
                     folder = str(body.get("vault_folder", "")).strip()
                     num_rooms = int(body.get("num_rooms", 4) or 4)
+                    gen_manim = body.get("generate_manim") is True and compiler.is_manim_enabled()
+                    if gen_manim and not self._require_loopback_csrf():
+                        return
                     pdf_b64 = str(body.get("source_pdf_b64", "")).strip()
                     pdf_bytes = None
                     if pdf_b64:
@@ -618,8 +622,10 @@ class GraspHandler(BaseHTTPRequestHandler):
                     "Preparing source material",
                     f"Compiling {max(2, min(6, num_rooms))} rooms, labs & Boss",
                     "Validating rubrics & visual schemas",
-                    "Saving lesson",
                 ]
+                if gen_manim and compiler.detect_manim_runner():
+                    stages.append("Rendering local Manim concept animation")
+                stages.append("Saving lesson")
                 job_rec = {
                     "job_id": jid,
                     "kind": "rooms",
@@ -665,7 +671,8 @@ class GraspHandler(BaseHTTPRequestHandler):
                             les = compiler.compile_room_lesson(
                                 topic=topic, source_text=source_text, source_name=source_name,
                                 source_pdf_bytes=pdf_bytes, num_rooms=num_rooms, level=level,
-                                vault_folder=folder, cancel_event=cancel_ev, on_stage=_on_stage,
+                                vault_folder=folder, generate_manim=gen_manim,
+                                cancel_event=cancel_ev, on_stage=_on_stage,
                             )
                         with _JOBS_LOCK:
                             job_rec["lesson"] = sanitize_lesson_for_client(les)
@@ -784,6 +791,9 @@ class GraspHandler(BaseHTTPRequestHandler):
                 level = str(body.get("level", "")).strip()
                 folder = str(body.get("vault_folder", "")).strip()
                 num_rooms = int(body.get("num_rooms", 4) or 4)
+                gen_manim = body.get("generate_manim") is True and compiler.is_manim_enabled()
+                if gen_manim and not self._require_loopback_csrf():
+                    return
                 pdf_b64 = str(body.get("source_pdf_b64", "")).strip()
                 pdf_bytes = None
                 if pdf_b64:
@@ -802,6 +812,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                     num_rooms=num_rooms,
                     level=level,
                     vault_folder=folder,
+                    generate_manim=gen_manim,
                 )
                 return self._send_json(sanitize_lesson_for_client(lesson))
 
@@ -1068,6 +1079,38 @@ class GraspHandler(BaseHTTPRequestHandler):
                     "state": _sanitize_state_for_client(lesson["state"]),
                 })
 
+            m_rm_manim = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/rooms/([A-Za-z0-9_-]+)/manim", path)
+            if m_rm_manim:
+                if not self._require_loopback_csrf():
+                    return
+                if not compiler.is_manim_enabled():
+                    return self._send_json(
+                        {"error": "Local Manim rendering is disabled. Start Grasp with `--manim` or set GRASP_MANIM=1."},
+                        403,
+                    )
+                if compiler.detect_manim_runner() is None:
+                    return self._send_json(
+                        {"error": "No local Manim runner found. Install `manim` or `uv` first."},
+                        400,
+                    )
+                lid, rid = m_rm_manim.groups()
+                lesson = compiler.load_lesson(lid)
+                if lesson.get("mode") != "rooms":
+                    return self._send_json({"error": "This lesson is not in room mode."}, 400)
+                room = next((r for r in lesson.get("rooms", []) if r["id"] == rid), None)
+                if not room:
+                    return self._send_json({"error": "Room not found."}, 404)
+                if not _is_room_unlocked(lesson, rid):
+                    return self._send_json({"error": "Room locked."}, 403)
+                self._read_json(max_bytes=16 * 1024)
+                anim = compiler.render_room_manim_animation(lesson, room)
+                room["animation"] = anim
+                compiler.save_lesson(lesson)
+                return self._send_json({
+                    "animation": anim,
+                    "lesson": sanitize_lesson_for_client(lesson),
+                })
+
             m_rm_reroll = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/rooms/([A-Za-z0-9_-]+)/reroll", path)
             if m_rm_reroll:
                 lid, rid = m_rm_reroll.groups()
@@ -1269,6 +1312,7 @@ def main() -> None:
     parser.add_argument("--host", default="0.0.0.0", help="Bind host (default: 0.0.0.0 for LAN iPhone QR)")
     parser.add_argument("--provider", default="", help="Override GRASP_PROVIDER (auto, claude-cli, openai, ollama, anthropic, gemini)")
     parser.add_argument("--model", default="", help="Override GRASP_MODEL")
+    parser.add_argument("--manim", action="store_true", help="Enable opt-in local Manim animation rendering for custom rooms (requires manim or uv)")
     parser.add_argument("--open", action="store_true", help="Open Grasp in your default browser on startup")
     args = parser.parse_args()
 
@@ -1277,6 +1321,8 @@ def main() -> None:
         os.environ["GRASP_PROVIDER"] = args.provider
     if args.model:
         os.environ["GRASP_MODEL"] = args.model
+    if args.manim:
+        os.environ["GRASP_MANIM"] = "1"
 
     info = compiler.get_provider_info()
     server = ThreadingHTTPServer((args.host, PORT), GraspHandler)
@@ -1284,6 +1330,9 @@ def main() -> None:
     local_url = f"http://127.0.0.1:{PORT}"
     print(f"Grasp running → {local_url}  (LAN/iPhone: http://{lan_ip}:{PORT})", flush=True)
     print(f"LLM backend: {info['provider']}" + (f" ({info['model']})" if info["model"] else ""), flush=True)
+    if info.get("manim_enabled"):
+        m_st = f"enabled ({info['manim_runner']})" if info.get("manim_available") else "enabled, but `manim`/`uv` not found"
+        print(f"Local Manim hook: {m_st}", flush=True)
     if args.open:
         threading.Timer(0.6, lambda: webbrowser.open(local_url)).start()
     server.serve_forever()

@@ -16,6 +16,7 @@
 .pdf-active .mfile{border-style:solid;background:var(--soft);padding:8px 12px}
 .pdf-active .mfile svg{color:var(--amber);flex-shrink:0}
 .pdf-active .mfile-clr{flex-shrink:0}
+.pdf-active #roomManimWrap{display:none}
 #pdfStatus{margin-top:-9px}
 #pdfReview{display:grid;gap:15px;grid-template-columns:minmax(0,1fr)}
 .pdf-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
