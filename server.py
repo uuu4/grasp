@@ -427,6 +427,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                     "stage_idx": job["stage_idx"],
                     "stages": job["stages"],
                     "elapsed_sec": round((job["finished_at"] or time.monotonic()) - job["started_at"], 1),
+                    "idle_sec": int(time.monotonic() - job.get("last_activity", job["started_at"])),
                     "error": job["error"],
                     "lesson": job["lesson"],
                 }
@@ -614,7 +615,8 @@ class GraspHandler(BaseHTTPRequestHandler):
                         courses.chapter_info(cid, number)
                         job_rec["number"] = number
                         job_rec["selection"] = (min(source.pages), max(source.pages),
-                                                body.get("copy", False), source.text_only, source.limit)
+                                                body.get("copy", False), source.text_only, source.limit,
+                                                source.rooms, source.detailed)
                         for j in _JOBS.values():
                             if j.get("course_id") == cid and j.get("number") == number and j["status"] == "running":
                                 if j.get("selection") != job_rec["selection"]:
@@ -625,6 +627,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                 def _run_rooms() -> None:
                     def _on_stage(msg: str, idx: int) -> None:
                         with _JOBS_LOCK:
+                            job_rec["last_activity"] = time.monotonic()
                             job_rec["stage"] = msg
                             job_rec["stage_idx"] = idx
                     try:
@@ -700,6 +703,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                 def _run_yt() -> None:
                     def _on_stage(msg: str, idx: int) -> None:
                         with _JOBS_LOCK:
+                            job_rec["last_activity"] = time.monotonic()
                             job_rec["stage"] = msg
                             job_rec["stage_idx"] = idx
                     try:

@@ -117,11 +117,19 @@ Override the model anytime with `GRASP_MODEL=...`. See [`.env.example`](.env.exa
 
 #### Controlling PDF input
 
-**Adjust** shows source and instruction counts. Choose **Text only** to omit the interactive visual schema, narrow the selection, or set an input token limit. The browser remembers the limit for this site. The server rechecks the full prompt before calling the model. Preview and course saving use no model calls.
+**Adjust** shows source and instruction counts. **Concise** is the PDF default. It requests 100–160 words per room, a worked example, one exact excerpt, an application question and three final challenges for the lesson. **Detailed** requests 350–650 words per room and supports the full visual schema. Both use every selected page. A shorter answer can also reduce generation time. You can change the number of rooms for a single course chapter without changing the rest of the course.
+
+Choose **Text only** to omit visual instructions, narrow the selection, or set an input token limit. The browser remembers the limit for this site. The server rechecks the full prompt before calling the model. Preview and course saving use no model calls.
 
 The default estimate runs locally with the Python standard library. For a matching local tokenizer, set `GRASP_TOKENIZER_FILE` to a compatible `tokenizer.json` and make the optional `tokenizers` module available. Grasp never fetches tokenizer files. `GRASP_PDF_INPUT_LIMIT` sets an optional server ceiling. If both limits are set, the lower one applies. These limits cover the PDF lesson prompt only. Provider formatting, generated answers and later grading requests can add usage.
 
 There is no page-count cutoff. Sections fit the existing 45,000-character source allowance per lesson, including page markers. Actual token usage varies by model and language. If a manual edit exceeds the allowance, split the chapter or select fewer pages. A single oversized page needs a shorter pasted excerpt. Files above 256 MiB use the browser reader directly. Requests that transfer extracted text to the local server are limited to 64 MiB of JSON.
+
+#### Claude CLI generation
+
+Use a current Claude Code CLI with [streaming output](https://code.claude.com/docs/en/headless#stream-responses). PDF and YouTube lessons run a single tool-free generation. Grasp reports connection status and the number of response characters received. Only the final result can become a lesson. The Sonnet and Opus aliases use low effort for these structured tasks. Progress contains no answer text.
+
+By default the CLI allows 120 seconds without new content and 480 seconds total, so a long response can keep streaming past four minutes. Override these with positive integers in `GRASP_CLAUDE_IDLE_SECONDS` and `GRASP_CLAUDE_MAX_SECONDS`. Cancel stops local generation. Your provider may already have counted input or partial output. Grasp does not automatically resubmit a failed PDF or video lesson.
 
 See the [development roadmap](ROADMAP.md) for the next work on source accuracy and the study interface.
 

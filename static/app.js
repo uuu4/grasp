@@ -990,7 +990,8 @@ function runCompileJob(endpoint, payload, ui, onDone) {
       api('/api/jobs/' + encodeURIComponent(jid)).then(function (st) {
         var total = (st.stages && st.stages.length) || 3;
         var idx = Math.min(total, st.stage_idx || 0);
-        stageEl.textContent = st.stage || 'Working...';
+        stageEl.textContent = (st.stage || 'Working...') +
+          (st.status === 'running' && idx === 1 && st.idle_sec >= 12 ? ' · Last update ' + fmt(st.idle_sec) + ' ago' : '');
         timeEl.textContent = fmt(st.elapsed_sec || 0);
         stepEl.textContent = 'STEP ' + Math.min(total, idx + 1) + '/' + total;
         var frac = st.status === 'done' ? 1 : Math.min(0.92, (idx + 0.35) / total);

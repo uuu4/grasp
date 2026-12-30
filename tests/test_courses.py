@@ -88,12 +88,12 @@ class PdfReaders(unittest.TestCase):
             courses.selection(["x" * courses.MAX_TEXT], 1, 1)
 
 
-def answer(page=1, quote="Page one"):
+def answer(page=1, quote="Page one", rooms=3):
     room = {"title": "Mechanics", "lesson_md": "A cart moves on a track.",
             "source_evidence": [{"page": page, "quote": quote}],
             "seed_question": {"prompt_md": "Compare the positions."}}
-    return json.dumps({"title": "Motion", "rooms": [room] * 3,
-                       "boss": {"title": "Test", "phases": [{"prompt_md": "Apply this to a train."}]}})
+    return json.dumps({"title": "Motion", "rooms": [room] * rooms,
+                       "boss": {"title": "Test", "phases": [{"prompt_md": "Apply this to a train."}] * 3}})
 
 
 class CourseRequests(unittest.TestCase):
@@ -290,7 +290,7 @@ class CourseRequests(unittest.TestCase):
             self.wait_job(job["job_id"], "error")
             self.assertIn("token limit", self.request("/api/jobs/" + job["job_id"])["error"])
         self.model.assert_not_called()
-        self.model.return_value = answer(17, "Bir cisme etki eden net kuvvet")
+        self.model.return_value = answer(17, "Bir cisme etki eden net kuvvet", rooms=4)
         job = self.request("/api/jobs/compile-pdf", dict(lean, limit=budget + 1), 202)
         saved = self.wait_job(job["job_id"])
         self.model.assert_called_once()
@@ -299,6 +299,50 @@ class CourseRequests(unittest.TestCase):
         self.assertNotIn("visual_spec", prompt)
         self.assertEqual(saved["source_ref"], "Kuvvet · p. 17")
         self.assertNotIn("course_chapter", saved)
+
+    def test_paper_concise_mode_keeps_source_and_all_questions(self):
+        pages = ["Cover", *[("This is a complete supporting sentence. " * 65) + f" END_PAGE_{n}"
+                            for n in range(2, 6)], "Later section"]
+        course = courses.create({**self.plan(pages), "document_type": "paper", "num_rooms": 4,
+                                 "chapters": [{"title": "Cover", "start": 1},
+                                              {"title": "Introduction", "start": 2},
+                                              {"title": "Later", "start": 6}]})
+        body = {"course_id": course["id"], "number": 2}
+        concise = self.request("/api/pdf/estimate", body)
+        detailed = self.request("/api/pdf/estimate", dict(body, detailed=True))
+        self.assertEqual(concise["source_tokens"], detailed["source_tokens"])
+        self.assertLess(concise["input_tokens"] - concise["source_tokens"], 1100)
+        self.assertGreater(detailed["input_tokens"] - concise["input_tokens"], 1500)
+        self.assertFalse(concise["detailed"])
+        self.assertEqual(concise["rooms"], 4)
+        self.model.assert_not_called()
+        self.model.return_value = answer(2, "This is a complete supporting sentence.", rooms=4)
+        job = self.request("/api/jobs/compile-chapter", body, 202)
+        result = self.wait_job(job["job_id"])
+        self.assertEqual(len(result["rooms"]), 4)
+        self.assertEqual(len(result["boss"]["phases"]), 3)
+        self.model.assert_called_once()
+        prompt = self.model.call_args.args[0]
+        self.assertEqual(pdf_source._approximate(prompt), concise["input_tokens"])
+        self.assertNotIn("Later section", prompt)
+        self.assertNotIn("Cover", prompt)
+        self.assertEqual(re.findall("END_PAGE_[0-9]", prompt), ["END_PAGE_2", "END_PAGE_3", "END_PAGE_4", "END_PAGE_5"])
+        self.assertTrue(callable(self.model.call_args.kwargs["on_progress"]))
+
+    def test_room_count_is_local_to_this_chapter_and_incomplete_answers_are_rejected(self):
+        course = courses.create(self.plan(["Page one"]))
+        body = {"course_id": course["id"], "number": 1, "num_rooms": 2}
+        for invalid in (dict(body, num_rooms=1), dict(body, num_rooms=True), dict(body, detailed="yes")):
+            self.request("/api/pdf/estimate", invalid, 400)
+        for plan in (json.loads(answer()), {**json.loads(answer(rooms=2)), "boss": {"phases": []}}):
+            self.model.return_value = json.dumps(plan)
+            self.wait_job(self.request("/api/jobs/compile-chapter", body, 202)["job_id"], "error")
+            self.assertFalse((self.data_dir / course["chapters"][0]["lesson_id"]).exists())
+        self.model.return_value = answer(rooms=2)
+        out = self.wait_job(self.request("/api/jobs/compile-chapter", body, 202)["job_id"])
+        self.assertEqual(len(out["rooms"]), 2)
+        self.assertEqual(courses.load(course["id"])["num_rooms"], 3)
+        self.assertEqual(self.model.call_count, 3)
 
     def test_legacy_chapter_preview_flags_and_embedded_page_markers(self):
         pages = ["A column    another\n4    10\nE = mc²", "", "unreadable \ufffd"]

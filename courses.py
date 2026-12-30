@@ -259,7 +259,7 @@ def pdf_selection(body: dict) -> Selection:
     """Resolve both the preview and the compile request against the same page boundaries."""
     if not isinstance(body, dict):
         raise ValueError("Expected a PDF selection.")
-    common = {"start", "limit", "text_only"}
+    common = {"start", "limit", "text_only", "detailed", "num_rooms"}
     if "course_id" in body:
         if set(body) - common - {"course_id", "number", "end", "copy"}:
             raise ValueError("Only saved pages can be used for this chapter.")
@@ -275,9 +275,9 @@ def pdf_selection(body: dict) -> Selection:
             raise ValueError("Save a smaller range as a separate lesson.")
         pages = _chapter_pages(cid, chapter)[start - chapter["start"]:end - chapter["start"] + 1]
         title, name = chapter["title"], course["title"]
-        kind, rooms = course["document_type"], course["num_rooms"]
+        kind, rooms = course["document_type"], body.get("num_rooms", course["num_rooms"])
     else:
-        if set(body) - common - {"title", "pages", "document_type", "num_rooms"}:
+        if set(body) - common - {"title", "pages", "document_type"}:
             raise ValueError("Unexpected PDF selection options.")
         title = _title(body.get("title"))
         pages = clean_pages(body.get("pages"))
@@ -288,11 +288,12 @@ def pdf_selection(body: dict) -> Selection:
         end, name = start + len(pages) - 1, title
     if not title or not isinstance(kind, str) or kind not in TYPES:
         raise ValueError("Choose a title and document type.")
-    if type(rooms) is not int or not 2 <= rooms <= 6 or type(body.get("text_only", False)) is not bool:
+    if (type(rooms) is not int or not 2 <= rooms <= 6 or type(body.get("text_only", False)) is not bool
+            or type(body.get("detailed", False)) is not bool):
         raise ValueError("Invalid lesson settings.")
     label = f"p. {start}" if start == end else f"pp. {start}–{end}"
     source = Selection(title, f"{name} · {label}", TYPES[kind], rooms, dict(enumerate(pages, start)),
-                       input_limit(body.get("limit")), body.get("text_only", False))
+                       input_limit(body.get("limit")), body.get("text_only", False), body.get("detailed", False))
     size = len(source.text)
     if not size or size > MAX_TEXT:
         raise ValueError("Select a smaller range with readable text.")

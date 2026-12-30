@@ -56,11 +56,15 @@ function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }
     container.innerHTML =
       '<details><summary><span data-total role="status"></span><span>Adjust</span></summary>' +
         '<div class="budget-options"><label>Input token limit <input type="number" min="1" step="1" placeholder="Optional" data-limit></label>' +
-        '<label><input type="checkbox" data-text> Text only</label></div>' +
+        '<label><input type="checkbox" data-text> Text only</label>' +
+        '<label>Lesson length <select data-length><option value="concise">Concise</option>' +
+        '<option value="detailed">Detailed</option></select></label></div>' +
+        '<p data-depth></p>' +
         '<p data-breakdown></p><p>Input includes source and instructions. Leave room for the answer. Provider counts can vary.</p>' +
       '</details><p class="budget-warning" role="status"></p><div data-pages></div>';
     const find = selector => container.querySelector(selector);
     const limit = find('[data-limit]'), textOnly = find('[data-text]');
+    const length = find('[data-length]');
     const total = find('[data-total]'), warning = find('.budget-warning');
     let revision = 0, timer, approved;
     function restore() {
@@ -73,7 +77,7 @@ function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }
       }
       recalculate();
     };
-    textOnly.onchange = recalculate;
+    textOnly.onchange = length.onchange = recalculate;
 
     function preview(payload) {
       const version = ++revision;
@@ -95,12 +99,17 @@ function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }
       }
       payload.limit = limit.value ? Number(limit.value) : null;
       payload.text_only = textOnly.checked;
+      payload.detailed = length.value === 'detailed';
+      find('[data-depth]').textContent = payload.detailed
+        ? '350–650 words per room. Longer answers take more time and output tokens.'
+        : '100–160 words per room. Includes practice questions and a final challenge.';
       timer = setTimeout(async () => {
         try {
           const result = await api('/api/pdf/estimate', payload);
           if (version !== revision) return;
           total.textContent = (result.estimated ? '≈ ' : '') + count(result.input_tokens) +
-            (result.limit ? ' / ' + count(result.limit) : '') + ' input tokens';
+            (result.limit ? ' / ' + count(result.limit) : '') + ' input tokens · ' +
+            (result.detailed ? 'Detailed' : 'Concise');
           find('[data-breakdown]').textContent = count(result.source_tokens) + ' source · ' +
             count(Math.max(0, result.input_tokens - result.source_tokens)) + ' instructions · ' +
             (result.estimated ? 'Local estimate' : 'Local tokenizer');
@@ -441,6 +450,7 @@ function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }
     }).join('');
     syncConfig();
     const generate = $('chapterGenerate'), from = $('chapterFrom'), to = $('chapterTo');
+    const rooms = $('chapterRooms');
     let chapter, trigger;
     const usage = budget($('chapterUsage'), generate, update);
     function update() {
@@ -453,9 +463,10 @@ function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }
       $('chapterScope').textContent = copy
         ? 'Saved separately in My lessons. Your original chapter and progress stay unchanged.'
         : 'Only ' + range(start, end) + ' will go to the model.';
-      usage.preview({course_id: course.id, number: chapter.number, start, end, copy});
+      usage.preview({course_id: course.id, number: chapter.number, start, end, copy, num_rooms: Number(rooms.value)});
     }
     from.oninput = to.oninput = update;
+    rooms.onchange = update;
     function busy(value) {
       rows.querySelectorAll('[data-number]').forEach(button => { button.disabled = value; });
       $('chapterReview').inert = value;
@@ -483,6 +494,7 @@ function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }
       $('chapterStatus').hidden = false;
       from.min = to.min = from.value = chapter.start;
       from.max = to.max = to.value = chapter.end;
+      rooms.value = String(course.num_rooms || 4);
       usage.restore();
       update();
       $('chapterStatus').scrollIntoView({block: 'nearest'});

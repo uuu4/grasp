@@ -71,7 +71,7 @@
 .chapter-selection,#chapterUsage{grid-column:1/-1}
 .chapter-selection,.budget-options{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
 .chapter-selection label,.budget-options label{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:14px}
-.chapter-selection input,.pdf-budget input[type=number],.page-review select{
+.chapter-selection input,.chapter-selection select,.pdf-budget input[type=number],.pdf-budget select{
   min-width:0;width:90px;padding:7px 9px;background:var(--bg);border:1px solid var(--line2);color:var(--fg);font-size:14px
 }
 .pdf-budget, .page-review,.rm-sources{font-size:14px;color:var(--fg-soft);min-width:0}
@@ -80,6 +80,10 @@
 .pdf-budget>details>summary{display:flex;align-items:center;justify-content:space-between;gap:14px;font-variant-numeric:tabular-nums}
 .pdf-budget>details>summary span+span,.page-review summary,.rm-sources summary{color:var(--amber)}
 .budget-options{padding:6px 0 10px;gap:10px 24px}
+.chapter-selection select,.pdf-budget .budget-options select{width:auto}
+.pdf-budget [data-depth]{color:var(--fg-soft);padding-bottom:6px}
+.job-top .note{overflow-wrap:anywhere;min-width:0;line-height:1.55}
+.job-time{flex-shrink:0}
 .budget-options input[type=checkbox]{width:16px!important;height:16px;accent-color:var(--amber)}
 #pdfReview .budget-options input[type=number],.budget-options input[type=number]{width:108px}
 .pdf-budget p,.page-review p,#chapterScope{color:var(--mute);font-size:13px;line-height:1.5}
