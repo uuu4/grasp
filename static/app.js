@@ -1311,6 +1311,7 @@ function buildStops() {
     b.type = 'button';
     b.className = 'sd';
     b.dataset.id = s.id;
+    b.setAttribute('aria-label', 'Prediction at ' + fmt(s.time_sec));
     b.style.left = timelinePercent(s.time_sec) + '%';
     b.innerHTML = '<i></i><span>' + esc(s.time_label || fmt(s.time_sec)) + '</span>';
     b.onclick = function (e) {
@@ -1322,7 +1323,17 @@ function buildStops() {
     };
     box.appendChild(b);
   });
+  updateStopLabels();
 }
+function updateStopLabels() {
+  if (!L || isRoomMode()) return;
+  var trackWidth = $('track').clientWidth, points = stops();
+  var crowded = points.some(function (s, i) {
+    return i > 0 && (timelinePercent(s.time_sec) - timelinePercent(points[i - 1].time_sec)) * trackWidth / 100 < 56;
+  });
+  $('stops').classList.toggle('crowded', crowded);
+}
+if (window.ResizeObserver) new ResizeObserver(updateStopLabels).observe($('track'));
 function updateTimeline(ct) {
   if (!L) return;
   $('fill').style.width = timelinePercent(ct) + '%';

@@ -168,7 +168,8 @@ Restart Grasp after updating its code. It checks the project’s `.venv`, the ru
 - Set an input token limit in the preview or configure `GRASP_YOUTUBE_INPUT_LIMIT`. The lower value applies. The Ollama integration reserves 4,096 of its 16,384 context tokens for output. The local estimate includes instructions and every selected caption with its time in seconds. A local `GRASP_TOKENIZER_FILE` also works here. Provider counts and wrappers can differ.
 - An over-budget selection blocks generation. **Find a range that fits** suggests an end time for approval. Grasp never shortens the request automatically. A preview is reusable for up to 30 minutes, subject to a 16-preview memory limit.
 - Generation uses one model request. Grasp checks each prediction against an actual caption and quote, then pauses just before the cited moment. Caption matching cannot verify the lecturer’s on-screen material or the model’s interpretation.
-- Open **Transcript** during playback to replay watched passages. Reopening a saved video or range preserves progress and costs no model tokens. Only the selected captions are saved with the local lesson.
+- The preview shows how many predictions to expect. Typical targets are 1–2 for 5–15 minutes, 2–4 for 15–30 minutes and 4–6 for 30–60 minutes. Long lectures can have up to eight. Sparse captions and long gaps lower the count. The model picks the relevant concepts within the same lesson.
+- Open **Transcript** during playback to search and replay watched passages. After the reveal, the corresponding caption is marked with its prediction number. Reopening a saved video or range preserves progress and costs no model tokens. Only the selected captions are saved with the local lesson.
 - Shortcuts: `Space` play/pause · `←`/`→` ±15s · `F` fullscreen · `S` capture frame · `Q` park a question.
 
 ### 3. Question Park (`Q`) & Notebook → Markdown Notes

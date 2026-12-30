@@ -818,22 +818,23 @@ class GraspHandler(BaseHTTPRequestHandler):
 
             m_prog = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/progress", path)
             if m_prog:
-                lesson = compiler.load_lesson(m_prog.group(1))
                 body = self._read_json()
-                start = lesson.get("content_start_sec", 0)
-                end = lesson.get("content_end_sec") or lesson.get("duration_sec") or 10**9
-                t = max(start, min(end, int(body.get("time_sec", 0))))
-                st = lesson["state"]
-                # Clamp max_watched_sec strictly to next unpassed stop
-                passed = st.get("passed_stops", {})
-                next_stop = next((s for s in lesson["stops"] if s["id"] not in passed), None)
-                cap = next_stop["time_sec"] if next_stop else end
-                st["max_watched_sec"] = min(cap, max(st.get("max_watched_sec", start), t))
-                if not next_stop and (
-                    t >= end - min(5, (end - start) // 10) or bool(body.get("ended", False))
-                ):
-                    st["video_completed"] = True
-                compiler.save_lesson(lesson)
+                with compiler._lesson_lock(m_prog[1]):
+                    lesson = compiler.load_lesson(m_prog.group(1))
+                    start = lesson.get("content_start_sec", 0)
+                    end = lesson.get("content_end_sec") or lesson.get("duration_sec") or 10**9
+                    t = max(start, min(end, int(body.get("time_sec", 0))))
+                    st = lesson["state"]
+                    # Clamp max_watched_sec strictly to next unpassed stop
+                    passed = st.get("passed_stops", {})
+                    next_stop = next((s for s in lesson["stops"] if s["id"] not in passed), None)
+                    cap = next_stop["time_sec"] if next_stop else end
+                    st["max_watched_sec"] = min(cap, max(st.get("max_watched_sec", start), t))
+                    if not next_stop and (
+                        t >= end - min(5, (end - start) // 10) or bool(body.get("ended", False))
+                    ):
+                        st["video_completed"] = True
+                    compiler.save_lesson(lesson)
                 return self._send_json({"state": st})
 
             m_cap = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/capture", path)
@@ -873,39 +874,34 @@ class GraspHandler(BaseHTTPRequestHandler):
             m_stop = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/stops/([A-Za-z0-9_-]+)/submit", path)
             if m_stop:
                 lid, sid = m_stop.groups()
-                lesson = compiler.load_lesson(lid)
-                stop = next((s for s in lesson["stops"] if s["id"] == sid), None)
-                if not stop:
-                    return self._send_json({"error": "Stop not found."}, 404)
-                # Enforce strict stop ordering: earlier stops must be passed first
-                passed = lesson["state"].get("passed_stops", {})
-                for prev_stop in lesson["stops"]:
-                    if prev_stop["id"] == sid:
-                        break
-                    if prev_stop["id"] not in passed:
-                        return self._send_json(
-                            {"error": "Pass the previous stop first."},
-                            403,
-                        )
                 body = self._read_json()
-                pred = str(body.get("prediction", "")).strip()
-                conf = max(10, min(100, int(body.get("confidence", 50))))
-                if len(pred) < 10:
-                    return self._send_json({"error": "Write at least a few words for your prediction."}, 400)
-                eval_res = compiler.evaluate_stop_prediction(stop, pred, conf)
-                lesson["state"].setdefault("passed_stops", {})[sid] = {
-                    "prediction": pred,
-                    "confidence": conf,
-                    "feedback_md": eval_res["feedback_md"],
-                    "watch_for_md": eval_res.get("watch_for_md", ""),
-                    "high_confidence_tension": eval_res.get("high_confidence_tension", False),
-                    "ts": int(time.time()),
-                }
-                compiler.save_lesson(lesson)
-                return self._send_json({
-                    "result": eval_res,
-                    "state": lesson["state"],
-                })
+                # Coalesce double submissions without blocking progress reads during grading.
+                with compiler._lesson_lock("prediction:" + lid):
+                    lesson = compiler.load_lesson(lid)
+                    stop = next((s for s in lesson["stops"] if s["id"] == sid), None)
+                    if not stop:
+                        return self._send_json({"error": "Stop not found."}, 404)
+                    passed = lesson["state"].get("passed_stops", {})
+                    if sid in passed:
+                        return self._send_json({"result": passed[sid], "state": lesson["state"]})
+                    pending = next((s for s in lesson["stops"] if s["id"] not in passed), None)
+                    if pending != stop:
+                        return self._send_json({"error": "Pass the previous stop first."}, 403)
+                    pred = str(body.get("prediction", "")).strip()
+                    conf = max(10, min(100, int(body.get("confidence", 50))))
+                    if len(pred) < 10:
+                        return self._send_json({"error": "Write at least a few words for your prediction."}, 400)
+                    result = compiler.evaluate_stop_prediction(stop, pred, conf)
+                    with compiler._lesson_lock(lid):
+                        lesson = compiler.load_lesson(lid)
+                        lesson["state"].setdefault("passed_stops", {})[sid] = {
+                            "prediction": pred, "confidence": conf, "feedback_md": result["feedback_md"],
+                            "watch_for_md": result.get("watch_for_md", ""),
+                            "high_confidence_tension": result.get("high_confidence_tension", False),
+                            "ts": int(time.time()),
+                        }
+                        compiler.save_lesson(lesson)
+                return self._send_json({"result": result, "state": lesson["state"]})
 
             # Roguelike Room Mode endpoints (start, submit, discuss, reroll)
             m_rm_start = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/rooms/([A-Za-z0-9_-]+)/start", path)

@@ -43,6 +43,12 @@
 #watchedCues .yt-cues{max-height:52dvh}
 .yt-cues p{display:grid;align-items:baseline;grid-template-columns:7.2ch minmax(0,1fr);gap:12px;padding:9px 10px;font-size:14px;line-height:1.55;overflow-wrap:anywhere}
 .yt-cues p+p{border-top:1px solid var(--line)}
+.yt-cues strong{display:block;color:var(--amber);font-size:12px;font-weight:500}
+.yt-find{width:100%;background:var(--bg);border:1px solid var(--line2);padding:8px 10px;color:var(--fg);font:inherit;margin-bottom:6px}
+.yt-find:focus-visible{outline:1px solid var(--amber)}
+#stops.crowded .sd:not(:hover,:focus-visible,.next) span{visibility:hidden}
+#stops .sd:is(:hover,:focus-visible){z-index:2}
+#stops .sd:is(:hover,:focus-visible) span{background:var(--bg);color:var(--fg)}
 .yt-cues :is(button,a){text-align:left;color:var(--amber);font:400 12px/1.4 var(--font-mono);text-decoration:none;white-space:nowrap}
 .yt-pages{padding:8px 0}
 .yt-pages span{font:400 11px/1.5 var(--font-mono);color:var(--mute)}

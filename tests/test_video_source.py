@@ -35,7 +35,7 @@ def answer(selection):
     stops = []
     previous = selection.start
     for cue in selection.cues:
-        if cue.second < previous + 4:
+        if cue.second < previous + (selection.pause_plan[1] if stops else 4):
             continue
         stops.append({"reveal_sec": cue.second, "evidence": cue.text,
                       "short_title": "Prediction", "prompt_md": "What happens next?",
@@ -159,6 +159,31 @@ A third line."""
     def test_dense_cues_cannot_force_overlapping_questions(self):
         src = video.pasted(dict(INPUT, transcript="0:00 Start\n0:04 A\n0:05 B\n0:06 C\n0:07 D"))
         self.assertEqual(src.select().pause_count(), 1)
+
+    def test_auto_pause_by_teaching_time_and_real_captions(self):
+        def lecture(minutes, text="Here is a full sentence that explains a concept in this lecture. "):
+            return video.Video(VID, "Example", "", minutes * 60, tuple(
+                video.Cue(t * 1000, (t + 10) * 1000, text + str(t))
+                for t in range(0, minutes * 60, 10)), "en", "manual")
+
+        for minutes, expected in [(5, 1), (12, 2), (15, 2), (22, 3), (29, 4), (36, 4),
+                                  (45, 5), (55, 6), (90, 7), (120, 8)]:
+            with self.subTest(minutes=minutes):
+                selection = lecture(minutes).select()
+                self.assertEqual(selection.pause_count(), expected)
+                stops, _ = video.validate_plan(selection, answer(selection))
+                self.assertEqual(len(stops), expected)
+                self.assertIn(f"Choose exactly {expected} ", compiler.youtube_prompt(selection)[0])
+        self.assertEqual(lecture(120).select(1800, 2220).pause_count(), 1)
+        self.assertEqual(lecture(120, "A").select().pause_count(), 3)
+        short = lecture(7)
+        silent = video.Video(VID, "Long break", "", 7200, short.cues, "en", "manual")
+        self.assertEqual(silent.select().pause_count(), 1)
+        selection = lecture(30).select()
+        plan = answer(selection)
+        plan["stops"][1].update(reveal_sec=20, evidence=selection.cues[2].text)
+        with self.assertRaisesRegex(ValueError, "too close"):
+            video.validate_plan(selection, plan)
 
 
 class VideoRequests(unittest.TestCase):
@@ -393,7 +418,26 @@ class VideoRequests(unittest.TestCase):
         state = self.request(endpoint + "/progress", {"time_sec": 500})["state"]
         self.assertTrue(state["video_completed"])
         self.assertEqual(state["max_watched_sec"], 60)
-        self.assertEqual(len(self.request(endpoint + "/transcript")["cues"]), 5)
+        replay = self.request(endpoint + "/transcript")["cues"]
+        self.assertEqual(len(replay), 5)
+        self.assertEqual(replay[1]["prediction"], 1)
+        self.assertNotIn("rubric", json.dumps(replay))
+
+    def test_repeated_prediction_uses_saved_feedback_and_no_early_caption(self):
+        selection = video.pasted(INPUT).select(10, 60)
+        self.allow_model(selection)
+        lesson = compiler.compile_youtube_lesson(VID, selection=selection)
+        endpoint = "lessons/" + lesson["id"]
+        submit = endpoint + "/stops/stop-1/submit"
+        self.request(endpoint + "/progress", {"time_sec": 15})
+        with mock.patch.object(compiler, "evaluate_stop_prediction", return_value={"feedback_md": "Watch."}) as grade:
+            initial = self.request(submit, {"prediction": "The cart should move."})
+            repeated = self.request(submit, {"prediction": "A different prediction."})
+            grade.assert_called_once()
+        self.assertEqual(initial["state"], repeated["state"])
+        self.assertNotIn("prediction", str(self.request(endpoint + "/transcript")))
+        self.request(endpoint + "/progress", {"time_sec": 23})
+        self.assertEqual(self.request(endpoint + "/transcript")["cues"][1]["prediction"], 1)
 
     def test_context_centers_the_requested_cue(self):
         folder = self.data / "lesson"

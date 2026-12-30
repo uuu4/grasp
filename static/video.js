@@ -342,6 +342,12 @@ function GraspVideo(options) {
 
   // Page long transcripts so opening a multi-hour lecture stays responsive on mobile.
   function showCues(container, cues, videoId) {
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'yt-find';
+    search.placeholder = 'Find a phrase or time';
+    search.setAttribute('aria-label', 'Search transcript');
+    search.hidden = cues.length <= 8;
     const list = document.createElement('div');
     list.className = 'yt-cues';
     const nav = document.createElement('div');
@@ -353,11 +359,20 @@ function GraspVideo(options) {
     const info = document.createElement('span');
     nav.append(prev, info, next);
     const size = 40;
-    let offset = 0;
+    const latest = videoId ? 0 : Math.floor((cues.length - 1) / size) * size;
+    const cueTime = cue => videoId ? Math.floor(cue.start_ms / 1000) : cue.time_sec;
+    let offset = latest, matches = cues;
+    search.oninput = () => {
+      const query = search.value.trim().toLocaleLowerCase();
+      matches = query ? cues.filter(c => c.text.toLocaleLowerCase().includes(query) ||
+        fmt(cueTime(c)).includes(query)) : cues;
+      offset = query ? 0 : latest;
+      render();
+    };
     function render() {
       list.replaceChildren();
-      for (const cue of cues.slice(offset, offset + size)) {
-        const at = videoId ? Math.floor(cue.start_ms / 1000) : cue.time_sec;
+      for (const cue of matches.slice(offset, offset + size)) {
+        const at = cueTime(cue);
         const row = document.createElement('p');
         const time = document.createElement(videoId ? 'a' : 'button');
         time.textContent = fmt(at);
@@ -374,18 +389,24 @@ function GraspVideo(options) {
         const text = document.createElement('span');
         text.textContent = cue.text;
         text.dir = 'auto';
+        if (cue.prediction) {
+          const label = document.createElement('strong');
+          label.textContent = 'Prediction ' + cue.prediction;
+          text.prepend(label);
+        }
         row.append(time, text);
         list.append(row);
       }
+      if (!matches.length) list.textContent = 'No matching captions.';
+      nav.hidden = matches.length <= size;
       prev.disabled = !offset;
-      next.disabled = offset + size >= cues.length;
-      info.textContent = count(offset + 1) + '–' + count(Math.min(cues.length, offset + size)) + ' of ' + count(cues.length);
-      list.scrollTop = 0;
+      next.disabled = offset + size >= matches.length;
+      info.textContent = count(offset + 1) + '–' + count(Math.min(matches.length, offset + size)) + ' of ' + count(matches.length);
+      list.scrollTop = !videoId && !search.value && next.disabled ? list.scrollHeight : 0;
     }
     prev.onclick = () => { offset -= size; render(); };
     next.onclick = () => { offset += size; render(); };
-    nav.hidden = cues.length <= size;
-    container.replaceChildren(list, nav);
+    container.replaceChildren(search, list, nav);
     render();
   }
 

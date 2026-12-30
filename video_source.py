@@ -6,6 +6,7 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import cached_property
 from urllib.parse import parse_qs, urlsplit
 
 import token_budget
@@ -316,20 +317,38 @@ class Selection:
         # Absolute seconds preserve every cue with less punctuation than [H:MM:SS].
         return "\n".join(f"{cue.second} {cue.text}" for cue in self.cues)
 
-    @property
+    @cached_property
     def anchors(self) -> list[int]:
         """Eligible answer timestamps. Leave room to pause before the answer."""
         return sorted({c.second for c in self.cues if self.start + 4 <= c.second < self.end})
 
-    def pause_count(self) -> int:
-        previous, count = self.start, 0
+    @cached_property
+    def pause_plan(self) -> tuple[int, int]:
+        """Use teaching time, available text and real timestamps to set a question budget."""
+        if not self.anchors:
+            return 0, 4
+        coverage = self.coverage()
+        seconds = self.end - self.start
+        # A long timestamp gap in pasted paragraphs is not necessarily silence.
+        if coverage["percent"] is not None:
+            seconds -= sum(end - start for start, end in coverage["gaps"])
+        minutes = max(0, seconds) / 60
+        target = 1 + sum(minutes >= step for step in (10, 20, 26, 40, 50, 75, 100))
+        # Avoid demanding eight distinct mechanisms from a sparse two-hour recording.
+        text_chars = sum(len(c.text) for c in self.cues)
+        target = min(target, max(1, text_chars // 1000))
+        gap = min(120, max(4, seconds // (3 * (target + 1))))
+        previous, count = None, 0
         for second in self.anchors:
-            if second - previous >= 4:
+            if previous is None or second - previous >= gap:
                 previous = second
                 count += 1
-                if count == 4:
+                if count == target:
                     break
-        return count
+        return count, gap if count > 1 else 4
+
+    def pause_count(self) -> int:
+        return self.pause_plan[0]
 
     def coverage(self) -> dict:
         """Use the union of caption intervals, never the sum of overlapping durations."""
@@ -382,8 +401,11 @@ def validate_plan(selection: Selection, plan: dict) -> tuple[list[dict], dict]:
         if type(reveal) is not int or reveal not in anchors:
             raise ValueError(f"Prediction {index} does not match a caption in the chosen range.")
         evidence = " ".join(_required_text(item, "evidence").split())
-        if not any(c.second == reveal and evidence in c.text for c in selection.cues):
+        if not any(c.second == reveal and evidence in c.text and len(evidence) >= min(8, len(c.text))
+                   for c in selection.cues):
             raise ValueError(f"Prediction {index} quotes text missing at {clock(reveal)}. No lesson was saved.")
+        if index > 1 and reveal - previous < selection.pause_plan[1]:
+            raise ValueError("The model placed prediction points too close together or out of order.")
         when = max(previous + 1, reveal - 5)
         if reveal - when < 3:
             raise ValueError("The model selected overlapping or out-of-order prediction points.")
