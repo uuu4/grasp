@@ -22,6 +22,7 @@ from pathlib import Path
 
 import compiler
 import courses
+import pdf_source
 
 PDF_NATIVE_BYTES = 256 * 1024 * 1024
 PDF_TEXT_BYTES = 64 * 1024 * 1024
@@ -136,6 +137,8 @@ def sanitize_lesson_for_client(lesson: dict) -> dict:
         }
         if unlocked:
             entry["lesson_md"] = rm.get("lesson_md", "")
+            if rm.get("source_evidence") and not rp.get("active_question"):
+                entry["source_evidence"] = rm["source_evidence"]
             entry["visual"] = rm.get("visual")
             v_spec = compiler.validate_visual_spec(rm.get("visual_spec"))
             if v_spec is not None:
@@ -432,6 +435,12 @@ class GraspHandler(BaseHTTPRequestHandler):
             if path == "/api/pdf/inspect":
                 return self._inspect_pdf(parsed.query)
 
+            if path == "/api/pdf/estimate":
+                source = courses.pdf_selection(self._read_json(max_bytes=PDF_TEXT_BYTES))
+                _, usage = compiler.pdf_prompt(source)
+                return self._send_json({**usage, "flags": pdf_source.review_flags(source.pages),
+                                        "pages": source.pages})
+
             if path == "/api/courses":
                 body = self._read_json(max_bytes=PDF_TEXT_BYTES)
                 if not isinstance(body, dict):
@@ -472,18 +481,20 @@ class GraspHandler(BaseHTTPRequestHandler):
                     **library_index(),
                 })
 
-            if path in ("/api/jobs/compile-rooms", "/api/jobs/compile-chapter"):
+            if path in ("/api/jobs/compile-rooms", "/api/jobs/compile-chapter", "/api/jobs/compile-pdf"):
                 is_chapter = path.endswith("compile-chapter")
-                body = self._read_json(max_bytes=4096 if is_chapter else 30 * 1024 * 1024)
+                is_pdf = is_chapter or path.endswith("compile-pdf")
+                body = self._read_json(max_bytes=4096 if is_chapter else PDF_TEXT_BYTES if is_pdf else 30 * 1024 * 1024)
                 if not isinstance(body, dict):
                     raise ValueError("Expected lesson options.")
                 cid = None
-                if is_chapter:
-                    if set(body) != {"course_id", "number"}:
-                        raise ValueError("Select a course and chapter number only.")
-                    cid, number = body["course_id"], body["number"]
-                    course, _ = courses.chapter_info(cid, number)
-                    num_rooms = course["num_rooms"]
+                if is_pdf:
+                    if is_chapter != ("course_id" in body):
+                        raise ValueError("Choose a valid PDF or chapter.")
+                    source = courses.pdf_selection(body)
+                    num_rooms = source.rooms
+                    if is_chapter:
+                        cid, number = body["course_id"], body["number"]
                 else:
                     topic = str(body.get("topic", "")).strip()
                     source_text = str(body.get("source_text", "")).strip()
@@ -528,8 +539,12 @@ class GraspHandler(BaseHTTPRequestHandler):
                         # Coalesce requests from multiple tabs and check for concurrent deletion.
                         courses.chapter_info(cid, number)
                         job_rec["number"] = number
+                        job_rec["selection"] = (min(source.pages), max(source.pages),
+                                                body.get("copy", False), source.text_only, source.limit)
                         for j in _JOBS.values():
                             if j.get("course_id") == cid and j.get("number") == number and j["status"] == "running":
+                                if j.get("selection") != job_rec["selection"]:
+                                    raise ValueError("A different selection is already compiling in this chapter.")
                                 return self._send_json({"job_id": j["job_id"], "stages": stages}, 202)
                     _JOBS[jid] = job_rec
 
@@ -539,8 +554,11 @@ class GraspHandler(BaseHTTPRequestHandler):
                             job_rec["stage"] = msg
                             job_rec["stage_idx"] = idx
                     try:
-                        if is_chapter:
-                            les = courses.open_chapter(cid, number, cancel_event=cancel_ev, on_stage=_on_stage)
+                        if is_chapter and not body.get("copy"):
+                            les = courses.open_chapter(cid, number, source=source, cancel_event=cancel_ev, on_stage=_on_stage)
+                        elif is_pdf:
+                            les = compiler.compile_room_lesson(topic=source.topic, pdf=source,
+                                                               cancel_event=cancel_ev, on_stage=_on_stage)
                         else:
                             les = compiler.compile_room_lesson(
                                 topic=topic, source_text=source_text, source_name=source_name,

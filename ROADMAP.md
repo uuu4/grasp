@@ -8,14 +8,15 @@ The first goal is a reliable path from a PDF or lecture video to a lesson a stud
 - Inspect PDFs locally. Let the student correct the type, choose the scope, preview text and edit chapter boundaries. Save one course and generate individual lessons on demand.
 - **Check** a 500-page document end to end. Confirm that the last page is reachable, preview and saving make zero model requests, and re-opening a generated chapter preserves progress.
 
-## 2. PDF accuracy and usage control · next
+## 2. PDF accuracy and usage control · implemented
 
 - Show the pages supporting each room and link them to the saved excerpts. Reject references outside the selected chapter. Flag missing text, broken reading order, tables and formulas that need review.
 - Show the input size before generating. Estimate tokens where the active provider has a suitable tokenizer. Offer a smaller selection for limited context windows.
-- Test with Turkish and English textbooks, lecture notes, papers and slides, including PDFs without bookmarks. Track incorrect boundaries, missing pages and unsupported claims.
+- Cover Turkish and English document signals, missing bookmarks, physical page numbers, incorrect quotes, budget limits and retries with repeatable local tests.
 - **Check** that students can verify a claim, locate a misread passage and retry only the affected lesson.
+- **Ongoing evaluation** should compare results across real course materials and models. Matching an excerpt cannot establish whether an explanation faithfully interprets it.
 
-## 3. Apply the same workflow to video
+## 3. Apply the same workflow to video · next
 
 - Preview transcript language, coverage and timestamps before generation. Use video chapters where available and allow manual time ranges.
 - Let the student paste a transcript if captions are missing. Keep the original timestamps and link lesson sources to playback.

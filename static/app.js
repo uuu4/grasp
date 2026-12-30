@@ -1007,6 +1007,7 @@ if ($('roomCountSeg')) {
       });
       $('roomCountSeg').setAttribute('data-idx', String(idx));
       $('roomCount').value = b.dataset.n || '4';
+      courseUI.refresh();
     };
   });
 }
@@ -1043,16 +1044,20 @@ if ($('roomCompileForm')) $('roomCompileForm').onsubmit = function (e) {
     num_rooms: numRooms
   });
 };
-function compileRoom(payload) {
+function compileRoom(payload, endpoint) {
   $('roomFileClear').disabled = true;
   $('pdfReview').inert = true;
-  runCompileJob('/api/jobs/compile-rooms', payload, {
+  $('roomTopic').readOnly = true;
+  $('roomCountSeg').inert = true;
+  runCompileJob(endpoint || '/api/jobs/compile-rooms', payload, {
     go: 'roomCompileGo', prog: 'roomJobProg', stage: 'roomJobStage',
     time: 'roomJobTime', bar: 'roomJobBar', step: 'roomJobStep',
     cancel: 'roomJobCancel', note: 'roomCompileNote',
     finished: function () {
       $('roomFileClear').disabled = false;
       $('pdfReview').inert = false;
+      $('roomTopic').readOnly = false;
+      $('roomCountSeg').inert = false;
     }
   }, function (d) {
     $('roomTopic').value = ''; $('roomSource').value = ''; resetRoomFile();
@@ -1722,6 +1727,7 @@ function renderRooms() {
   setRich($('rmProse'), room.lesson_md || '');
 
   var blinded = !!(rp.active_question && !isCleared);
+  courseUI.evidence(blinded ? [] : room.source_evidence);
   if (blinded) gateCollapsed = false;
   $('rmRead').classList.toggle('blinded', blinded);
   $('rmBlind').hidden = !blinded;

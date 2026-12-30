@@ -106,7 +106,20 @@ Override the model anytime with `GRASP_MODEL=...`. See [`.env.example`](.env.exa
 2. Check **PDF type** and **Study mode** independently. Local rules use headings, publication markers, text density and, when available, PDF.js bookmarks and page orientation. Types include textbook, lecture notes, slides and research paper. A long set of notes can become a course. A short book can fit in one lesson.
 3. Pick **One lesson**, **Page range** or **Course Mode**. Page numbers count physical PDF pages from 1, including blank pages. Expand a chapter to see its opening text. **Edit chapters** lets you rename, split, merge and move boundaries before saving.
 4. **Save course** writes the plan and extracted text to the local Grasp server under `GRASP_DATA_DIR/.courses/`. It makes no model request. The original PDF is discarded. A course has one library card with progress across chapters.
-5. **Create lesson** beside a chapter sends that chapter's text, page markers, title and source metadata to your configured model with the lesson instructions. Reopening a generated chapter uses its saved lesson and progress. **Delete course** removes the plan, extracted chapters and their generated lessons. For a standalone lesson the selected range goes directly to lesson generation.
+5. Choose **Preview** beside a chapter to inspect the extracted pages and input estimate. **Create lesson** sends the selected text, physical page markers, title, document type and lesson instructions to the configured model. Reopening a generated chapter uses its saved lesson and progress. **Delete course** removes the plan, extracted chapters and their generated lessons.
+
+#### Checking PDF sources
+
+- **Preview extracted text** lets you read the selection before generating. Grasp flags empty pages, unreadable characters and possible table, column or formula layout issues. Check the original document if reading order looks wrong.
+- Each new PDF room requires one to three supporting quotes. **Check source** highlights the passage on its numbered page with the surrounding text. Grasp matches the quoted text against the indicated page after normalizing whitespace and Unicode. A matching quote establishes where the passage appears. You still need to check the explanation against it.
+- Missing evidence, out-of-range pages, unmatched quotes and invalid JSON stop generation without saving a partial lesson or silently spending another request. Retry the affected chapter after reviewing the selection. **New copy** and smaller chapter ranges create standalone lessons, preserving the original course and its progress.
+- Earlier lessons remain usable. New evidence is available on newly generated PDF lessons. The dedicated source excerpts are hidden during closed-book questions and omitted from curriculum exports.
+
+#### Controlling PDF input
+
+**Adjust** shows source and instruction counts. Choose **Text only** to omit the interactive visual schema, narrow the selection, or set an input token limit. The browser remembers the limit for this site. The server rechecks the full prompt before calling the model. Preview and course saving use no model calls.
+
+The default estimate runs locally with the Python standard library. For a matching local tokenizer, set `GRASP_TOKENIZER_FILE` to a compatible `tokenizer.json` and make the optional `tokenizers` module available. Grasp never fetches tokenizer files. `GRASP_PDF_INPUT_LIMIT` sets an optional server ceiling. If both limits are set, the lower one applies. These limits cover the PDF lesson prompt only. Provider formatting, generated answers and later grading requests can add usage.
 
 There is no page-count cutoff. Sections fit the existing 45,000-character source allowance per lesson, including page markers. Actual token usage varies by model and language. If a manual edit exceeds the allowance, split the chapter or select fewer pages. A single oversized page needs a shorter pasted excerpt. Files above 256 MiB use the browser reader directly. Requests that transfer extracted text to the local server are limited to 64 MiB of JSON.
 
@@ -154,7 +167,7 @@ Restart Grasp after updating its code. It checks the project’s `.venv`, the ru
 
 Zero third-party Python dependencies. Pure stdlib server + vanilla JS frontend:
 
-- `courses.py` and `static/course.js` handle local PDF analysis, editable plans and on-demand chapter lessons. The [PDF.js license](static/vendor/pdfjs/LICENSE) covers the two bundled legacy modules from `pdfjs-dist@6.5.438`.
+- `courses.py`, `pdf_source.py` and `static/course.js` handle PDF plans, source matching, input estimates and chapter generation. The [PDF.js license](static/vendor/pdfjs/LICENSE) covers the two bundled legacy modules from `pdfjs-dist@6.5.438`.
 - `server.py` — `ThreadingHTTPServer`, strict server-side room/stop/Boss gating, hidden rubric sanitization, per-route body caps, localhost + Host + CSRF-guarded `/api/config` & `/api/config/test`, background compile jobs with real cancel (`/api/jobs/*`), portable `.grasp.json` export/import, and LAN mobile upload (`/m/<lesson_id>`).
 - `compiler.py` — Multi-provider stdlib LLM router (`claude-cli`, `openai`, `ollama`, `anthropic`, `gemini`), LaTeX-safe JSON extraction + fallback repair ladder, atomic locked `lesson.json` writes, declarative `visual_spec` validator + safe ASCII math parser, Room Mode & YouTube compilers, calibrated judge, library index, and multimodal Markdown note synthesizer.
 - `samples/` — Four bundled English samples across disciplines (`flow-matching-en`, `quantum-tunneling-en`, `crispr-cas9-en`, and `virtual-memory-en`), combining reproducible Manim animations in `manim_scenes.py` (continuous ODE flows, Schrödinger wave tunneling, 3D rotating DNA double helices) with declarative 2D `schematic` hardware/protocol simulations and `parametric_curve` explorers.

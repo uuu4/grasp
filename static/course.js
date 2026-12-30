@@ -12,15 +12,131 @@ function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }
   const numbered = n => String(n).padStart(2, '0');
   const isCourse = () => !!pdf && modes.value === 'course';
   const nextStart = i => i + 1 < pdf.chapters.length ? pdf.chapters[i + 1].start : pdf.pages.length + 1;
+  const count = value => value.toLocaleString('en-US');
+
+  function evidence(refs) {
+    const target = $('rmSources');
+    target.open = false;
+    target.hidden = !refs?.length;
+    if (target.hidden) return target.replaceChildren();
+    const pages = [...new Set(refs.map(ref => ref.page))];
+    target.innerHTML = '<summary>Check source · ' + (pages.length === 1 ? 'p. ' : 'pp. ') +
+      pages.map(esc).join(', ') + '</summary>' +
+      refs.map(ref => '<blockquote><span class="lab">PDF page ' + esc(ref.page) + '</span>' +
+        '<p>' + esc(ref.before) + '<mark>' + esc(ref.quote) + '</mark>' + esc(ref.after) +
+        '</p></blockquote>').join('');
+  }
+
+  function pageReview(container, pages, flags) {
+    const previous = container.querySelector('select')?.value;
+    const open = container.querySelector('details')?.open;
+    const numbers = Object.keys(pages);
+    const flagged = new Set(flags.flatMap(flag => flag.pages));
+    const label = flagged.size ? 'Check extraction on ' + flagged.size + (flagged.size === 1 ? ' page' : ' pages')
+      : 'Preview extracted text';
+    container.innerHTML = '<details class="page-review"' + (open ? ' open' : '') + '><summary>' +
+      label + '</summary><select aria-label="Preview PDF page"></select><p></p><pre></pre></details>';
+    const select = container.querySelector('select');
+    for (const number of numbers) {
+      select.add(new Option('Page ' + number + (flagged.has(+number) ? ' · Check' : ''), number));
+    }
+    select.value = numbers.includes(previous) ? previous : String([...flagged][0] || numbers[0]);
+    select.onchange = () => {
+      const number = Number(select.value);
+      container.querySelector('p').textContent = flags.filter(flag => flag.pages.includes(number))
+        .map(flag => flag.label).join(' · ');
+      container.querySelector('pre').textContent = pages[number] || 'This page will be skipped.';
+    };
+    select.onchange();
+  }
+
+  // A preview never starts a job. Only the exact selection last previewed can be submitted.
+  function budget(container, submitButton, recalculate) {
+    container.className = 'pdf-budget';
+    container.innerHTML =
+      '<details><summary><span data-total role="status"></span><span>Adjust</span></summary>' +
+        '<div class="budget-options"><label>Input token limit <input type="number" min="1" step="1" placeholder="Optional" data-limit></label>' +
+        '<label><input type="checkbox" data-text> Text only</label></div>' +
+        '<p data-breakdown></p><p>Input includes source and instructions. Leave room for the answer. Provider counts can vary.</p>' +
+      '</details><p class="budget-warning" role="status"></p><div data-pages></div>';
+    const find = selector => container.querySelector(selector);
+    const limit = find('[data-limit]'), textOnly = find('[data-text]');
+    const total = find('[data-total]'), warning = find('.budget-warning');
+    let revision = 0, timer, approved;
+    function restore() {
+      try { limit.value = localStorage.getItem('grasp.pdfInputLimit') || ''; } catch (_) { /* optional */ }
+    }
+    restore();
+    limit.oninput = () => {
+      if (limit.validity.valid) {
+        try { localStorage.setItem('grasp.pdfInputLimit', limit.value); } catch (_) { /* optional */ }
+      }
+      recalculate();
+    };
+    textOnly.onchange = recalculate;
+
+    function preview(payload) {
+      const version = ++revision;
+      clearTimeout(timer);
+      approved = null;
+      container.hidden = !payload;
+      limit.disabled = !payload;
+      find('[data-pages]').hidden = true;
+      if (!payload) {
+        find('[data-pages]').replaceChildren();
+        return;
+      }
+      submitButton.disabled = true;
+      total.textContent = 'Estimating input…';
+      warning.textContent = find('[data-breakdown]').textContent = '';
+      if (!limit.validity.valid) {
+        total.textContent = 'Enter a positive whole number.';
+        return;
+      }
+      payload.limit = limit.value ? Number(limit.value) : null;
+      payload.text_only = textOnly.checked;
+      timer = setTimeout(async () => {
+        try {
+          const result = await api('/api/pdf/estimate', payload);
+          if (version !== revision) return;
+          total.textContent = (result.estimated ? '≈ ' : '') + count(result.input_tokens) +
+            (result.limit ? ' / ' + count(result.limit) : '') + ' input tokens';
+          find('[data-breakdown]').textContent = count(result.source_tokens) + ' source · ' +
+            count(Math.max(0, result.input_tokens - result.source_tokens)) + ' instructions · ' +
+            (result.estimated ? 'Local estimate' : 'Local tokenizer');
+          pageReview(find('[data-pages]'), result.pages, result.flags);
+          find('[data-pages]').hidden = false;
+          if (!result.fits) {
+            warning.textContent = 'Over your input limit. Select fewer pages' +
+              (result.visuals ? ', choose Text only' : '') + ' or adjust the limit.';
+            return;
+          }
+          approved = payload;
+          submitButton.disabled = false;
+        } catch (error) {
+          if (version !== revision) return;
+          total.textContent = 'Check selection';
+          warning.textContent = error.message;
+        }
+      }, 180);
+    }
+    return {preview, restore, approved: () => approved};
+  }
+  const singleBudget = budget($('pdfUsage'), go, refresh);
+  $('roomTopic').addEventListener('input', () => { if (pdf && !isCourse()) refresh(); });
 
   function syncConfig() {
     const tab = $('createTabs').dataset.active;
     $('createCfgBanner').hidden = configured() || tab === 'import' ||
       (tab === 'room' && !!session && (!pdf || isCourse()));
-    $('courseConfig').hidden = configured() || !$('courseChapters').querySelector('button');
+    $('courseConfig').hidden = configured() || !$('courseChapters').querySelector('[data-unsaved]');
+    if (!$('chapterStatus').hidden) $('chapterGenerate').textContent = configured()
+      ? ($('chapterGenerate').dataset.label || 'Create lesson') : 'Connect model';
   }
 
   function reset() {
+    singleBudget.preview(null);
+    $('pdfFlags').replaceChildren();
     if (session) session.abort();
     session = pdf = null;
     editing = false;
@@ -130,6 +246,8 @@ function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }
       if (!result || result.fallback) result = await readInBrowser(file, signal);
       signal.throwIfAborted();
       pdf = result;
+      singleBudget.restore();
+      if (pdf.flags.length) pageReview($('pdfFlags'), Object.fromEntries(pdf.pages.map((p, i) => [i + 1, p])), pdf.flags);
       types.value = pdf.document_type;
       modes.value = pdf.mode;
       status.className = 'note';
@@ -222,6 +340,12 @@ function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }
       : 'Only ' + range(...selectedRange()) + ' will go to the AI when you create this lesson.');
     go.textContent = course ? 'Save course' : 'Create lesson';
     go.disabled = !!error || !$('roomJobProg').hidden;
+    $('pdfFlags').hidden = !course || !pdf.flags.length;
+    const [start, end] = selectedRange();
+    singleBudget.preview(course || error ? null : {
+      title: $('roomTopic').value.trim(), num_rooms: Number($('roomCount').value), start,
+      document_type: types.value, pages: pdf.pages.slice(start - 1, end)
+    });
     syncConfig();
   }
 
@@ -288,12 +412,7 @@ function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }
       return;
     }
     if (!configured()) return $('createCfgBtn').click();
-    const [start, end] = selectedRange();
-    const text = pdf.pages.slice(start - 1, end).map((s, i) => s ? '[p. ' + (start + i) + ']\n' + s + '\n\n' : '').join('');
-    compile({
-      topic: title, num_rooms: numRooms, source_text: text,
-      source_name: title + ' · ' + types.selectedOptions[0].text + ' · ' + range(start, end)
-    });
+    if (singleBudget.approved()) compile(singleBudget.approved(), '/api/jobs/compile-pdf');
   }
 
   function show(course) {
@@ -306,35 +425,79 @@ function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }
     const rows = $('courseChapters');
     $('courseConnect').onclick = () => connect($('courseConnect'));
     rows.after($('chapterStatus'));
+    $('chapterStatus').hidden = true;
     $('chapterNote').textContent = '';
     rows.innerHTML = course.chapters.map(ch => {
-      const action = ch.mastered ? 'Review' : ch.ready ? 'Resume' : 'Create lesson';
+      const action = ch.mastered ? 'Review' : 'Resume';
       const detail = ch.mastered ? ' · Mastered' : ch.ready ? ' · ' + ch.rooms_cleared + '/' + ch.rooms_total + ' rooms' : '';
-      const control = ch.ready ? '<a href="/?lesson=' + encodeURIComponent(ch.lesson_id) + '"' : '<button type="button" id="chapter-' + ch.number + '"';
+      const link = ch.ready ? '<a href="/?lesson=' + encodeURIComponent(ch.lesson_id) + '" aria-label="' +
+        action + ' · ' + esc(ch.title) + '">' + action + ' <span aria-hidden="true">→</span></a>' : '';
+      const label = ch.ready ? 'New copy' : 'Preview';
       return '<li><span class="chapter-no">' + numbered(ch.number) + '</span><div><h3>' + esc(ch.title) +
         '</h3><span class="chapter-range">' + range(ch.start, ch.end) + detail + '</span></div>' +
-        control + ' aria-label="' + action + ' · ' + esc(ch.title) + '">' + action + ' <span aria-hidden="true">→</span>' +
-        (ch.ready ? '</a>' : '</button>') + '</li>';
+        '<div class="chapter-actions"><button type="button" data-number="' + ch.number + '" ' +
+        (ch.ready ? '' : 'data-unsaved ') + 'aria-expanded="false" aria-controls="chapterStatus" aria-label="' +
+        label + ' · ' + esc(ch.title) + '">' + label + ' <span aria-hidden="true">+</span></button>' + link + '</div></li>';
     }).join('');
     syncConfig();
+    const generate = $('chapterGenerate'), from = $('chapterFrom'), to = $('chapterTo');
+    let chapter, trigger;
+    const usage = budget($('chapterUsage'), generate, update);
+    function update() {
+      if (!chapter) return;
+      const start = Number(from.value), end = Number(to.value);
+      const copy = chapter.ready || start !== chapter.start || end !== chapter.end;
+      generate.dataset.label = copy ? 'Create separate lesson' : 'Create lesson';
+      generate.textContent = configured() ? generate.dataset.label : 'Connect model';
+      $('chapterNote').textContent = '';
+      $('chapterScope').textContent = copy
+        ? 'Saved separately in My lessons. Your original chapter and progress stay unchanged.'
+        : 'Only ' + range(start, end) + ' will go to the model.';
+      usage.preview({course_id: course.id, number: chapter.number, start, end, copy});
+    }
+    from.oninput = to.oninput = update;
     function busy(value) {
-      rows.querySelectorAll('li > button').forEach(button => { button.disabled = value; });
+      rows.querySelectorAll('[data-number]').forEach(button => { button.disabled = value; });
+      $('chapterReview').inert = value;
       $('courseDelete').disabled = value;
       $('topNewBtn').disabled = value;
     }
     rows.onclick = event => {
-      const button = event.target.closest('li > button');
+      const button = event.target.closest('[data-number]');
       if (!button || button.disabled) return;
-      if (!configured()) return connect(button);
-      const number = Number(button.id.slice('chapter-'.length));
+      if (trigger) {
+        trigger.setAttribute('aria-expanded', 'false');
+        trigger.querySelector('span').textContent = '+';
+        $('chapterStatus').hidden = true;
+        usage.preview(null);
+        if (trigger === button) {
+          trigger = chapter = null;
+          return;
+        }
+      }
+      trigger = button;
+      chapter = course.chapters[Number(button.dataset.number) - 1];
+      trigger.setAttribute('aria-expanded', 'true');
+      trigger.querySelector('span').textContent = '−';
+      trigger.closest('li').appendChild($('chapterStatus'));
+      $('chapterStatus').hidden = false;
+      from.min = to.min = from.value = chapter.start;
+      from.max = to.max = to.value = chapter.end;
+      usage.restore();
+      update();
+      $('chapterStatus').scrollIntoView({block: 'nearest'});
+    };
+    $('chapterReview').onsubmit = event => {
+      event.preventDefault();
+      if (!chapter || generate.disabled || !usage.approved()) return;
+      if (!configured()) return connect(generate);
       busy(true);
-      button.parentNode.appendChild($('chapterStatus'));
-      runCompileJob('/api/jobs/compile-chapter', {course_id: course.id, number}, {
-        go: button.id, prog: 'chapterJob', stage: 'chapterStage', time: 'chapterTime',
+      runCompileJob('/api/jobs/compile-chapter', usage.approved(), {
+        go: generate.id, prog: 'chapterJob', stage: 'chapterStage', time: 'chapterTime',
         bar: 'chapterBar', step: 'chapterStep', cancel: 'chapterCancel', note: 'chapterNote',
         finished: () => busy(false)
       }, lesson => location.assign('/?lesson=' + encodeURIComponent(lesson.id)));
-      $('chapterStatus').scrollIntoView({block: 'nearest'});
+      $('chapterJob').scrollIntoView({block: 'nearest'});
     };
     $('courseDelete').onclick = async () => {
       if (!confirm('Delete “' + course.title + '”, its saved chapters and all progress?')) return;
@@ -345,5 +508,5 @@ function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }
     };
   }
 
-  return { active: () => !!session, reset, inspect, submit, show, syncConfig };
+  return { active: () => !!session, reset, inspect, submit, show, syncConfig, refresh, evidence };
 }

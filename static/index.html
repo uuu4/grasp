@@ -138,20 +138,29 @@
     <div class="course-inner">
       <p class="lab" id="courseMeta"></p>
       <h1 id="courseTitle"></h1>
-      <p class="course-hint">Choose any chapter. Only its pages go to the AI when you create a lesson. Saved lessons reopen instantly.</p>
+      <p class="course-hint">Preview the pages and estimated input first. Only your selection goes to the AI when you create a lesson.</p>
       <div class="cfg-banner" id="courseConfig" hidden>
         <span>Your course is saved. Connect a model to create lessons.</span>
         <button type="button" class="linkbtn inline" id="courseConnect">Connect model →</button>
       </div>
       <div class="course-head"><h2>Chapters</h2><span id="courseProgress"></span></div>
       <ol id="courseChapters"></ol>
-      <div id="chapterStatus" role="status">
+      <div id="chapterStatus" hidden>
+        <form id="chapterReview">
+          <div class="chapter-selection">
+            <label>From page <input id="chapterFrom" type="number" required></label>
+            <label>To page <input id="chapterTo" type="number" required></label>
+          </div>
+          <div id="chapterUsage"></div>
+          <p id="chapterScope"></p>
+          <button type="submit" class="pill" id="chapterGenerate">Create lesson</button>
+        </form>
         <div class="job-prog" id="chapterJob" hidden>
           <div class="job-top"><span class="note busy" id="chapterStage"></span><span class="job-time" id="chapterTime"></span></div>
           <div class="job-bar"><i id="chapterBar"></i></div>
           <div class="job-foot"><span class="lab" id="chapterStep"></span><button type="button" class="ghost sm" id="chapterCancel">Cancel</button></div>
         </div>
-        <p class="note" id="chapterNote"></p>
+        <p class="note" role="status" id="chapterNote"></p>
       </div>
       <button type="button" id="courseDelete">Delete course</button>
     </div>
@@ -295,6 +304,7 @@
               </div>
               <h1 class="rm-title" id="rmTitle"></h1>
               <p class="rm-sub" id="rmSub"></p>
+              <details class="rm-sources" id="rmSources" hidden></details>
             </header>
             <div class="rm-body-wrap">
               <div class="rm-body" id="rmBody">
@@ -555,6 +565,8 @@
           <ol id="pdfChapters" aria-label="Suggested chapters"></ol>
         </div>
         <p id="pdfHint" aria-live="polite"></p>
+        <div id="pdfFlags" hidden></div>
+        <div id="pdfUsage" hidden></div>
       </div>
       <div class="mform-foot">
         <div class="seg-wrap">

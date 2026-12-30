@@ -57,12 +57,40 @@
 #courseChapters{list-style:none;border-top:1px solid var(--line2)}
 #courseChapters li{border-bottom:1px solid var(--line);display:grid;align-items:center;grid-template-columns:34px minmax(0,1fr) auto;gap:14px;padding:18px 0}
 #courseChapters h3{font-size:18px;font-weight:500;line-height:1.35;letter-spacing:-.015em;overflow-wrap:anywhere;margin-bottom:4px}
-#courseChapters li>a,#courseChapters li>button{font-size:14px;text-decoration:none;min-height:44px;display:flex;align-items:center;gap:12px;color:var(--fg)}
-#courseChapters li>a,#courseChapters li>button span{color:var(--amber)}
-#courseChapters li>a:hover,#courseChapters li>button:hover{color:var(--amber);text-decoration:underline;text-underline-offset:4px}
-#courseChapters li>button:disabled,#courseDelete:disabled{opacity:.5;cursor:default}
+.chapter-actions{display:flex;align-items:center;gap:20px}
+.chapter-actions a,.chapter-actions button{font-size:14px;text-decoration:none;min-height:44px;display:flex;align-items:center;gap:10px;color:var(--fg)}
+.chapter-actions button:not([data-unsaved]){color:var(--mute);font-size:13px}
+.chapter-actions a,.chapter-actions button span{color:var(--amber)}
+.chapter-actions a:hover,.chapter-actions button:hover{color:var(--amber);text-decoration:underline;text-underline-offset:4px}
+.chapter-actions button:disabled,#courseDelete:disabled{opacity:.5;cursor:default}
 #chapterStatus{grid-column:2/-1;scroll-margin-block:22px}
 #chapterNote{overflow-wrap:anywhere}
+#chapterReview{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 16px;align-items:center;padding:18px;background:var(--surface)}
+#chapterReview[aria-busy=true]{opacity:.6}
+#chapterJob,#chapterNote:not(:empty){margin-top:10px}
+.chapter-selection,#chapterUsage{grid-column:1/-1}
+.chapter-selection,.budget-options{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+.chapter-selection label,.budget-options label{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:14px}
+.chapter-selection input,.pdf-budget input[type=number],.page-review select{
+  min-width:0;width:90px;padding:7px 9px;background:var(--bg);border:1px solid var(--line2);color:var(--fg);font-size:14px
+}
+.pdf-budget, .page-review,.rm-sources{font-size:14px;color:var(--fg-soft);min-width:0}
+.pdf-budget{border-block:1px solid var(--line2);padding-block:5px}
+.pdf-budget summary,.page-review summary,.rm-sources summary{cursor:pointer;padding:8px 0;line-height:1.5}
+.pdf-budget>details>summary{display:flex;align-items:center;justify-content:space-between;gap:14px;font-variant-numeric:tabular-nums}
+.pdf-budget>details>summary span+span,.page-review summary,.rm-sources summary{color:var(--amber)}
+.budget-options{padding:6px 0 10px;gap:10px 24px}
+.budget-options input[type=checkbox]{width:16px!important;height:16px;accent-color:var(--amber)}
+#pdfReview .budget-options input[type=number],.budget-options input[type=number]{width:108px}
+.pdf-budget p,.page-review p,#chapterScope{color:var(--mute);font-size:13px;line-height:1.5}
+.pdf-budget .budget-warning,.page-review p{color:#ffbc94}
+.budget-warning:empty,.page-review p:empty{display:none}
+.page-review select{width:auto;max-width:100%;margin:4px 0 8px}
+.page-review pre{margin:6px 0;max-height:200px;white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;padding:12px;background:var(--bg);font:14px/1.6 var(--font-sans)}
+.rm-sources{border-top:1px solid var(--line);margin-top:20px}
+.rm-sources blockquote{border-left:2px solid var(--amber);padding:0 16px;margin:10px 0 16px;overflow-wrap:anywhere;color:var(--mute)}
+.rm-sources blockquote p{margin-top:5px;line-height:1.75}
+.rm-sources mark{color:var(--fg);background:rgba(229,168,59,.18)}
 #courseDelete{color:var(--dim);font-size:13px;padding:12px 0;margin-top:28px}
 #courseDelete:enabled:hover{color:var(--red)}
 @media(max-width:620px){
@@ -81,7 +109,13 @@
   #roomCountLabel{letter-spacing:.07em}
   #courseChapters li{grid-template-columns:22px minmax(0,1fr);gap:2px 10px;padding:16px 0 8px}
   #courseChapters .chapter-no{align-self:start;padding-top:2px}
-  #courseChapters li>a,#courseChapters li>button{grid-column:2;justify-self:start;gap:6px}
+  .chapter-actions{grid-column:2;justify-self:start}
+  .chapter-actions a{order:-1}
+  #chapterReview{grid-template-columns:minmax(0,1fr);padding:14px 12px;gap:10px}
+  .chapter-selection{gap:10px}
+  .chapter-selection label{flex:1;display:grid;gap:4px}
+  .chapter-selection input,.page-review select{font-size:16px;width:100%}
+  .pdf-budget input[type=number]{font-size:16px;width:108px}
   #courseChapters h3{font-size:17px}
   #chapterStatus{grid-column:1/-1}
   .chapter-range,#courseProgress{font-size:11px}

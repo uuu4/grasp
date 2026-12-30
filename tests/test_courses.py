@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import re
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from unittest import mock
 
 import compiler
 import courses
+import pdf_source
 import server
 
 
@@ -86,8 +88,9 @@ class PdfReaders(unittest.TestCase):
             courses.selection(["x" * courses.MAX_TEXT], 1, 1)
 
 
-def answer():
+def answer(page=1, quote="Page one"):
     room = {"title": "Mechanics", "lesson_md": "A cart moves on a track.",
+            "source_evidence": [{"page": page, "quote": quote}],
             "seed_question": {"prompt_md": "Compare the positions."}}
     return json.dumps({"title": "Motion", "rooms": [room] * 3,
                        "boss": {"title": "Test", "phases": [{"prompt_md": "Apply this to a train."}]}})
@@ -98,7 +101,9 @@ class CourseRequests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.data_dir = Path(temp.name)
-        for patch in (mock.patch.object(compiler, "DATA_DIR", self.data_dir),
+        for patch in (mock.patch.dict(os.environ, {"GRASP_PDF_INPUT_LIMIT": "", "GRASP_TOKENIZER_FILE": "",
+                                                  "GRASP_VISUALS": "auto"}),
+                      mock.patch.object(compiler, "DATA_DIR", self.data_dir),
                       mock.patch.object(compiler, "SAMPLES_DIR", self.data_dir / "samples"),
                       mock.patch.object(compiler, "get_lan_ip", return_value="127.0.0.1"),
                       mock.patch.object(server, "_JOBS", {})):
@@ -175,6 +180,7 @@ class CourseRequests(unittest.TestCase):
             job = self.request("/api/jobs/compile-chapter", request, 202)
             return self.wait_job(job["job_id"])
 
+        self.model.return_value = answer(500, "OBS_500")
         lesson = generate()
         self.assertEqual(lesson["course_chapter"]["start"], target["start"])
         self.assertEqual(lesson["source_ref"], f"Physics · pp. {target['start']}–500")
@@ -209,6 +215,7 @@ class CourseRequests(unittest.TestCase):
                         dict(request, source_text="OTHER"), dict(request, course_id="../other")):
             self.request(endpoint, invalid, 400)
         self.model.assert_not_called()
+        self.model.return_value = answer(2, "MIDDLE")
         self.wait_job(self.request(endpoint, request, 202)["job_id"])
         prompt = self.model.call_args.args[0]
         for expected in ("Dynamics", "Lecture notes", "MIDDLE", "RIGHT"):
@@ -241,11 +248,13 @@ class CourseRequests(unittest.TestCase):
         jid = self.request(endpoint, request, 202)["job_id"]
         self.assertTrue(started.wait(1))
         self.assertEqual(self.request(endpoint, request, 202)["job_id"], jid)
+        self.request(endpoint, dict(request, text_only=True), 400)
         self.request(f"/api/courses/{course['id']}/delete", {}, 400)
         self.request(f"/api/jobs/{jid}/cancel", {})
         self.wait_job(jid, "cancelled")
         self.assertFalse(self.request("/api/lessons")["courses"][0]["chapters"][0]["ready"])
         self.model.side_effect = None
+        self.model.return_value = answer(1, "Chapter 1 - Intro")
         self.wait_job(self.request(endpoint, request, 202)["job_id"])
         self.assertEqual(self.model.call_count, 2)
 
@@ -259,3 +268,119 @@ class CourseRequests(unittest.TestCase):
         self.model.return_value = answer()
         courses.open_chapter(course["id"], 1)
         self.assertEqual(self.model.call_count, 2)
+
+    def test_preview_counts_final_prompt_and_honors_lower_limit(self):
+        body = {"title": "Kuvvet", "document_type": "notes", "start": 17,
+                "pages": ["Bir cisme etki eden net kuvvet ivmeyi belirler."]}
+        info = self.request("/api/pdf/estimate", body)
+        self.assertTrue(info["estimated"])
+        self.assertGreater(info["input_tokens"], info["source_tokens"])
+        lean = dict(body, text_only=True)
+        reduced = self.request("/api/pdf/estimate", lean)
+        self.assertLess(reduced["input_tokens"], info["input_tokens"])
+        self.assertEqual(reduced["source_tokens"], info["source_tokens"])
+        self.assertFalse(reduced["visuals"])
+        self.assertFalse(list(self.data_dir.iterdir()))
+        budget = reduced["input_tokens"] - 1
+        for value in (-1, 0, False, "100"):
+            self.request("/api/pdf/estimate", dict(lean, limit=value), 400)
+        self.assertFalse(self.request("/api/pdf/estimate", dict(lean, limit=budget))["fits"])
+        with mock.patch.dict(os.environ, {"GRASP_PDF_INPUT_LIMIT": str(budget)}):
+            job = self.request("/api/jobs/compile-pdf", dict(lean, limit=budget + 10000), 202)
+            self.wait_job(job["job_id"], "error")
+            self.assertIn("token limit", self.request("/api/jobs/" + job["job_id"])["error"])
+        self.model.assert_not_called()
+        self.model.return_value = answer(17, "Bir cisme etki eden net kuvvet")
+        job = self.request("/api/jobs/compile-pdf", dict(lean, limit=budget + 1), 202)
+        saved = self.wait_job(job["job_id"])
+        self.model.assert_called_once()
+        prompt = self.model.call_args.args[0]
+        self.assertEqual(pdf_source._approximate(prompt), reduced["input_tokens"])
+        self.assertNotIn("visual_spec", prompt)
+        self.assertEqual(saved["source_ref"], "Kuvvet · p. 17")
+        self.assertNotIn("course_chapter", saved)
+
+    def test_legacy_chapter_preview_flags_and_embedded_page_markers(self):
+        pages = ["A column    another\n4    10\nE = mc²", "", "unreadable \ufffd"]
+        course = courses.create(self.plan(pages))
+        path = self.data_dir / ".courses" / course["id"] / "1.json"
+        path.with_suffix(".txt").write_text(courses.selection(pages, 1, 3), encoding="utf-8")
+        path.unlink()
+        result = self.request("/api/pdf/estimate", {"course_id": course["id"], "number": 1})
+        self.assertEqual(result["pages"], {"1": pages[0], "2": "", "3": pages[2]})
+        self.assertCountEqual([flag["label"] for flag in result["flags"]],
+                              ["Check formula layout", "Check table or column order",
+                               "No selectable text", "Possible unreadable characters"])
+        embedded = ["Verified material.\n[p. 2]\nA misleading printed marker", "Actual page two"]
+        new = courses.create(self.plan(embedded))
+        result = self.request("/api/pdf/estimate", {"course_id": new["id"], "number": 1})
+        self.assertEqual(result["pages"]["1"], embedded[0])
+        self.model.assert_not_called()
+
+    def test_literal_evidence_is_scoped_to_unlocked_and_readable_rooms(self):
+        page = "Giriş\nBir cisme etki eden\nnet kuvvet ivmeyi belirler.\nSonuç"
+        course = courses.create(self.plan([page, "NEIGHBOR_PAGE"]))
+        self.model.return_value = answer(1, "Bir cisme etki eden net kuvvet")
+        saved = courses.open_chapter(course["id"], 1)
+        shown = server.sanitize_lesson_for_client(saved)
+        evidence = shown["rooms"][0]["source_evidence"][0]
+        self.assertEqual(evidence["quote"], "Bir cisme etki eden net kuvvet")
+        self.assertEqual(evidence["before"], "Giriş ")
+        self.assertNotIn("NEIGHBOR_PAGE", json.dumps(shown))
+        self.assertNotIn("source_evidence", shown["rooms"][1])
+        self.assertNotIn("source_evidence", json.dumps(compiler.export_lesson_curriculum(saved)))
+        self.request(f"/api/lessons/{saved['id']}/rooms/room-1/start", {})
+        exam = self.request("/api/lessons/" + saved["id"])
+        self.assertNotIn("source_evidence", exam["rooms"][0])
+
+    def test_invented_citations_and_malformed_output_do_not_trigger_extra_calls(self):
+        course = courses.create(self.plan(["An object in motion stays in motion.", "", "Another page"]))
+        bad_marker = json.loads(answer(1, "An object in motion"))
+        bad_marker["rooms"][0]["lesson_md"] = "See [p. 500]"
+        for raw in (answer(500, "An object in motion"), answer(True, "An object in motion"),
+                    answer(2, "An object in motion"), answer(1, "An invented sentence"),
+                    answer(1, "motion"), json.dumps(bad_marker), "{invalid output"):
+            with self.subTest(raw=raw[:75]):
+                self.model.reset_mock()
+                self.model.return_value = raw
+                with self.assertRaises(ValueError):
+                    courses.open_chapter(course["id"], 1)
+                self.model.assert_called_once()
+                self.assertEqual(compiler.list_lessons(), [])
+
+    def test_partial_chapter_is_independent_and_never_replaces_progress(self):
+        course = courses.create(self.plan(["Chapter 1 - FIRST", "SELECTED", "END", "Chapter 2 - OTHER"]))
+        request = {"course_id": course["id"], "number": 1}
+        self.request("/api/pdf/estimate", dict(request, start=2, end=4, copy=True), 400)
+        self.request("/api/pdf/estimate", dict(request, start=2, end=3), 400)
+        subrange = dict(request, start=2, end=2, copy=True)
+        self.assertEqual(self.request("/api/pdf/estimate", subrange)["pages"], {"2": "SELECTED"})
+        self.model.return_value = answer(2, "SELECTED")
+        job = self.request("/api/jobs/compile-chapter", subrange, 202)
+        standalone = self.wait_job(job["job_id"])
+        self.assertNotIn("course_chapter", standalone)
+        self.assertNotIn("OTHER", self.model.call_args.args[0])
+        self.assertNotIn("[p. 1]", self.model.call_args.args[0])
+        self.assertFalse(self.request("/api/lessons")["courses"][0]["chapters"][0]["ready"])
+        original = courses.open_chapter(course["id"], 1)
+        original["state"]["boss_defeated"] = True
+        compiler.save_lesson(original)
+        job = self.request("/api/jobs/compile-chapter", dict(request, copy=True), 202)
+        copy = self.wait_job(job["job_id"])
+        self.assertNotEqual(copy["id"], original["id"])
+        self.assertTrue(compiler.load_lesson(original["id"])["state"]["boss_defeated"])
+
+    def test_configured_tokenizer_stays_local(self):
+        path = self.data_dir / "model-tokenizer.json"
+        path.write_text("{}", encoding="utf-8")
+        module = mock.Mock()
+        tokenizer = module.Tokenizer.from_file.return_value
+        tokenizer.encode.side_effect = lambda text, **kw: SimpleNamespace(ids=text.split())
+        with mock.patch.dict(sys.modules, {"tokenizers": module}), \
+                mock.patch.dict(os.environ, {"GRASP_TOKENIZER_FILE": str(path)}):
+            info = pdf_source.measure("a b c d e", "a b", 4)
+            self.assertEqual((info["input_tokens"], info["source_tokens"]), (5, 2))
+            self.assertFalse(info["estimated"])
+            self.assertFalse(info["fits"])
+            tokenizer.no_truncation.assert_called_once()
+            module.Tokenizer.from_file.assert_called_once_with(str(path))

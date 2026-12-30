@@ -10,10 +10,8 @@ import unicodedata
 from pathlib import Path
 
 import compiler
+from pdf_source import MAX_CHARS as MAX_TEXT, TYPES, Selection, input_limit, page_text, review_flags
 
-TYPES = {"book": "Textbook", "notes": "Lecture notes", "slides": "Slides", "paper": "Research paper"}
-# Include the physical page markers in the existing room compiler's input budget.
-MAX_TEXT = compiler.MAX_ROOM_SOURCE_CHARS
 _HEADING = re.compile(
     r"^(chapter|unit|part|section|lecture|week|module|bolum|unite|kisim|ders|hafta|modul)"
     r"\s+(\d{1,3}|[ivxlcdm]{1,6})\b|^(\d{1,3})\.\s*(bolum|unite|ders|hafta)\b"
@@ -38,10 +36,6 @@ def clean_pages(raw: object) -> list[str]:
     if not any(pages):
         raise ValueError("No selectable text found. Try a text PDF or paste your notes.")
     return pages
-
-
-def page_text(page: int, text: str) -> str:
-    return f"[p. {page}]\n{text}\n\n" if text else ""
 
 
 def _headings(pages: list[str]) -> dict[int, str]:
@@ -131,6 +125,7 @@ def inspect_pages(raw: object, *, name: str = "", outline: object = None,
         "pages": pages, "sizes": sizes, "engine": engine, "document_type": kind,
         "mode": "course" if recommended else "single", "chapters": sections,
         "max_text": MAX_TEXT, "has_headings": bool(starts),
+        "flags": review_flags(dict(enumerate(pages, 1))),
     }
 
 
@@ -193,8 +188,11 @@ def create(body: dict) -> dict:
         draft = Path(temp) / "plan"
         draft.mkdir()
         for chapter in chapters:
-            text = selection(pages, chapter["start"], chapter["end"])
-            (draft / f"{chapter['number']}.txt").write_text(text, encoding="utf-8")
+            selection(pages, chapter["start"], chapter["end"])
+            # Physical pages are data, so a literal "[p. 3]" in a book cannot move a boundary.
+            chapter_pages = pages[chapter["start"] - 1:chapter["end"]]
+            (draft / f"{chapter['number']}.json").write_text(
+                json.dumps(chapter_pages, ensure_ascii=False), encoding="utf-8")
         (draft / "course.json").write_text(json.dumps(course, ensure_ascii=False), encoding="utf-8")
         draft.rename(_path(cid))
     return course
@@ -234,7 +232,74 @@ def chapter_info(cid: str, number: int) -> tuple[dict, dict]:
     return course, course["chapters"][number - 1]
 
 
-def open_chapter(cid: str, number: int, *, cancel_event=None, on_stage=None) -> dict:
+def _chapter_pages(cid: str, chapter: dict) -> list[str]:
+    path = _path(cid) / f"{chapter['number']}.json"
+    first, last = chapter["start"], chapter["end"]
+    if path.is_file():
+        pages = clean_pages(json.loads(path.read_text(encoding="utf-8")))
+        if len(pages) != last - first + 1:
+            raise ValueError("Stored page count changed. Reimport this PDF.")
+        return pages
+    # Older plans used form-like page markers and omitted blanks.
+    text = path.with_suffix(".txt").read_text(encoding="utf-8")
+    pages = [""] * (last - first + 1)
+    markers = list(re.finditer(r"(?m)^\[p\. (\d+)\]\n", text))
+    previous = first - 1
+    for i, marker in enumerate(markers):
+        number = int(marker[1])
+        if not previous < number <= last:
+            raise ValueError("Ambiguous stored page boundaries. Reimport this PDF.")
+        end = markers[i + 1].start() if i + 1 < len(markers) else len(text)
+        pages[number - first] = text[marker.end():end].strip()
+        previous = number
+    return clean_pages(pages)
+
+
+def pdf_selection(body: dict) -> Selection:
+    """Resolve both the preview and the compile request against the same page boundaries."""
+    if not isinstance(body, dict):
+        raise ValueError("Expected a PDF selection.")
+    common = {"start", "limit", "text_only"}
+    if "course_id" in body:
+        if set(body) - common - {"course_id", "number", "end", "copy"}:
+            raise ValueError("Only saved pages can be used for this chapter.")
+        cid = body["course_id"]
+        course, chapter = chapter_info(cid, body.get("number"))
+        start, end = body.get("start", chapter["start"]), body.get("end", chapter["end"])
+        if (type(start) is not int or type(end) is not int
+                or not chapter["start"] <= start <= end <= chapter["end"]):
+            raise ValueError("Choose pages within this chapter.")
+        if type(body.get("copy", False)) is not bool:
+            raise ValueError("Invalid copy option.")
+        if not body.get("copy") and (start != chapter["start"] or end != chapter["end"]):
+            raise ValueError("Save a smaller range as a separate lesson.")
+        pages = _chapter_pages(cid, chapter)[start - chapter["start"]:end - chapter["start"] + 1]
+        title, name = chapter["title"], course["title"]
+        kind, rooms = course["document_type"], course["num_rooms"]
+    else:
+        if set(body) - common - {"title", "pages", "document_type", "num_rooms"}:
+            raise ValueError("Unexpected PDF selection options.")
+        title = _title(body.get("title"))
+        pages = clean_pages(body.get("pages"))
+        kind, rooms = body.get("document_type"), body.get("num_rooms", 4)
+        start = body.get("start", 1)
+        if type(start) is not int or start < 1:
+            raise ValueError("Choose a valid starting page.")
+        end, name = start + len(pages) - 1, title
+    if not title or not isinstance(kind, str) or kind not in TYPES:
+        raise ValueError("Choose a title and document type.")
+    if type(rooms) is not int or not 2 <= rooms <= 6 or type(body.get("text_only", False)) is not bool:
+        raise ValueError("Invalid lesson settings.")
+    label = f"p. {start}" if start == end else f"pp. {start}–{end}"
+    source = Selection(title, f"{name} · {label}", TYPES[kind], rooms, dict(enumerate(pages, start)),
+                       input_limit(body.get("limit")), body.get("text_only", False))
+    size = len(source.text)
+    if not size or size > MAX_TEXT:
+        raise ValueError("Select a smaller range with readable text.")
+    return source
+
+
+def open_chapter(cid: str, number: int, *, source: Selection | None = None, cancel_event=None, on_stage=None) -> dict:
     """Serialise duplicate opens without blocking reads or other chapter jobs."""
     course, chapter = chapter_info(cid, number)
     lid = chapter["lesson_id"]
@@ -245,12 +310,9 @@ def open_chapter(cid: str, number: int, *, cancel_event=None, on_stage=None) -> 
             return compiler.load_lesson(lid)
         except FileNotFoundError:
             pass
-        text = (_path(cid) / f"{number}.txt").read_text(encoding="utf-8")
-        if not text.strip() or len(text) > MAX_TEXT:
-            raise ValueError("This chapter has no usable text. Review the source pages.")
+        source = source or pdf_selection({"course_id": cid, "number": number})
         return compiler.compile_room_lesson(
-            topic=chapter["title"], source_text=text, num_rooms=course["num_rooms"],
-            source_name=f"{course['title']} · pp. {chapter['start']}–{chapter['end']}",
+            topic=source.topic, pdf=source,
             vault_folder=course["title"], cancel_event=cancel_event, on_stage=on_stage,
             course_chapter={**chapter, "course_id": cid, "course_title": course["title"],
                             "document_type": TYPES[course["document_type"]]},
