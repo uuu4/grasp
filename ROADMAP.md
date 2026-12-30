@@ -32,10 +32,10 @@ The first goal is a reliable path from a PDF or lecture video to a lesson a stud
 - Preview an ordered list of videos without fetching all transcripts. Generate just the video a learner opens, with its own caption preview, budget and progress.
 - **Check** a playlist with missing videos, duplicates and a lesson already in the library.
 
-## 6. Simplify the study screen and library · in progress
+## 6. Simplify the study screen and library · implemented
 
 - Reading Mode puts the source and lesson in one column. The room list shows progress and locked rooms. Gate results lead with feedback and keep the score breakdown and discussion one click away. The Boss shows one phase at a time and keeps the answer editable after a missed Strike.
-- Make the last unfinished chapter easy to resume. Put mistakes due for review in one place. Keep export, model settings and other occasional actions in the menu.
+- My library puts the last unfinished lesson and due reviews up front. Search opens saved chapters or takes students to the matching entry in the course outline. Export and model settings stay in the menu.
 - **Check** that a first-time student can open a sample, create a lesson, answer a question and return to the right chapter on a phone and desktop.
 
 ## 7. Improve the animation engine

@@ -201,6 +201,7 @@ var ICONS = {
 var modalTriggerEl = null, qTriggerEl = null, cfgTriggerEl = null;
 var cfgState = { provider: 'auto', configured_provider: 'auto', model: '', configured: true, can_edit_config: false, has_key: false, base_url: '', ollama_host: 'http://127.0.0.1:11434' };
 var view = 'library';
+var libraryUI = GraspLibrary({ $: $, esc: esc });
 var courseUI = GraspCourses({
   $: $, api: api, esc: esc, fmt: fmt, configured: function () { return cfgState.configured; },
   previewVideo: function (course, item, trigger) {
@@ -382,7 +383,15 @@ function init() {
       var course = courses.find(function (item) { return item.id === qs.get('course'); });
       if (course) {
         view = 'course';
-        return courseUI.show(course);
+        courseUI.show(course);
+        // A search result for an ungenerated chapter opens its place in the outline.
+        var number = Number(qs.get('chapter'));
+        var row = $('courseChapters').children[number - 1];
+        if (row) {
+          row.scrollIntoView({ block: 'center' });
+          row.querySelector('button, a')?.focus({ preventScroll: true });
+        }
+        return;
       }
       toast('Course not found.');
     }
@@ -410,73 +419,13 @@ function showLibrary() {
   renderLibrary();
 }
 function renderLibrary() {
-  var grid = $('lessonGrid'), query = $('lessonSearch').value.trim().toLowerCase();
-  var items = libraryItems(), empty = !items.length;
-  $('mineLink').setAttribute('aria-current', browsingSamples ? 'false' : 'page');
-  $('samplesLink').setAttribute('aria-current', browsingSamples ? 'page' : 'false');
-  $('samplesLink').hidden = !samples.length;
-  $('mineCount').textContent = myItems().length;
-  $('libraryReview').hidden = empty || (!browsingSamples && !lessons.length);
-  $('sampleCount').textContent = samples.length;
-  $('vEmpty').hidden = !empty;
-  $('sampleHint').hidden = !empty || !samples.length;
-  $('librarySearch').hidden = $('libraryMeta').hidden = empty;
-  $('libraryTitle').textContent = browsingSamples ? 'Sample library' : 'My lessons';
-  grid.textContent = '';
-  $('clearSearch').hidden = true;
-  if (empty) return;
-  var last;
-  try { last = localStorage.getItem(lastLessonKey()); } catch (e) { /* Storage is optional. */ }
-  var matches = items.filter(function (l) {
-    return [l.title, l.short_name, l.subtitle, l.subject, l.has_manim ? 'Manim' : ''].join(' ').toLowerCase().includes(query);
+  libraryUI.show({
+    items: libraryItems(), lessons: browsingSamples ? samples : lessons,
+    courses: browsingSamples ? [] : courses, samples: browsingSamples,
+    hasSamples: !!samples.length, key: lastLessonKey()
   });
-  var mastered = items.filter(function (l) { return l.boss_defeated; }).length;
-  var count = matches.length;
-  $('librarySummary').textContent = query
-    ? (count ? count + ' of ' + items.length + ' shown' : 'No matching lessons')
-    : browsingSamples ? 'Try a lesson here. Your progress stays in the sample library.' : mastered + ' of ' + count + ' mastered';
-  $('clearSearch').hidden = count > 0;
-  matches.forEach(function (l) {
-    var course = l.mode === 'course';
-    var rooms = l.mode === 'rooms';
-    var done = (rooms ? l.rooms_cleared : l.stops_passed) || 0;
-    var total = (rooms ? l.rooms_total : l.stops_total) || 0;
-    var started = l.started || done || l.open_gaps_count || l.video_completed || last === l.id;
-    var action = l.boss_defeated ? 'Review' : started ? 'Resume' : 'Start';
-    var progress = l.boss_defeated ? 'Mastered' : done + '/' + total + (rooms ? ' rooms' : ' stops');
-    var cover = esc(l.subject || 'general');
-    var subject = l.title.includes(' · ') ? l.title.split(' · ')[0] : cover;
-    if (course) {
-      done = l.completed;
-      total = l.chapters.length;
-      action = 'View course';
-      var playlist = l.document_type === 'playlist';
-      subject = playlist ? 'YouTube · Course' : 'Course · ' + l.page_count + (l.page_count === 1 ? ' page' : ' pages');
-      progress = done + '/' + total + (playlist ? (total === 1 ? ' video' : ' videos') : (total === 1 ? ' chapter' : ' chapters'));
-    }
-    var card = document.createElement('a');
-    card.className = 'lesson-card';
-    card.href = (course ? '/?course=' : '/?lesson=') + encodeURIComponent(l.id);
-    card.innerHTML =
-      '<div class="lesson-art" data-cover="' + cover + '">' +
-        '<svg aria-hidden="true"><use href="/static/covers.svg#' + cover + '"/></svg>' +
-        (last === l.id ? '<span class="last-opened">Last opened</span>' : '') +
-      '</div>' +
-      '<div class="lesson-info"><span class="lab">' + esc(subject) + (l.has_manim ? ' · Manim' : '') + '</span>' +
-        '<h2>' + esc(l.short_name || l.title) + '</h2>' +
-        (total ? '<progress aria-hidden="true" max="' + esc(total) + '" value="' + esc(done) + '"></progress>' : '') +
-        '<div class="lesson-foot"><span>' + esc(progress) + '</span>' +
-        '<span class="lesson-action">' + action + ' <span aria-hidden="true">→</span></span></div>' +
-      '</div>';
-    grid.appendChild(card);
-  });
+  if (!$('libraryReview').hidden) refreshReviewSummary();
 }
-$('lessonSearch').oninput = renderLibrary;
-$('clearSearch').onclick = function () {
-  $('lessonSearch').value = '';
-  renderLibrary();
-  $('lessonSearch').focus();
-};
 function openLesson(id) {
   return api('/api/lessons/' + encodeURIComponent(id)).then(setLesson).catch(function (e) {
     toast(e.message);
@@ -496,8 +445,11 @@ function setLesson(d) {
   if (!PREVIEW && qs.get('lesson') !== d.id) {
     qs.set('lesson', d.id);
     qs.delete('course');
+    qs.delete('chapter');
     qs.delete('library');
     qs.delete('room');
+    qs.delete('resume');
+    qs.delete('playlist');
     history.replaceState(null, '', '?' + qs);
   }
   L = d; S = d.state = normalizeState(d.state);
@@ -511,7 +463,6 @@ function setLesson(d) {
   $('libraryLink').setAttribute('aria-label', $('libraryLink').title);
   $('vCourse').hidden = $('vLibrary').hidden = $('libraryReview').hidden = true;
   $('libraryLink').hidden = false;
-  try { localStorage.setItem(lastLessonKey(), parentCourse || d.id); } catch (e) { /* yok */ }
   $('vEmpty').hidden = true;
   $('lessonName').textContent = d.short_name || d.title || '';
   $('lessonSep').hidden = !$('lessonName').textContent;
@@ -544,6 +495,8 @@ function setLesson(d) {
   renderQCount();
   renderMenu();
   var start = PREVIEW === 'boss' ? 'boss' : PREVIEW === 'vault' ? 'vault' : homeView();
+  if (!PREVIEW && qs.get('resume') === 'boss' && !S.boss_defeated && bossUnlocked()) start = 'boss';
+  if (!PREVIEW) libraryUI.remember(lastLessonKey(), L, parentCourse, isRoomMode() ? activeRoomObj() : null);
   setView(start);
   if (!isRoomMode()) {
     mountPlayer();
@@ -555,7 +508,7 @@ function setLesson(d) {
 function renderMenu() {
   var ul = $('lessonList');
   ul.textContent = '';
-  $('menuHeading').textContent = browsingSamples ? 'Sample library' : 'My lessons';
+  $('menuHeading').textContent = browsingSamples ? 'Sample library' : 'My library';
   var items = libraryItems();
   if (L && L.course_chapter) items = [L].concat(items);
   if (L && playlistParents.has(L.id)) items = lessons.filter(function (item) { return item.id === L.id; }).concat(items);
@@ -612,6 +565,7 @@ function renderMenu() {
       }
       clearTimeout(rstT);
       api('/api/lessons/' + encodeURIComponent(l.id) + '/reset', {}).then(function (res) {
+        libraryUI.forget(lastLessonKey(), l.id);
         updateIndex(res);
         renderMenu();
         if (!$('vLibrary').hidden) renderLibrary();
@@ -634,6 +588,7 @@ function renderMenu() {
       }
       clearTimeout(delT);
       api('/api/lessons/' + encodeURIComponent(l.id) + '/delete', {}).then(function (res) {
+        libraryUI.forget(lastLessonKey(), l.id);
         updateIndex(res);
         renderMenu();
         toast('Lesson deleted');
@@ -653,18 +608,35 @@ $('brandBtn').onclick = function (e) {
   var open = $('menu').hidden || !$('menu').classList.contains('open');
   if (open) {
     openSurface($('menu'));
-    $('reviewCount').textContent = '';
-    api('/api/reviews?summary=1' + (browsingSamples ? '&library=samples' : '')).then(function (q) {
-      if (q.due_count) $('reviewCount').textContent = q.due_count + ' due';
-    }).catch(function () { /* Request errors are shown when review opens. */ });
+    refreshReviewSummary();
   } else closeSurface($('menu'), 180);
   this.setAttribute('aria-expanded', String(open));
 };
 $('menu').onclick = function (e) { e.stopPropagation(); };
 
+var summaryRequest = 0;
+function showDueCount(count) {
+  var label = count ? count + ' due' : '';
+  $('reviewCount').textContent = $('libraryDue').textContent = label;
+  $('libraryReview').setAttribute('aria-label', (browsingSamples ? 'Sample review' : 'Daily review') + (label ? ', ' + label : ''));
+}
+function refreshReviewSummary() {
+  var request = ++summaryRequest, scope = browsingSamples;
+  api('/api/reviews?summary=1' + (scope ? '&library=samples' : '')).then(function (q) {
+    if (request === summaryRequest && scope === browsingSamples) showDueCount(q.due_count);
+  }).catch(function () {
+    if (request === summaryRequest) showDueCount(0);
+  });
+}
+document.addEventListener('visibilitychange', function () {
+  if (!document.hidden && view === 'library' && !$('libraryReview').hidden) refreshReviewSummary();
+});
+
 /* Practice is independent of the lesson underneath, including any unsent answers. */
 var reviewDialog = $('review'), reviewCard = null, reviewRequest = 0;
 function showReview(q) {
+  summaryRequest++;
+  showDueCount(q.due_count);
   reviewCard = q.card;
   $('reviewCard').hidden = !reviewCard;
   $('reviewDone').hidden = !!reviewCard;
@@ -718,6 +690,7 @@ reviewDialog.onclose = function () {
   reviewRequest++;
   reviewCard = null;
   $('reviewAnswer').value = '';
+  if (view === 'library') refreshReviewSummary();
   ($('libraryReview').hidden ? $('brandBtn') : $('libraryReview')).focus();
 };
 $('reviewClose').onclick = $('reviewDone').onclick = function () { reviewDialog.close(); };
@@ -1174,7 +1147,13 @@ function setView(v) {
   if (v === 'vault') { renderVault(); startVaultPoll(); }
   if (v === 'watch') { updateTimeline(cur); if (PREVIEW === 'pause' && !pauseOpen && playerReady) openPreviewPause(); }
 }
-$('returnBtn').onclick = function () { setView(homeView()); };
+$('returnBtn').onclick = function () {
+  if (qs.has('resume')) {
+    qs.delete('resume');
+    history.replaceState(null, '', '?' + qs);
+  }
+  setView(homeView());
+};
 
 /* ---------- YouTube ---------- */
 function loadYT(cb) {
@@ -1853,6 +1832,9 @@ function renderRooms(evaluatedRoomId) {
   var rp = roomProgress(room.id);
   var closed = !!(rp.active_question && !room.cleared && !rp.cleared);
   var changed = lastRenderedRoomId !== room.id;
+  if (!PREVIEW && changed && lastRenderedRoomId) {
+    libraryUI.remember(lastLessonKey(), L, L.course_chapter?.course_id, room);
+  }
   var enteringGate = closed && !$('rmRead').hidden;
   lastRenderedRoomId = room.id;
   renderRoomPath(room);
