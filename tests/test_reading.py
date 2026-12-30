@@ -83,21 +83,22 @@ const nodes = {}, $ = id => nodes[id] || (nodes[id] = {});
 const L = {source_ref: 'Paper'}, room = {title: 'Test', lesson_md: 'Notes', source_evidence: [{page: 2}]};
 const prose = $('rmProse');
 prose.replaceChildren = () => prose.textContent = '';
-let paused = false, stopped = false, refs;
-const manim = {pause() { paused = true; }};
+let openVisual = null, refs;
+const visuals = {clear() { openVisual = null; }, show(item) { openVisual = item; }};
 const courseUI = {evidence(items) { refs = items; $('rmSources').hidden = !refs.length; }};
 function hideSelPark() {}
-function stopSchematicPlayback() { stopped = true; }
-function setupRoomVisual() {}
 function syncRoomManimButton() {}
 function setRich(node, md) { node.textContent = md; }
 renderReading(room, false);
+assert.equal(openVisual, room);
 renderReading(room, true);
-assert.ok($('rmRead').hidden && $('rmVis').inert && $('readProg').hidden && paused && stopped);
+assert.ok($('rmRead').hidden && $('rmVis').inert && $('readProg').hidden);
+assert.equal(openVisual, null);
 assert.equal(prose.textContent, '');
 assert.deepEqual(refs, []);
 renderReading(room, false);
 assert.ok(!$('rmRead').hidden && !$('rmVis').inert && !$('readProg').hidden);
+assert.equal(openVisual, room);
 assert.equal(prose.textContent, 'Notes');
 assert.deepEqual(refs, [{page: 2}]);
 """)

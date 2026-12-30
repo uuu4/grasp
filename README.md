@@ -84,6 +84,12 @@ Open **http://127.0.0.1:8765**. Optional CLI flags include `--port 8765`, `--pro
 
 To try **Interactive Manim**, open **Flow Matching & Diffusion**, select **t = 0.5**, then switch to **Live lab**. The slider starts at the selected time. You can also scrub a clip, step one frame at a time, or change playback speed. The clips are pre-rendered. The companion labs run in your browser. New room lessons can reuse bundled scenes for flow transport, Euler stability, Brownian scaling, or quantum tunneling when the topic matches.
 
+**Live lab preview** is available at [/?preview_stage=labs](http://127.0.0.1:8765/?preview_stage=labs) on the default local server. Pick an example, change the token count, then play or step through the result. Preview uses short built-in examples and leaves your library, Gate attempts and progress untouched.
+
+When an open room has no visual of its own, Grasp checks its title and text for supported concepts. Examples cover recurrent and attention paths, parallel updates, dot-product scaling, attention heads, binary search and exponential decay. These are illustrative models. The browser computes them locally, including for previously saved lessons. No regeneration, model call or extra installation is needed. PDF **Text only** and `GRASP_VISUALS=off` disable this automatic selection.
+
+Use the same controls to play, pause, step, scrub, reset, change speed or enter full screen. The slider moves by frame, step or parameter value. Unanswered diagram predictions stop forward seeking. Linked Manim scenes follow the corresponding lab value when the clip contains that state. Independent settings such as wave phase and barrier width keep their own positions.
+
 Use **Configure** → **Test Connection** in the lesson menu to check your LLM backend. Configuration is saved locally to `.env` and can only be changed from localhost.
 
 ### Optional: Local Manim Hook for Custom Topics (`--manim`)

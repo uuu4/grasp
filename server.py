@@ -226,6 +226,10 @@ def sanitize_lesson_for_client(lesson: dict) -> dict:
     }
     if lesson.get("course_chapter"):
         out["course_chapter"] = lesson["course_chapter"]
+    # A locally inferred lab must respect the original Text only selection too.
+    if mode == "rooms":
+        out["auto_labs"] = ((lesson.get("pdf_input") or {}).get("visuals", True)
+                            and os.environ.get("GRASP_VISUALS", "auto").strip().lower() != "off")
     return out
 
 

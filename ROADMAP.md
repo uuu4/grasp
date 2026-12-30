@@ -38,10 +38,10 @@ The first goal is a reliable path from a PDF or lecture video to a lesson a stud
 - My library puts the last unfinished lesson and due reviews up front. Search opens saved chapters or takes students to the matching entry in the course outline. Export and model settings stay in the menu.
 - **Check** that a first-time student can open a sample, create a lesson, answer a question and return to the right chapter on a phone and desktop.
 
-## 7. Improve the animation engine
+## 7. Improve the animation engine · in progress
 
-- Choose the representation by concept. Use a diagram for structure, a controllable simulation for change and a rendered scene when it adds a useful explanation.
-- Share play, pause, stepping, scrubbing and reset behavior across visual formats. Preserve the current time when switching between a clip and its interactive version.
+- Room visuals share playback, stepping, scrubbing, reset, speed and full-screen controls. Linked clips and labs share supported values. The local selector adds interactive examples to matching rooms that have no authored visual.
+- Expand the template library with graphs, matrices and comparisons. Check each new visual against the source and label illustrative values.
 - **Check** reduced motion, keyboard controls, narrow screens and a readable fallback when a visual fails. Verify important frames against the source.
 
 ## 8. Extend practice and recovery

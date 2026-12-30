@@ -217,6 +217,17 @@ class TestTopicAgnosticConfig(unittest.TestCase):
 
 
 class TestSanitize(unittest.TestCase):
+    def test_automatic_labs_respect_pdf_and_server_preferences_without_modifying_lessons(self):
+        lesson = _sample_rooms_lesson()
+        original = copy.deepcopy(lesson)
+        with mock.patch.dict(os.environ, GRASP_VISUALS="auto"):
+            self.assertTrue(server.sanitize_lesson_for_client(lesson)["auto_labs"])
+            self.assertEqual(lesson, original)
+            lesson["pdf_input"] = {"visuals": False}
+            self.assertFalse(server.sanitize_lesson_for_client(lesson)["auto_labs"])
+        with mock.patch.dict(os.environ, GRASP_VISUALS="off"):
+            self.assertFalse(server.sanitize_lesson_for_client(original)["auto_labs"])
+
     def test_no_rubric_leak(self):
         lesson = _sample_video_lesson()
         out = server.sanitize_lesson_for_client(lesson)
@@ -1791,7 +1802,7 @@ console.log(JSON.stringify([axisShortfall(ev(2,4,2), 8, {}), axisShortfall(ev(4,
             compiler.eval_safe_math_expr("x+" * 119 + "x+x+x", 1, 1)
         with self.assertRaises(ValueError):
             compiler.eval_safe_math_expr("+".join(["x"] * 81), 1, 1)
-        js = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+        js = (ROOT / "static" / "plots.js").read_text(encoding="utf-8")
         self.assertIn(f"expr.length > {compiler.MAX_EXPR_CHARS})", js)
         self.assertIn(f"toks.length > {compiler.MAX_EXPR_TOKENS})", js)
 
@@ -1810,6 +1821,7 @@ console.log(JSON.stringify([axisShortfall(ev(2,4,2), 8, {}), axisShortfall(ev(4,
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_markdown_tables_and_spaced_superscripts_render(self):
         src = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+        src += (ROOT / "static" / "plots.js").read_text(encoding="utf-8")
         fns = "\n".join(re.search(rf"^function {n}\(.*?^}}", src, re.M | re.S).group(0)
                         for n in ("esc", "inline", "mdToHtml", "formatSchUnit"))
         md = "Önce\n| Ad | **Değer** |\n|---|:--:|\n| $|x|$ | $-10\\,^\\circ$ |\nSonra"
@@ -1822,7 +1834,9 @@ console.log(JSON.stringify([axisShortfall(ev(2,4,2), 8, {}), axisShortfall(ev(4,
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_ask_step_hides_the_answer_until_it_is_given(self):
-        src = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+        modules = ("plots.js", "schematic.js")
+        src = "\n".join((ROOT / "static" / file).read_text(encoding="utf-8") for file in modules)
+        src = re.sub(r"^  ", "", src, flags=re.M)
         names = ("cloneSchState", "buildSchematicBaseState", "resolveSchAnchorRef", "clearTransientStates",
                  "applySchOp", "computeSchematicSnapshots", "schematicAskState", "schematicStepReveals", "schematicBusyElements",
                  "schematicAnchorLabel", "formatLabTick", "niceLabStep")
