@@ -41,7 +41,8 @@ The first goal is a reliable path from a PDF or lecture video to a lesson a stud
 ## 7. Improve the animation engine · in progress
 
 - Room visuals share playback, stepping, scrubbing, reset, speed and full-screen controls. Linked clips and labs share supported values. The local selector adds interactive examples to matching rooms that have no authored visual.
-- Expand the template library with graphs, matrices and comparisons. Check each new visual against the source and label illustrative values.
+- Live Labs now support graphs, hierarchies, timelines, flows, comparisons, matrices and simulations. A room can present two views together. The original eight templates and structured text fallbacks work on saved rooms without regeneration.
+- Next, compare generated labs against the source across different subjects. Check relation direction, units, row order and whether both views help answer the prediction.
 - **Check** reduced motion, keyboard controls, narrow screens and a readable fallback when a visual fails. Verify important frames against the source.
 
 ## 8. Extend practice and recovery

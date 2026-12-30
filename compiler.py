@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import claude_stream
+import live_lab
 import pdf_source
 import token_budget
 import video_source
@@ -408,7 +409,7 @@ _EXPR_TOKEN_RE = re.compile(
 )
 
 
-# Keep in step with the same limits in static/app.js (tokenizeMathExpr).
+# Keep in step with the same limits in static/plots.js (tokenizeMathExpr).
 MAX_EXPR_CHARS = 240
 MAX_EXPR_TOKENS = 160
 
@@ -1410,17 +1411,13 @@ def _clip_words(text: Any, limit: int) -> str:
     return head if len(head) >= limit // 2 and len(head) <= limit else text[:limit]
 
 
-def validate_visual_spec(spec: Any) -> dict[str, Any] | None:
-    """Strictly validate a declarative room visual_spec (schematic, parametric_curve, or legacy stage_flow).
-
-    Per Opus + Neon Council rules:
-    - `predict` prompt is REQUIRED (labs without prediction are dropped).
-    - Supported kinds: `schematic` (preferred spatial mechanism), `parametric_curve`, and `stage_flow` (legacy/fallback).
-    - Invalid specs return None cleanly so a bad visual never breaks a lesson.
-    """
+def validate_visual_spec(spec: Any, *, source_numbers: set[float] | None = None) -> dict[str, Any] | None:
+    """Validate declarative labs, schematics, curves and legacy stage flows."""
     if not isinstance(spec, dict):
         return None
     kind = str(spec.get("kind") or "").strip().lower()
+    if kind in live_lab.KINDS or kind == "lab":
+        return live_lab.validate(spec, eval_safe_math_expr, source_numbers)
     if kind == "schematic":
         norm, _errs = validate_schematic_spec_detailed(spec)
         return norm
@@ -2532,9 +2529,12 @@ def _build_room_compile_prompt(
         visual_rule = """
 8. OPTIONAL INTERACTIVE LAB (`visual_spec`, MUST BE THE LAST KEY IN EACH ROOM):
    - For an exact concept match, use one existing Manim scene by setting `manim_scene` to "flow_transport" (ODE flow matching), "euler_decay" (Euler stability for x' = -2x), "brownian_scaling" (random walk step scaling), or "quantum_barrier" (finite-barrier tunneling). Set visual_spec to null in that case. Otherwise leave manim_scene null.
-   - Emit `null` unless a genuine spatial or quantitative visual illuminates the mechanism better than prose alone. Never emit boxes-of-text.
-   - If a room genuinely needs a custom geometry (e.g. 3D field, fluid/biology motion) that neither primitive below expresses well, set `"visual_spec": null` and add `"needs_custom": "<one-line reason>"`.
-   - Allowed kinds:
+   - """ + live_lab.GUIDE + """
+   - Choose by structure, across all subjects. Use timelines for changes over time, flow for steps, graph for relationships, hierarchy for categories, comparison for alternatives, matrix for numerical patterns and simulation for a formula. Use data only. No code, markup, URLs, coordinates or answers to the gate.
+   - A relationship lab can look like {"kind":"graph","title":"Stage cues","predict":"Who receives the second cue?","nodes":["Director","Actor","Crew"],"edges":[[0,1,"Signals the entrance"],[1,2,"Signals the lights"]]}.
+   - If a second perspective helps answer the same prediction, use {"kind":"lab","title":"...","predict":"...","views":[...]} with two different shapes above, each with kind and data only. Otherwise use one shape.
+   - Use null if interaction adds nothing. For essential custom geometry add "needs_custom" with a short reason.
+   - Additional specialized options:
      a) `"schematic"` (preferred for OS, systems, networking, DB, compilers, hardware, causal mechanisms — Tech with Nikola / BitLemon spatial model):
         LLM authors ONLY topology & state diffs (ZERO pixel coordinates, ZERO hex colors).
         Fields: `kind: "schematic"`, `version: 1`, `title`, `predict` (REQUIRED active prediction prompt), `teaches` (1-sentence spatial invariant), `elements` (MUST be a JSON object/dict keyed by short ID, e.g. `{"addr": {...}, "cache": {...}}`, NOT an array; 1..8 entries of 4 types ONLY; EVERY element needs a non-empty `title` (<=28ch):
@@ -2803,27 +2803,23 @@ def compile_room_lesson(
     n_rooms = max(2, min(6, int(num_rooms or 4)))
     slug = _slugify(topic, fallback="room-lesson")
     lesson_id = course_chapter["lesson_id"] if course_chapter else f"rm-{slug}-{secrets.token_hex(5)}"
-    lesson_dir = DATA_DIR / lesson_id
-    if not pdf:
-        lesson_dir.mkdir(parents=True, exist_ok=True)
-
-    add_dirs: list[Path] = []
-    tools = ""
+    if source_pdf_bytes == b"":
+        raise ValueError("Empty PDF upload.")
+    single_request = pdf is not None or source_pdf_bytes is not None
+    source_numbers = live_lab.numbers("\n".join(pdf.pages.values())) if pdf else None
     source_block = ""
     if source_pdf_bytes:
-        pdf_path = lesson_dir / "source.pdf"
-        pdf_path.write_bytes(source_pdf_bytes)
-        extracted = _extract_pdf_text(pdf_path)
+        with tempfile.TemporaryDirectory(prefix="grasp-pdf-") as tmp:
+            pdf_path = Path(tmp) / "source.pdf"
+            pdf_path.write_bytes(source_pdf_bytes)
+            extracted = _extract_pdf_text(pdf_path)[:MAX_ROOM_SOURCE_CHARS]
         if extracted:
-            source_block += f"SOURCE PDF EXCERPT ({source_name or 'source.pdf'}):\n{extracted[:MAX_ROOM_SOURCE_CHARS]}\n"
-        else:
-            add_dirs.append(lesson_dir)
-            tools = "Read"
-            source_block += (
-                f"SOURCE PDF: First read `{pdf_path}` using the Read tool and build the rooms faithfully from its content.\n"
-            )
+            source_block += f"SOURCE PDF EXCERPT ({source_name or 'source.pdf'}):\n{extracted}\n"
+        elif not source_text:
+            # Asking a CLI to read the PDF itself can consume a second model turn.
+            raise ValueError("No PDF text found. Open the PDF in Grasp to try the browser reader.")
+        source_numbers = live_lab.numbers(extracted + "\n" + source_text[:MAX_ROOM_SOURCE_CHARS])
     if source_text:
-        (lesson_dir / "source.txt").write_text(source_text, encoding="utf-8")
         source_block += f"SOURCE TEXT / NOTES:\n{source_text[:MAX_ROOM_SOURCE_CHARS]}\n"
     if not source_block:
         source_block = "(No external source text provided; design a coherent, rigorous, intuition-first curriculum from the topic and target level.)"
@@ -2842,7 +2838,7 @@ def compile_room_lesson(
         want_visuals = usage["visuals"]
     else:
         prompt = _build_room_compile_prompt(topic, level_txt, n_rooms, source_name, source_block, include_visuals=want_visuals)
-    cli_kw: dict[str, Any] = {"tools": tools, "add_dirs": add_dirs, "timeout": 240}
+    cli_kw: dict[str, Any] = {"tools": "", "add_dirs": [], "timeout": 240}
     if pdf:
         _stage(f"Creating {n_rooms} rooms and final challenge", 1)
         cli_kw["on_progress"] = lambda message: _stage(message, 1)
@@ -2855,9 +2851,9 @@ def compile_room_lesson(
     _stage("Checking rooms and page references" if pdf else "Validating rooms, rubrics & visual schemas", 2)
     try:
         # PDF generation has a one-request budget. Local JSON repair is free.
-        plan = _extract_json_block(raw) if pdf else _extract_json_with_repair(raw, cancel_event=cancel_event)
+        plan = _extract_json_block(raw) if single_request else _extract_json_with_repair(raw, cancel_event=cancel_event)
     except json.JSONDecodeError:
-        if pdf:
+        if single_request:
             raise ValueError("The model returned invalid JSON. Try fewer pages or text only.") from None
         if not want_visuals:
             raise
@@ -2886,12 +2882,12 @@ def compile_room_lesson(
         sq = rm.get("seed_question") or {}
         rub = sq.get("rubric") or {}
         rm_rigor = str(rm.get("rigor_label") or lesson_rigor).strip()
-        raw_vs = rm.get("visual_spec") if not pdf or want_visuals else None
-        v_spec = validate_visual_spec(raw_vs)
+        raw_vs = rm.get("visual_spec") if want_visuals else None
+        v_spec = validate_visual_spec(raw_vs, source_numbers=source_numbers)
         if v_spec is None and isinstance(raw_vs, dict) and str(raw_vs.get("kind") or "").lower() == "schematic":
             _, vs_errors = validate_schematic_spec_detailed(raw_vs)
             # A PDF preview budgets one request. A rejected lab can still use its local fallback.
-            if not pdf:
+            if not single_request:
                 _stage("Repairing an interactive lab", 2)
                 v_spec = _repair_schematic_spec(raw_vs, vs_errors, str(rm.get("title") or ""), cancel_event)
             if v_spec is None:
@@ -2899,7 +2895,7 @@ def compile_room_lesson(
                 v_spec = _degrade_schematic_to_stage_flow(raw_vs)
         elif v_spec is None and isinstance(raw_vs, dict):
             _log_visual_gap(lesson_id, rid, topic, f"{raw_vs.get('kind') or 'visual'}_rejected")
-        if v_spec is None and rm.get("needs_custom"):
+        if want_visuals and v_spec is None and rm.get("needs_custom"):
             _log_visual_gap(lesson_id, rid, topic, str(rm.get("needs_custom")))
         room_obj: dict[str, Any] = {
             "id": rid,
@@ -2929,7 +2925,7 @@ def compile_room_lesson(
             room_obj["visual_spec"] = v_spec
         elif want_visuals:
             _attach_manim(room_obj, rm.get("manim_scene"))
-        if rm.get("needs_custom"):
+        if want_visuals and rm.get("needs_custom"):
             room_obj["_needs_custom"] = str(rm.get("needs_custom"))[:240]
         rooms_norm.append(room_obj)
 
@@ -2947,9 +2943,9 @@ def compile_room_lesson(
         })
 
     # PDF lessons verify citations against the selected pages below, without extra model passes.
-    if not pdf and (os.environ.get("GRASP_FACTCHECK") or "on").strip().lower() != "off":
+    if not single_request and (os.environ.get("GRASP_FACTCHECK") or "on").strip().lower() != "off":
         _stage("Fact-checking the lesson", 2)
-        _fact_check_rooms(topic, rooms_norm, phases_norm, source_block if (source_text or source_pdf_bytes) else "", **cli_kw)
+        _fact_check_rooms(topic, rooms_norm, phases_norm, source_block if source_text else "", **cli_kw)
 
     lesson = {
         "id": lesson_id,
@@ -2981,9 +2977,12 @@ def compile_room_lesson(
             room["source_evidence"] = pdf.check_evidence(original, index)
         lesson["pdf_input"] = usage
         lesson["source_ref"] = source_name
+    if not want_visuals:
+        lesson["auto_labs"] = False
     if course_chapter:
         lesson["course_chapter"] = course_chapter
-    want_manim = not pdf and bool(generate_manim) and is_manim_enabled() and (detect_manim_runner() is not None)
+    want_manim = (not single_request and want_visuals and generate_manim and is_manim_enabled()
+                  and detect_manim_runner() is not None)
     if want_manim and rooms_norm:
         _stage("Rendering local Manim concept animation", 3)
         target_rm = _pick_manim_candidate_room(rooms_norm)
@@ -2998,6 +2997,13 @@ def compile_room_lesson(
     for rm in rooms_norm:
         rm.pop("_needs_custom", None)
     _stage("Saving compiled lesson", 4 if want_manim else 3)
+    if source_pdf_bytes or source_text:
+        lesson_dir = DATA_DIR / lesson_id
+        lesson_dir.mkdir(parents=True, exist_ok=True)
+        if source_pdf_bytes:
+            (lesson_dir / "source.pdf").write_bytes(source_pdf_bytes)
+        if source_text:
+            (lesson_dir / "source.txt").write_text(source_text, encoding="utf-8")
     save_lesson(lesson)
     return lesson
 
@@ -3485,6 +3491,12 @@ def _sanitize_export_animation(anim: Any) -> dict[str, str] | None:
     return out
 
 
+def allows_auto_labs(lesson: dict[str, Any]) -> bool:
+    """Preserve Text only even in portable packages without private PDF metadata."""
+    pdf = lesson.get("pdf_input")
+    return lesson.get("auto_labs") is not False and not (isinstance(pdf, dict) and pdf.get("visuals") is False)
+
+
 def export_lesson_curriculum(lesson: dict[str, Any]) -> dict[str, Any]:
     """Export a clean, portable curriculum-only .grasp.json package (format_version: 1)."""
     mode = lesson.get("mode", "rooms")
@@ -3515,6 +3527,7 @@ def export_lesson_curriculum(lesson: dict[str, Any]) -> dict[str, Any]:
         "exported_at": _today_str(),
         "lesson": {
             "mode": mode,
+            **({} if allows_auto_labs(lesson) else {"auto_labs": False}),
             "video_id": lesson.get("video_id") if mode == "video" else None,
             "title": str(lesson.get("title") or "Untitled Lesson"),
             "subject": lesson_subject(lesson),
@@ -3653,6 +3666,7 @@ def import_lesson_curriculum(payload: Any) -> dict[str, Any]:
         "video_id": video_id,
         "title": title,
         "subject": lesson_subject(src),
+        **({} if allows_auto_labs(src) else {"auto_labs": False}),
         "short_name": str(src.get("short_name") or title)[:36],
         "subtitle": str(src.get("subtitle") or "")[:220],
         "source_ref": str(src.get("source_ref") or "Imported .grasp.json")[:120],

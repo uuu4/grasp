@@ -370,7 +370,12 @@ if ($('roomGenManim')) $('roomGenManim').onchange = function () { this.dataset.t
 function init() {
   if (qs.get('preview_stage') === 'labs') {
     view = 'labs';
-    return previewConceptLabs($, visuals);
+    return api('/static/lab-examples.json').catch(() => []).then(function (examples) {
+      previewConceptLabs($, visuals, Array.isArray(examples) ? examples : [], qs.get('example'), function (key) {
+        qs.set('example', key);
+        history.replaceState(null, '', '?' + qs);
+      });
+    });
   }
   loadConfig();
   api('/api/lessons').then(function (d) {

@@ -162,6 +162,7 @@ function GraspVisuals({ $, esc, reducedMotion }) {
   function clear() {
     pause();
     if (expanded()) shrink();
+    example?.dispose?.();
     mode = roomKey = lab = example = lastMovieFrame = null;
     diagram.clear();
     if (hasMovie) movie.load(null);
@@ -172,7 +173,8 @@ function GraspVisuals({ $, esc, reducedMotion }) {
 
   function show(room, allowAutomatic) {
     if (room.locked) return clear();
-    const key = JSON.stringify([room.id, room.visual, room.animation, room.visual_spec, allowAutomatic]);
+    const key = JSON.stringify([room.id, room.visual, room.animation, room.visual_spec, allowAutomatic,
+      allowAutomatic && !room.visual_spec && [room.title, room.lesson_md]]);
     if (roomKey === key) {
       if (mode) paint();
       return;
@@ -190,6 +192,22 @@ function GraspVisuals({ $, esc, reducedMotion }) {
     lab = room.visual_spec || plots.preset(movie.labKind || room.visual, movie.prediction);
     const template = !lab && !hasMovie && allowAutomatic && conceptTemplate(room);
     if (template) lab = conceptPlot(template);
+    const inferred = !lab && !hasMovie && !template && allowAutomatic && labFromRoom(room);
+    if (inferred) lab = inferred;
+    if (GraspLiveLab.supports(lab)) {
+      try {
+        example = GraspLiveLab.create(lab, $('rmExample'), {
+          pause, seek, expression: plots.expression,
+          reconfigure(value) { position = value; configure(); seek(value); }
+        }, !!inferred);
+        lab = example;
+      } catch (error) {
+        // A bad optional visual should never make the room unreadable.
+        $('rmExample').replaceChildren();
+        lab = null;
+        console.warn('Cannot display Live Lab', error);
+      }
+    }
     if (template && !lab) {
       example = createConceptLab(template, $('rmExample'), function () {
         pause();
@@ -203,7 +221,7 @@ function GraspVisuals({ $, esc, reducedMotion }) {
     if (lab) {
       position = lab.param?.default ?? 0;
       $('rmVisTitle').textContent = lab.title;
-      $('rmVisNum').textContent = example ? 'Illustrative example' : '';
+      $('rmVisNum').textContent = example ? example.badge || 'Illustrative example' : '';
       $('rmVisPredictTxt').textContent = lab.predict || '';
       $('rmVisPredict').hidden = !lab.predict;
       $('rmStageFlow').hidden = !isStage();

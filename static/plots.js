@@ -557,5 +557,9 @@ function GraspPlots({ $, esc, seek }) {
     }
   }
 
-  return { preset, draw };
+  function expression(expr) {
+    const tokens = tokenizeMathExpr(expr);
+    return (x, p) => evalSafeMathTokens(tokens, x, p);
+  }
+  return { preset, draw, expression };
 }

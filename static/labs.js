@@ -27,6 +27,49 @@ function conceptTemplate(room) {
   return null;
 }
 
+/* Grounded fallback for previously saved rooms. Only lift explicit structure
+ * from the open prose. Never complete a partial table or guess a formula. */
+function labFromRoom(room) {
+  if (!room || room.locked || room.visual_spec || room.visual || room.animation) return null;
+  const title = String(room.title || '').trim();
+  if (!title || title.length > 90 || !room.lesson_md) return null;
+  const prose = String(room.lesson_md);
+  if (/^\s*(?:`{3}|~{3})/m.test(prose)) return null;
+  const plain = (value, limit) => value && value.length <= limit && !/[|<>$`\\]|\]\(/.test(value);
+  const unique = (values, limit) => values.every(v => plain(v, limit)) && new Set(values).size === values.length;
+  const cells = line => line.replace(/^\||\|$/g, '').split('|').map(s => s.trim().replace(/^\*\*(.+)\*\*$/, '$1'));
+
+  for (const block of prose.split(/\r?\n\s*\r?\n/)) {
+    const lines = block.trim().split(/\r?\n/).map(s => s.trim());
+    if (lines.length >= 4 && lines.length <= 10 && lines.every(s => s.includes('|'))) {
+      const [head, separator, ...rows] = lines.map(cells);
+      const columns = head.slice(1);
+      if (columns.length < 2 || columns.length > 6 || !unique(columns, 32)
+          || separator.length !== head.length || !separator.every(v => /^:?-{3,}:?$/.test(v))
+          || !unique(rows.map(r => r[0]), 40) || !rows.every(r => r.length === head.length
+            && r.slice(1).every(v => plain(v, 120)))) continue;
+      if (rows.every(r => r.slice(1).every(v => /^-?(0|[1-9]\d*)(\.\d+)?$/.test(v) && Math.abs(+v) <= 1e12))) {
+        return {kind: 'matrix', title, columns, rows: rows.map(([name, ...row]) => [name, ...row.map(Number)]),
+          predict: 'Where do the highest and lowest values fall in this table?'};
+      }
+      if (columns.length <= 4) return {kind: 'comparison', title, columns, rows,
+        predict: 'Which criterion shows the clearest difference between the alternatives?'};
+    }
+    if (lines.length < 2 || lines.length > 8) continue;
+    const dated = lines.map(line => line.match(/^(?:[-*] )?(\d{3,4})\s+[—–-]\s+(.+?):\s+(.+)$/));
+    if (dated.every((m, i) => m && plain(m[2], 52) && plain(m[3], 200) && (!i || +m[1] >= +dated[i-1][1]))) {
+      return {kind: 'timeline', title, items: dated.map(m => m.slice(1)),
+        predict: 'What changes between the first and last events?'};
+    }
+    const steps = lines.map(line => line.match(/^(\d)[.)]\s+(.+?):\s+(.+)$/));
+    if (steps.every((m, i) => m && +m[1] === i + 1 && plain(m[2], 52) && plain(m[3], 200))) {
+      return {kind: 'flow', title, items: steps.map(m => m.slice(2)),
+        predict: 'What does each step contribute to the next one?'};
+    }
+  }
+  return null;
+}
+
 // Plot templates share the same bounded expression parser as authored labs.
 function conceptPlot(type) {
   if (type !== 'half_life') return null;
@@ -267,8 +310,8 @@ function binaryLab({content, caption, options}) {
 
 // A standalone playground. The same selector and transport run on short,
 // public examples without requesting lesson data, starting a Gate or saving progress.
-function previewConceptLabs($, visuals) {
-  const examples = [
+function previewConceptLabs($, visuals, specs = [], initial, changed) {
+  const templates = [
     ['Signal paths', 'Path length in a recurrent layer grows with distance. Self-attention connects positions directly.'],
     ['Parallel updates', 'Recurrent layers use sequential steps. Self-attention can update tokens in parallel.'],
     ['Scaled dot-product attention', 'The softmax input is divided by the square root of the key dimension.'],
@@ -278,24 +321,32 @@ function previewConceptLabs($, visuals) {
     ['Binary search', 'Compare the middle value of a sorted list with the target.'],
     ['Half-life', 'In exponential decay the amount halves in each interval.']
   ];
+  const examples = specs.map(spec => {
+    const name = spec.kind === 'lab' ? 'Two views' : spec.kind[0].toUpperCase() + spec.kind.slice(1);
+    return {id: spec.kind, title: name + ' · ' + spec.title, visual_spec: spec};
+  });
+  for (const [title, lesson_md] of templates) {
+    const id = conceptTemplate({title, lesson_md});
+    examples.push({id, title, lesson_md});
+  }
   $('vRooms').hidden = $('libraryLink').hidden = false;
   $('rmGate').hidden = $('topNewBtn').hidden = true;
   $('brandBtn').disabled = true;
   $('brandBtn').querySelector('.brand-chev').hidden = true;
-  $('rmTitle').textContent = 'Live lab preview';
+  $('rmTitle').textContent = 'Live Lab';
   const nav = $('vRooms').querySelector('.rm-bar');
   nav.classList.add('lab-preview');
   nav.setAttribute('aria-label', 'Example selection');
-  const label = document.createElement('label');
-  label.textContent = 'Example';
   const select = document.createElement('select');
-  examples.forEach(([title], i) => select.add(new Option(title, i)));
-  label.append(select);
+  select.setAttribute('aria-label', 'Example');
+  examples.forEach(({title, id, visual_spec}) => select.add(new Option(visual_spec ? title : 'Template · ' + title, id)));
+  select.selectedIndex = Math.max(0, examples.findIndex(room => room.id === initial));
   for (const child of nav.children) child.hidden = true;
-  nav.append(label);
+  nav.append($('rmTitle'), select);
   select.onchange = () => {
-    const [title, lesson_md] = examples[select.selectedIndex];
-    visuals.show({ id: title, title, lesson_md }, true);
+    const room = examples[select.selectedIndex];
+    visuals.show(room, true);
+    changed?.(room.id);
   };
-  select.onchange();
+  visuals.show(examples[select.selectedIndex], true);
 }

@@ -750,7 +750,10 @@ class TestRoomModeAndCompilerHttpFlow(unittest.TestCase):
         self.assertEqual(les["rigor_label"], "Mekanizma")
         self.assertEqual(len(les["rooms"]), 2)
         self.assertNotIn("rubric", set(_deep_keys(les)))
-        self.assertEqual(cli.call_args.kwargs.get("tools"), "Read")
+        # A legacy upload with accompanying text must not issue a second CLI tool turn.
+        cli.assert_called_once()
+        self.assertEqual(cli.call_args.kwargs.get("tools"), "")
+        self.assertIn("Kısa ders notu", cli.call_args.args[0])
         new_id = les["id"]
         self.assertTrue((self.data_dir / new_id / "source.pdf").exists())
         self.assertTrue((self.data_dir / new_id / "source.txt").exists())

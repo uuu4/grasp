@@ -84,9 +84,11 @@ Open **http://127.0.0.1:8765**. Optional CLI flags include `--port 8765`, `--pro
 
 To try **Interactive Manim**, open **Flow Matching & Diffusion**, select **t = 0.5**, then switch to **Live lab**. The slider starts at the selected time. You can also scrub a clip, step one frame at a time, or change playback speed. The clips are pre-rendered. The companion labs run in your browser. New room lessons can reuse bundled scenes for flow transport, Euler stability, Brownian scaling, or quantum tunneling when the topic matches.
 
-**Live lab preview** is available at [/?preview_stage=labs](http://127.0.0.1:8765/?preview_stage=labs) on the default local server. Pick an example, change the token count, then play or step through the result. Preview uses short built-in examples and leaves your library, Gate attempts and progress untouched.
+Open the [**Live Lab preview**](http://127.0.0.1:8765/?preview_stage=labs) on the default local server. Try doubling the speed of the cart, then select momentum. In [Opening night](http://127.0.0.1:8765/?preview_stage=labs&example=lab), select a person and switch between the graph and timeline. Each view remembers its position while the room stays open. All 16 examples run locally without a model, library changes or Gate attempts.
 
-When an open room has no visual of its own, Grasp checks its title and text for supported concepts. Examples cover recurrent and attention paths, parallel updates, dot-product scaling, attention heads, binary search and exponential decay. These are illustrative models. The browser computes them locally, including for previously saved lessons. No regeneration, model call or extra installation is needed. PDF **Text only** and `GRASP_VISUALS=off` disable this automatic selection.
+New rooms can include a graph, hierarchy, flow, timeline, comparison, matrix or simulation. A single prediction can connect two views. The model supplies [structured data](LIVE_LABS.md) alongside the lesson. The browser handles layout, playback and calculations. No extra packages or rendering service are needed.
+
+When a saved room has no visual, Grasp first tries the eight existing examples covering recurrence, attention, binary search and exponential decay. If none match, it can use an explicit Markdown table, dated list or numbered sequence from that room. Unstructured prose can stay text-only. These local fallbacks need no regeneration. PDF **Text only** and `GRASP_VISUALS=off` disable automatic selection.
 
 Use the same controls to play, pause, step, scrub, reset, change speed or enter full screen. The slider moves by frame, step or parameter value. Unanswered diagram predictions stop forward seeking. Linked Manim scenes follow the corresponding lab value when the clip contains that state. Independent settings such as wave phase and barrier width keep their own positions.
 
@@ -136,6 +138,7 @@ Override the model anytime with `GRASP_MODEL=...`. See [`.env.example`](.env.exa
 - Each new PDF room requires one to three supporting quotes. **Check source** highlights the passage on its numbered page with the surrounding text. Grasp matches the quoted text against the indicated page after normalizing whitespace and Unicode. A matching quote establishes where the passage appears. You still need to check the explanation against it.
 - Missing evidence, out-of-range pages, unmatched quotes and invalid JSON stop generation without saving a partial lesson or silently spending another request. Retry the affected chapter after reviewing the selection. **New copy** and smaller chapter ranges create standalone lessons, preserving the original course and its progress.
 - Earlier lessons remain usable. New evidence is available on newly generated PDF lessons. The dedicated source excerpts are hidden during closed-book questions and omitted from curriculum exports.
+- Both PDF modes request optional Live Labs together with the lesson in one model call. Grasp checks numerical table values and timeline dates against the selected text locally. This cannot establish that a value belongs in a particular row or that the explanation is correct. A rejected visual leaves the lesson and its source checks intact.
 
 #### Controlling PDF input
 

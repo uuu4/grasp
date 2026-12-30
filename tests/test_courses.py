@@ -350,6 +350,97 @@ class CourseRequests(unittest.TestCase):
             self.model.assert_called_once()
             render.assert_not_called()
 
+    def test_labs_share_one_pdf_call_and_keep_only_supported_data(self):
+        quote = "The cart moves between platforms."
+        source = quote + "\nA\t1,5\t-2\nB\t3\t4"
+        matrix = {"kind": "matrix", "title": "Changes", "predict": "Which pair changed more?",
+                  "columns": ["East", "West"], "rows": [["A", 1.5, -2], ["B", 3, 4]]}
+        flow = {"kind": "flow", "items": [["Start", "At A"], ["Arrival", "At B"]]}
+        # Page index 17 and metadata are not evidence for date 17.
+        timeline = {"kind": "timeline", "items": [["17", "Early", "A"], ["18", "Later", "B"]]}
+        pair = {"kind": "lab", "title": "Route", "predict": "Where does it end?", "views": [flow, timeline]}
+        plan = json.loads(answer(17, quote))
+        plan["rooms"][0]["visual_spec"] = matrix
+        plan["rooms"][1]["visual_spec"] = pair
+        plan["rooms"][2]["visual_spec"] = dict(matrix, rows=[["A", 1.5, -2], ["B", 3, 97]])
+        self.model.return_value = json.dumps(plan)
+        for detailed in (False, True):
+            self.model.reset_mock()
+            body = {"title": "Cart 97", "document_type": "notes", "start": 17, "num_rooms": 3,
+                    "pages": [source], "detailed": detailed}
+            estimate = self.request("/api/pdf/estimate", body)
+            self.model.assert_not_called()
+            job = self.request("/api/jobs/compile-pdf", body, 202)
+            result = self.wait_job(job["job_id"])
+            self.model.assert_called_once()
+            prompt = self.model.call_args.args[0]
+            self.assertEqual(estimate["input_tokens"], pdf_source._approximate(prompt))
+            self.assertEqual(prompt.count(source), 1)
+            sample = (prompt.split("Return ONLY valid JSON matching this schema:")[-1] if detailed else
+                      prompt.split("JSON shape:")[-1].split("BEGIN SELECTED PDF")[0])
+            self.assertIn("visual_spec", json.loads(sample)["rooms"][0])
+            for name in ("graph", "hierarchy", "flow", "timeline", "comparison", "matrix", "simulation"):
+                self.assertIn(name, prompt)
+            self.assertEqual(result["rooms"][0]["visual_spec"], matrix)
+            self.assertNotIn("visual_spec", result["rooms"][1])
+            saved = compiler.load_lesson(result["id"])
+            self.assertEqual(saved["rooms"][1]["visual_spec"]["kind"], "flow")
+            self.assertNotIn("visual_spec", saved["rooms"][2])
+            self.assertEqual(saved["rooms"][2]["lesson_md"], plan["rooms"][2]["lesson_md"])
+            self.assertEqual(saved["rooms"][2]["source_evidence"][0]["quote"], quote)
+
+    def test_text_only_ignores_unsolicited_labs_and_manim(self):
+        plan = json.loads(answer())
+        plan["rooms"][0]["visual_spec"] = {
+            "kind": "flow", "title": "Travel", "predict": "Next?",
+            "items": [["A", "Start"], ["B", "End"]]}
+        plan["rooms"][1]["manim_scene"] = "euler_decay"
+        self.model.return_value = json.dumps(plan)
+        body = {"title": "Motion", "document_type": "notes", "pages": ["Page one"], "num_rooms": 3}
+        for detailed, text_only, mode in ((False, True, "auto"), (True, True, "auto"), (False, False, "off")):
+            with mock.patch.dict(os.environ, GRASP_VISUALS=mode):
+                self.model.reset_mock()
+                job = self.request("/api/jobs/compile-pdf", dict(body, detailed=detailed, text_only=text_only), 202)
+                result = self.wait_job(job["job_id"])
+                self.model.assert_called_once()
+                self.assertNotIn("visual_spec", self.model.call_args.args[0])
+                self.assertFalse(result["auto_labs"])
+                saved = compiler.load_lesson(result["id"])
+                for room in saved["rooms"]:
+                    self.assertNotIn("visual_spec", room)
+                    self.assertNotIn("animation", room)
+            self.assertFalse(self.request("/api/lessons/" + result["id"])["auto_labs"])
+
+    def test_legacy_pdf_upload_is_single_request_even_on_invalid_json_or_lab(self):
+        data = {"topic": "Motion", "source_pdf_b64": "JVBERi0xLjQK", "num_rooms": 3, "generate_manim": True}
+        for payload in ("data:application/pdf;base64,", "%%%"):
+            for endpoint in ("/api/compile-rooms", "/api/jobs/compile-rooms"):
+                self.request(endpoint, dict(data, source_pdf_b64=payload), 400)
+        self.model.assert_not_called()
+        plan = json.loads(answer())
+        plan["rooms"][0]["visual_spec"] = {"kind": "schematic", "steps": []}
+        with mock.patch.dict(os.environ, GRASP_FACTCHECK="on", GRASP_MANIM="1"), \
+                mock.patch.object(compiler, "_extract_pdf_text", return_value="Page one") as reader, \
+                mock.patch.object(compiler, "render_room_manim_animation") as render:
+            self.model.return_value = json.dumps(plan)
+            lesson = self.request("/api/compile-rooms", data)
+            self.assertEqual(len(lesson["rooms"]), 3)
+            self.assertIn("Page one", self.model.call_args.args[0])
+            self.assertEqual(self.model.call_args.kwargs["tools"], "")
+            self.model.assert_called_once()
+            self.model.reset_mock()
+            self.model.return_value = "Broken {"
+            job = self.request("/api/jobs/compile-rooms", data, 202)
+            self.wait_job(job["job_id"], "error")
+            self.model.assert_called_once()
+            render.assert_not_called()
+            self.model.reset_mock()
+            reader.return_value = ""
+            self.request("/api/compile-rooms", data, 400)
+            self.model.assert_not_called()
+            self.assertFalse(reader.call_args.args[0].exists())
+            self.assertEqual(len(list(self.data_dir.rglob("source.pdf"))), 1)
+
     def test_topic_compilation_keeps_optional_manim_and_review_passes(self):
         body = {"topic": "Motion", "num_rooms": 3, "generate_manim": True}
         with mock.patch.dict(os.environ, {"GRASP_FACTCHECK": "on", "GRASP_MANIM": "1"}), \
