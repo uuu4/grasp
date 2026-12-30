@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 import compiler
+import courses
 import server
 import token_budget
 import video_source as video
@@ -29,6 +30,16 @@ The first principle.
 0:50 The final step.
 1:00 OUTSIDE_END"""
 INPUT = {"url": URL, "title": "Örnek ders", "transcript": TRANSCRIPT, "duration_sec": 70}
+PLAYLIST = {
+    "id": "PLexample", "title": "Lecture series", "channel": "Instructor",
+    "url": "do-not-store", "entries": [
+        {"id": VID, "title": "First lecture", "duration": 70, "url": "signed-do-not-store"},
+        {"id": "not-a-video", "title": "[Private video]", "availability": "private"},
+        {"id": VID, "title": "First lecture again"}, None,
+        {"id": "SecondTest1", "title": "Second lecture", "duration": 436.1},
+        {"id": "upcoming123", "title": "Announcement", "live_status": "is_upcoming"},
+    ],
+}
 
 
 def answer(selection):
@@ -49,6 +60,24 @@ def answer(selection):
 
 
 class CaptionTests(unittest.TestCase):
+    def test_playlist_links_and_unavailable_entries(self):
+        self.assertEqual(video.playlist_id(URL), "PLexample")
+        self.assertEqual(video.playlist_id("youtube.com/playlist?list=PLexample"), "PLexample")
+        for link in ("example.org/playlist?list=PLexample", "https://youtu.be/" + VID, VID,
+                     URL + "&list=alsoinvalid", "youtube.com/playlist?list=../../bad",
+                     "youtube.com/playlist?list=RDautomatic", []):
+            with self.subTest(link=link), self.assertRaises(ValueError):
+                video.playlist_id(link)
+        with self.assertRaises(ValueError):
+            video.playlist("PLother", PLAYLIST)
+        with self.assertRaises(ValueError):
+            video.playlist("PLexample", dict(PLAYLIST, entries=[None]))
+        parsed = video.playlist("PLexample", PLAYLIST)
+        self.assertEqual([c["position"] for c in parsed.chapters], [1, 5])
+        self.assertEqual([c["duration_sec"] for c in parsed.chapters], [70, 437])
+        self.assertEqual((parsed.duplicates, parsed.unavailable), (1, 3))
+        self.assertNotIn("do-not-store", json.dumps(parsed.preview()))
+
     def test_links_are_single_videos(self):
         for link in (URL, VID, "youtu.be/" + VID + "?t=20", "https://youtube.com/shorts/" + VID,
                      "https://www.youtube-nocookie.com/embed/" + VID, "m.youtube.com/live/" + VID):
@@ -377,6 +406,63 @@ class VideoRequests(unittest.TestCase):
             self.allow_model(source.select(10, 60))
             self.request("compile", body)
             fetch.assert_called_once_with(VID, "tr-orig")
+        self.model.assert_called_once()
+
+    def test_playlist_course_fetches_one_flat_list_then_only_the_opened_video(self):
+        self.fetch.side_effect = None
+        self.fetch.return_value = subprocess.CompletedProcess([], 0, json.dumps(PLAYLIST), "")
+        preview = self.request("youtube/playlist/preview", {"url": URL})
+        self.fetch.assert_called_once()
+        args = self.fetch.call_args.args
+        self.assertEqual(args[-1], "https://www.youtube.com/playlist?list=PLexample")
+        self.assertIn("--flat-playlist", args)
+        self.assertIn("--skip-download", args)
+        self.assertNotIn("--write-subs", args)
+        self.assertNotIn("do-not-store", json.dumps(preview))
+        self.assertFalse(list(self.data.iterdir()))
+        body = {"preview_id": preview["preview_id"]}
+        self.request("youtube/estimate", body, 400)
+        self.request("jobs/compile-youtube", body, 400)
+        self.request("youtube/playlist/save", dict(body, chapters=[]), 400)
+        self.request("youtube/playlist/save", self.preview(), 400)
+        result = self.request("youtube/playlist/save", body, 201)
+        self.assertEqual(self.request("youtube/playlist/save", body, 201), result)
+        cid = result["course_id"]
+        self.assertEqual(self.request("youtube/playlist/preview", {"url": URL})["saved_course_id"], cid)
+        self.assertEqual([p.name for p in (courses._root() / cid).iterdir()], ["course.json"])
+        self.assertNotIn("do-not-store", json.dumps(courses.load(cid)))
+        index = self.request("lessons")
+        self.assertEqual(len(index["courses"]), 1)
+        course = index["courses"][0]
+        self.assertEqual(course["document_type"], "playlist")
+        self.assertEqual(len(course["chapters"]), 2)
+        self.assertFalse(any(c["ready"] for c in course["chapters"]))
+        self.request("jobs/compile-chapter", {"course_id": cid, "number": 1}, 400)
+        self.request("pdf/estimate", {"course_id": cid, "number": 1}, 400)
+        self.model.assert_not_called()
+        self.fetch.assert_called_once()
+        source = video.pasted(INPUT)
+        with mock.patch.object(compiler, "fetch_youtube_source", return_value=source) as extract:
+            selection = self.preview({"url": VID}, 0, source.duration)
+            extract.assert_called_once_with(VID, None)
+            self.allow_model(source.select())
+            lesson = self.wait_job(self.request("jobs/compile-youtube", selection, 202)["job_id"])
+            self.assertEqual(lesson["id"], "yt-" + VID)
+        self.assertNotIn("Second lecture", self.model.call_args.args[0])
+        stored = compiler.load_lesson(lesson["id"])
+        stored["state"]["boss_defeated"] = True
+        compiler.save_lesson(stored)
+        course = self.request("lessons")["courses"][0]
+        self.assertTrue(course["chapters"][0]["mastered"])
+        self.assertFalse(course["chapters"][1]["ready"])
+        self.assertEqual(course["completed"], 1)
+        other = courses.create_playlist(video.playlist("PLsecond", dict(PLAYLIST, id="PLsecond")))
+        self.assertEqual(len(self.request("lessons")["courses"]), 2)
+        for current in (cid, other["id"]):
+            self.request("courses/" + current + "/delete", {})
+            self.assertTrue(self.request("lessons/" + lesson["id"])["state"]["boss_defeated"])
+        self.assertEqual(self.request("lessons")["courses"], [])
+        self.assertTrue(self.request("youtube/estimate", selection)["saved_lesson_id"])
         self.model.assert_called_once()
 
     def test_two_tabs_cancel_and_retry(self):

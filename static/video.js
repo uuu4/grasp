@@ -8,6 +8,8 @@ function GraspVideo(options) {
   const count = value => value.toLocaleString('en-US');
   const kind = {manual: 'Creator captions', automatic: 'Auto-generated', translated: 'Auto-translated', pasted: 'Your transcript'};
   let preview = null, request = null, approved = null, saved = null, working = false;
+  let playlist = null, parent = null;
+  const defaultHint = $('ytSourceHint').textContent;
   let revision = 0, timer, fileVersion = 0, reviewedUrl = '';
   try { limit.value = localStorage.getItem('grasp.youtubeInputLimit') || ''; } catch (_) { /* optional */ }
 
@@ -30,6 +32,11 @@ function GraspVideo(options) {
     $('ytDraft').inert = busy;
     $('ytCancel').hidden = !request;
     go.disabled = busy || (reviewing && !saved && !approved);
+    if ($('ytList').checked) {
+      go.textContent = working ? 'Saving course…' : request ? 'Reading playlist…' :
+        playlist?.saved_course_id ? 'Open saved course' : playlist ? 'Save course' : 'Preview playlist';
+      return;
+    }
     go.textContent = working ? 'Creating lesson…' : request ? 'Reading captions…' :
       !reviewing ? 'Preview video' : saved ? 'Open saved lesson' :
       !configured() ? 'Connect model' : 'Create lesson';
@@ -46,15 +53,20 @@ function GraspVideo(options) {
   function edit(reset = false) {
     invalidate();
     request?.abort();
-    request = preview = null;
+    request = preview = playlist = null;
     $('ytSource').hidden = false;
-    $('ytReview').hidden = true;
+    $('ytReview').hidden = $('playlistReview').hidden = true;
+    $('playlistOutline').replaceChildren();
     $('ytCues').replaceChildren();
     for (const id of ['ytText', 'ytScope', 'ytBudget']) $(id).open = false;
     if (reset) {
+      parent = null;
       reviewedUrl = url.value = $('ytTitle').value = $('ytDuration').value = '';
       clearFile();
       $('ytManual').open = false;
+      $('ytOne').checked = true;
+      $('ytMode').hidden = true;
+      showMode();
     }
     status();
     syncConfig();
@@ -90,15 +102,35 @@ function GraspVideo(options) {
       if (version === fileVersion) { clearFile(); status(error.message); }
     }
   };
+  function showMode() {
+    $('ytManual').hidden = $('ytList').checked;
+    $('ytSourceHint').textContent = $('ytList').checked
+      ? 'Save the video list as a course. Captions load only when you preview a video.' : defaultHint;
+    status();
+    syncConfig();
+  }
+  $('ytList').onchange = $('ytOne').onchange = showMode;
   url.oninput = () => {
     if (reviewedUrl && reviewedUrl !== url.value.trim()) {
+      parent = null;
       reviewedUrl = $('ytTitle').value = $('ytDuration').value = '';
-      clearFile();
+      $('ytManual').open = false;
     }
     if (preview && !preview.preview_id) edit();
-    status();
+    let hasList = false, hasVideo = false;
+    try {
+      const value = url.value.trim();
+      const parsed = new URL(value.includes('://') ? value : 'https://' + value);
+      hasList = !!parsed.searchParams.get('list');
+      hasVideo = !!parsed.searchParams.get('v') || /^\/(shorts|embed|live)\//.test(parsed.pathname) ||
+        ['youtu.be', 'www.youtu.be'].includes(parsed.hostname);
+    } catch (_) { /* incomplete link */ }
+    $('ytMode').hidden = !(hasList && hasVideo);
+    if (hasList && !hasVideo) $('ytList').checked = true;
+    else $('ytOne').checked = true;
+    showMode();
   };
-  $('ytChange').onclick = () => edit();
+  $('playlistChange').onclick = $('ytChange').onclick = () => edit();
   $('ytCancel').onclick = () => {
     request?.abort();
     request = null;
@@ -112,6 +144,57 @@ function GraspVideo(options) {
       (row.code !== row.language && !row.code.endsWith('-orig') ? ' (' + row.code + ')' : '');
   }
 
+  function reviewPlaylist(result) {
+    playlist = result;
+    $('ytSource').hidden = true;
+    $('playlistReview').hidden = false;
+    $('playlistName').textContent = result.title;
+    const n = result.chapters.length;
+    $('playlistMeta').textContent = [result.channel, n + (n === 1 ? ' video' : ' videos')].filter(Boolean).join(' · ');
+    const rows = document.createDocumentFragment();
+    for (const item of result.chapters) {
+      const li = document.createElement('li');
+      for (const value of [String(item.position).padStart(2, '0'), item.title, item.duration_sec ? fmt(item.duration_sec) : '']) {
+        const span = document.createElement('span');
+        span.textContent = value;
+        li.append(span);
+      }
+      rows.append(li);
+    }
+    $('playlistOutline').replaceChildren(rows);
+    const skipped = [result.unavailable && count(result.unavailable) + ' unavailable',
+      result.duplicates && count(result.duplicates) + ' repeated'].filter(Boolean);
+    $('playlistSkipped').hidden = !skipped.length;
+    $('playlistSkipped').textContent = 'Skipped ' + skipped.join(' and ') + '.';
+    $('playlistAction').textContent = result.saved_course_id ? 'This playlist is already in your library.' :
+      'Saving uses no model tokens. Preview and create each video lesson when you are ready.';
+    status();
+  }
+
+  async function savePlaylist() {
+    if (playlist.saved_course_id) return location.assign('/?course=' + encodeURIComponent(playlist.saved_course_id));
+    working = true;
+    syncConfig();
+    try {
+      const result = await api('/api/youtube/playlist/save', {preview_id: playlist.preview_id});
+      location.assign('/?course=' + encodeURIComponent(result.course_id));
+    } catch (error) {
+      working = false;
+      status(error.message);
+      syncConfig();
+    }
+  }
+
+  function openItem(course, item) {
+    if (working) return;
+    edit(true);
+    parent = course.id;
+    url.value = 'https://www.youtube.com/watch?v=' + item.video_id;
+    $('ytTitle').value = item.title;
+    $('ytDuration').value = item.duration_sec ? fmt(item.duration_sec) : '';
+    inspect();
+  }
+
   async function inspect(trackCode) {
     if (!url.value.trim()) {
       status('Paste a YouTube video link first.');
@@ -120,8 +203,9 @@ function GraspVideo(options) {
     }
     const body = {url: url.value.trim()};
     reviewedUrl = body.url;
+    const listing = $('ytList').checked;
     if (trackCode) body.track = trackCode;
-    else if ($('ytManual').open && paste.value.trim()) {
+    else if (!listing && $('ytManual').open && paste.value.trim()) {
       body.transcript = paste.value;
       body.title = $('ytTitle').value.trim();
       const length = $('ytDuration').value.trim();
@@ -133,10 +217,12 @@ function GraspVideo(options) {
     const controller = new AbortController();
     request = controller;
     syncConfig();
-    status(body.transcript ? 'Checking timestamps…' : 'Looking for captions on YouTube…', true);
+    status(listing ? 'Reading the video list…' :
+      body.transcript ? 'Checking timestamps…' : 'Looking for captions on YouTube…', true);
     try {
-      const result = await api('/api/youtube/preview', body, controller.signal);
+      const result = await api(listing ? '/api/youtube/playlist/preview' : '/api/youtube/preview', body, controller.signal);
       if (request !== controller) return;
+      if (listing) return reviewPlaylist(result);
       if (result.caption_error && preview?.preview_id) {
         track.value = preview.track;
         status(result.caption_error + ' Your previous track is still selected.');
@@ -171,12 +257,13 @@ function GraspVideo(options) {
     } catch (error) {
       if (request !== controller) return;
       if (preview?.preview_id) track.value = preview.track;
-      else $('ytManual').open = true;
+      else if (!listing) $('ytManual').open = true;
       status(error.message);
     } finally {
       if (request === controller) {
         request = null;
         syncConfig();
+        if (playlist) $('playlistName').focus();
         if (preview?.preview_id && !trackCode) $('ytName').focus({preventScroll: true});
       }
     }
@@ -216,7 +303,7 @@ function GraspVideo(options) {
     if (c.partial) messages.push(count(c.partial) + (c.partial === 1 ? ' caption' : ' captions') + ' crossing a boundary excluded.');
     if (c.gaps.length) {
       const gaps = c.gaps.slice(0, 3).map(([a, b]) => fmt(a) + '–' + fmt(b));
-      messages.push('Caption gaps of 45s or more at ' + gaps.join(', ') +
+      messages.push((c.percent == null ? 'Timestamps are over 45s apart at ' : 'Caption gaps of 45s or more at ') + gaps.join(', ') +
         (c.gaps.length > 3 ? ' and ' + count(c.gaps.length - 3) + ' more.' : '.'));
     }
     $('ytWarning').hidden = !messages.length;
@@ -268,6 +355,7 @@ function GraspVideo(options) {
           (result.limit && result.limit !== payload.limit ? ' · Server limit ' + count(result.limit) : '');
         $('ytActionHint').textContent = saved ? 'Already in your library. Open it without using your model.' :
           'One lesson · ' + result.stops + (result.stops === 1 ? ' prediction' : ' predictions') + ' · Final challenge';
+        if (parent && !full) $('ytActionHint').textContent += ' This range is separate from the playlist lesson.';
         const cues = preview.cues.filter(c => start * 1000 <= c.start_ms && c.start_ms < end * 1000 &&
           (end === preview.duration_sec || c.boundary_ms <= end * 1000));
         showCues($('ytCues'), cues, preview.video_id);
@@ -310,8 +398,9 @@ function GraspVideo(options) {
   }
 
   function done(lesson) {
+    const courseId = lesson.id === 'yt-' + lesson.video_id ? parent : null;
     edit(true);
-    openLesson(lesson);
+    openLesson(lesson, courseId);
   }
   form.onkeydown = event => {
     if (preview?.preview_id && event.key === 'Enter' && event.target.tagName === 'INPUT') event.preventDefault();
@@ -319,6 +408,7 @@ function GraspVideo(options) {
   form.onsubmit = async event => {
     event.preventDefault();
     if (request || working) return;
+    if (playlist) return savePlaylist();
     if (!preview?.preview_id) return inspect();
     if (go.disabled) return;
     if (saved) {
@@ -437,5 +527,5 @@ function GraspVideo(options) {
     if (preview?.preview_id && !request && !working) calculate();
     else syncConfig();
   }
-  return {syncConfig, providerChanged, review};
+  return {syncConfig, providerChanged, review, openItem};
 }

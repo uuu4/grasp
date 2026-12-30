@@ -174,7 +174,7 @@ function attachMathPreview(ta) {
 window.addEventListener('load', function () { setTimeout(flushMath, 50); });
 
 /* ---------- durum ---------- */
-var L = null, S = null, lessons = [], samples = [], courses = [];
+var L = null, S = null, lessons = [], samples = [], courses = [], playlistParents = new Map();
 var browsingSamples = qs.get('library') === 'samples';
 var ICONS = {
   lock: '<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><rect x="3" y="6.2" width="8" height="5.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M4.8 6.2V4.5a2.2 2.2 0 0 1 4.4 0v1.7" fill="none" stroke="currentColor" stroke-width="1.35"/></svg>',
@@ -186,13 +186,18 @@ var modalTriggerEl = null, qTriggerEl = null, cfgTriggerEl = null;
 var cfgState = { provider: 'auto', configured_provider: 'auto', model: '', configured: true, can_edit_config: false, has_key: false, base_url: '', ollama_host: 'http://127.0.0.1:11434' };
 var view = 'library';
 var courseUI = GraspCourses({
-  $: $, api: api, esc: esc, configured: function () { return cfgState.configured; },
+  $: $, api: api, esc: esc, fmt: fmt, configured: function () { return cfgState.configured; },
+  previewVideo: function (course, item, trigger) {
+    openCreateModal('yt', trigger);
+    if ($('ytJobProg').hidden && $('roomJobProg').hidden) videoUI.openItem(course, item);
+  },
   connect: openConfigModal, runCompileJob: runCompileJob, toast: toast
 });
 var videoUI = GraspVideo({
   $: $, api: api, fmt: fmt, configured: function () { return cfgState.configured; },
   runCompileJob: runCompileJob,
-  openLesson: function (lesson) {
+  openLesson: function (lesson, playlistId) {
+    if (playlistId) return location.assign('/?lesson=' + encodeURIComponent(lesson.id) + '&playlist=' + encodeURIComponent(playlistId));
     closeCreateModal();
     api('/api/lessons').then(updateIndex, function () {}).then(function () { setLesson(lesson); });
   },
@@ -326,8 +331,19 @@ function updateIndex(data) {
   lessons = data.lessons || [];
   samples = data.samples || [];
   courses = data.courses || [];
+  playlistParents.clear();
+  courses.forEach(function (course) {
+    if (course.document_type !== 'playlist') return;
+    course.chapters.forEach(function (item) {
+      if (!item.ready) return;
+      if (!playlistParents.has(item.lesson_id)) playlistParents.set(item.lesson_id, []);
+      playlistParents.get(item.lesson_id).push(course.id);
+    });
+  });
 }
-function myItems() { return courses.concat(lessons.filter(function (item) { return !item.course_id; })); }
+function myItems() {
+  return courses.concat(lessons.filter(function (item) { return !item.course_id && !playlistParents.has(item.id); }));
+}
 function libraryItems() { return browsingSamples ? samples : myItems(); }
 function lastLessonKey() { return browsingSamples ? 'grasp.sample' : 'grasp.lesson'; }
 function init() {
@@ -414,8 +430,9 @@ function renderLibrary() {
       done = l.completed;
       total = l.chapters.length;
       action = 'View course';
-      subject = 'Course · ' + l.page_count + (l.page_count === 1 ? ' page' : ' pages');
-      progress = done + '/' + total + (total === 1 ? ' chapter' : ' chapters');
+      var playlist = l.document_type === 'playlist';
+      subject = playlist ? 'YouTube · Course' : 'Course · ' + l.page_count + (l.page_count === 1 ? ' page' : ' pages');
+      progress = done + '/' + total + (playlist ? (total === 1 ? ' video' : ' videos') : (total === 1 ? ' chapter' : ' chapters'));
     }
     var card = document.createElement('a');
     card.className = 'lesson-card';
@@ -466,6 +483,8 @@ function setLesson(d) {
   L = d; S = d.state = normalizeState(d.state);
   browsingSamples = samples.some(function (l) { return l.id === d.id; });
   var parentCourse = d.course_chapter && d.course_chapter.course_id;
+  var playlistIds = playlistParents.get(d.id) || [];
+  if (playlistIds.length) parentCourse = playlistIds.includes(qs.get('playlist')) ? qs.get('playlist') : playlistIds[0];
   $('libraryLink').href = parentCourse ? '/?course=' + encodeURIComponent(parentCourse) : browsingSamples ? '/?library=samples' : '/';
   $('libraryLabel').textContent = parentCourse ? 'Course' : 'Library';
   $('libraryLink').title = parentCourse ? 'Back to course' : 'Back to library';
@@ -517,13 +536,14 @@ function renderMenu() {
   $('menuHeading').textContent = browsingSamples ? 'Sample library' : 'My lessons';
   var items = libraryItems();
   if (L && L.course_chapter) items = [L].concat(items);
+  if (L && playlistParents.has(L.id)) items = lessons.filter(function (item) { return item.id === L.id; }).concat(items);
   items.forEach(function (l) {
     var li = document.createElement('li');
     var b = document.createElement('button');
     b.type = 'button';
     b.className = 'menu-item' + (L && l.id === L.id ? ' on' : '');
     var badge = l.boss_defeated ? 'mastered'
-      : l.mode === 'course' ? l.completed + '/' + l.chapters.length + ' chapters'
+      : l.mode === 'course' ? l.completed + '/' + l.chapters.length + (l.document_type === 'playlist' ? ' videos' : ' chapters')
       : l.course_chapter ? 'Chapter ' + l.course_chapter.number
       : l.mode === 'rooms' ? ((l.rooms_cleared || 0) + '/' + (l.rooms_total || 0) + ' rooms')
       : (l.stops_passed + '/' + l.stops_total);
@@ -751,7 +771,7 @@ function setCreateTab(which) {
   videoUI.syncConfig();
   setTimeout(function () {
     var target = tab === 'room' ? $('roomTopic') : tab === 'yt' ?
-      ($('ytSource').hidden ? $('ytName') : $('compileUrl')) : $('importGo');
+      (!$('playlistReview').hidden ? $('playlistName') : $('ytSource').hidden ? $('ytName') : $('compileUrl')) : $('importGo');
     if (target && !target.disabled) target.focus();
   }, 20);
 }

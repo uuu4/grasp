@@ -1,5 +1,5 @@
 /* YouTube source review and watched captions */
-#compileForm,#ytDraft,#ytReview,#ytSource,#ytOptions,.yt-stack{
+#compileForm,#ytDraft,#ytReview,#ytSource,#ytOptions,.yt-stack,#playlistReview{
   display:grid;gap:14px;min-width:0;grid-template-columns:minmax(0,1fr)
 }
 #compileNote:empty,#ytActionHint:empty{display:none}
@@ -7,9 +7,19 @@
 #ytWarning,#ytActionHint,#compileForm .quiet,.yt-stack p{font:400 14px/1.5 var(--font-sans)}
 #compileForm input,#ytTrack,#ytChapter{min-width:0;max-width:100%}
 #compileForm input::placeholder{color:var(--dim)}
-#ytName{font-size:20px;font-weight:500;letter-spacing:-.025em;line-height:1.22;overflow-wrap:anywhere}
-#ytName:focus{outline:none}
-#ytMeta{font-size:13px;line-height:1.5;color:var(--mute);margin-top:6px;overflow-wrap:anywhere}
+#ytName,#playlistName{font-size:20px;font-weight:500;letter-spacing:-.025em;line-height:1.22;overflow-wrap:anywhere}
+#ytName:focus,#playlistName:focus{outline:none}
+#ytMeta,#playlistMeta{font-size:13px;line-height:1.5;color:var(--mute);margin-top:6px;overflow-wrap:anywhere}
+#ytMode{display:flex;flex-wrap:wrap;gap:6px 18px}
+#ytMode label{display:flex;align-items:center;gap:8px;letter-spacing:0;text-transform:none;color:var(--fg-soft);font:400 14px/2 var(--font-sans);cursor:pointer}
+#ytMode input{width:16px;height:16px;accent-color:var(--amber)}
+#playlistOutline{list-style:none;overflow:auto;max-height:clamp(138px,34vh,320px);border-block:1px solid var(--line2);scrollbar-width:thin}
+#playlistOutline li{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:11px 8px 11px 0;font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+#playlistOutline li+li{border-top:1px solid var(--line)}
+#playlistOutline li span:first-child,#playlistOutline li span:last-child{font:400 12px/1.6 var(--font-mono);color:var(--mute)}
+#playlistOutline li span:first-child{color:var(--amber)}
+#playlistReview #playlistSkipped{color:#ffbc94}
+#courseChapters [data-video]{color:var(--fg);font-size:14px}
 #ytSource .quiet{max-width:52ch}
 .yt-heading,.yt-row,.yt-file-row{display:flex;align-items:center;justify-content:space-between;gap:14px}
 .yt-heading{align-items:baseline}

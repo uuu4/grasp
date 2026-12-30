@@ -1,4 +1,4 @@
-"""Local, page-addressed PDF plans. Only open_chapter dispatches to the lesson compiler."""
+"""Local course plans for page-addressed PDFs and ordered YouTube playlists."""
 from __future__ import annotations
 
 import json
@@ -7,9 +7,11 @@ import secrets
 import shutil
 import tempfile
 import unicodedata
+import uuid
 from pathlib import Path
 
 import compiler
+import video_source
 from pdf_source import MAX_CHARS as MAX_TEXT, TYPES, Selection, input_limit, page_text, review_flags
 
 _HEADING = re.compile(
@@ -198,6 +200,33 @@ def create(body: dict) -> dict:
     return course
 
 
+def playlist_course_id(identifier: str) -> str:
+    # Re-importing a list opens its existing course without duplicating lessons or progress.
+    reference = "https://www.youtube.com/playlist?list=" + identifier
+    return "course-" + uuid.uuid5(uuid.NAMESPACE_URL, reference).hex[:20]
+
+
+def saved_playlist(identifier: str) -> dict | None:
+    cid = playlist_course_id(identifier)
+    return load(cid) if (_path(cid) / "course.json").is_file() else None
+
+
+def create_playlist(source: video_source.Playlist) -> dict:
+    cid = playlist_course_id(source.playlist_id)
+    with compiler._lesson_lock("playlist:" + cid):
+        if _path(cid).is_dir():
+            return load(cid)
+        course = {**source.preview(), "id": cid, "mode": "course",
+                  "document_type": "playlist", "subject": compiler.lesson_subject({"title": source.title})}
+        _root().mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=_root()) as temp:
+            draft = Path(temp) / "plan"
+            draft.mkdir()
+            (draft / "course.json").write_text(json.dumps(course, ensure_ascii=False), encoding="utf-8")
+            draft.rename(_path(cid))
+        return course
+
+
 def load(course_id: str) -> dict:
     try:
         return json.loads((_path(course_id) / "course.json").read_text(encoding="utf-8"))
@@ -217,6 +246,10 @@ def list_courses(lessons: list[dict]) -> list[dict]:
             saved = by_id.get(chapter["lesson_id"])
             chapter["ready"] = bool(saved)
             chapter["mastered"] = bool(saved and saved["boss_defeated"])
+            if course["document_type"] == "playlist":
+                chapter["stops_passed"] = saved["stops_passed"] if saved else 0
+                chapter["stops_total"] = saved["stops_total"] if saved else 0
+                continue
             chapter["rooms_cleared"] = saved["rooms_cleared"] if saved else 0
             chapter["rooms_total"] = saved["rooms_total"] if saved else course["num_rooms"]
         course["completed"] = sum(ch["mastered"] for ch in course["chapters"])
@@ -227,6 +260,8 @@ def list_courses(lessons: list[dict]) -> list[dict]:
 
 def chapter_info(cid: str, number: int) -> tuple[dict, dict]:
     course = load(cid)
+    if course["document_type"] == "playlist":
+        raise ValueError("Open a video preview for this playlist.")
     if type(number) is not int or not 1 <= number <= len(course["chapters"]):
         raise ValueError("Select an existing chapter.")
     return course, course["chapters"][number - 1]
@@ -323,6 +358,10 @@ def open_chapter(cid: str, number: int, *, source: Selection | None = None, canc
 def delete(cid: str) -> None:
     """Remove only this course and its server-assigned child lessons."""
     course = load(cid)
+    if course["document_type"] == "playlist":
+        # A video can also be a standalone lesson and belong to several playlists.
+        shutil.rmtree(_path(cid))
+        return
     for i in range(1, len(course["chapters"]) + 1):
         child = compiler.DATA_DIR / f"{cid}-{i}"
         if child.is_dir() and not child.is_symlink():

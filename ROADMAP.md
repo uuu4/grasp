@@ -27,12 +27,12 @@ The first goal is a reliable path from a PDF or lecture video to a lesson a stud
 - Use the amount of teaching material and available caption times to vary the number of stops. Avoid clustering predictions around a single passage.
 - **Check** short, sparse and long lectures, including material with breaks and several original chapters.
 
-## 5. Playlist Course Mode · next
+## 5. Playlist Course Mode · implemented
 
 - Preview an ordered list of videos without fetching all transcripts. Generate just the video a learner opens, with its own caption preview, budget and progress.
 - **Check** a playlist with missing videos, duplicates and a lesson already in the library.
 
-## 6. Simplify the study screen and library
+## 6. Simplify the study screen and library · next
 
 - Show the current objective, source and next action in the reading view. Introduce the closed-book question after reading. Explain the final challenge when it becomes available.
 - Make the last unfinished chapter easy to resume. Put mistakes due for review in one place. Keep export, model settings and other occasional actions in the menu.

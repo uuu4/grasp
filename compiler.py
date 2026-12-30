@@ -219,6 +219,16 @@ class CaptionError(RuntimeError):
         self.metadata = metadata
 
 
+def fetch_youtube_playlist(url: str) -> video_source.Playlist:
+    """One flat request, with no per-video metadata or subtitle downloads."""
+    identifier = video_source.playlist_id(url)
+    result = _run_yt_dlp("--yes-playlist", "--flat-playlist", "--skip-download", "--dump-single-json",
+                         "--ignore-errors", f"https://www.youtube.com/playlist?list={identifier}", timeout=120)
+    if not result.stdout.strip():
+        raise _youtube_error(result, "playlist")
+    return video_source.playlist(identifier, json.loads(result.stdout))
+
+
 def fetch_youtube_source(video_id: str, track: str | None = None) -> video_source.Video:
     video_id = extract_video_id(video_id)
     yt_url = f"https://www.youtube.com/watch?v={video_id}"

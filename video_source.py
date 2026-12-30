@@ -46,6 +46,70 @@ def video_id(value: str) -> str:
     return candidate
 
 
+def playlist_id(value: str) -> str:
+    """Read the list parameter only. The extractor receives a canonical YouTube URL."""
+    if not isinstance(value, str):
+        raise ValueError("Paste a YouTube playlist link.")
+    value = value.strip()
+    url = urlsplit(value if "://" in value else "https://" + value)
+    if url.scheme not in {"http", "https"} or url.hostname not in {
+        "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be"
+    }:
+        raise ValueError("Paste a YouTube playlist link.")
+    lists = parse_qs(url.query).get("list", [])
+    if len(lists) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{8,100}", lists[0]) or lists[0].startswith("RD"):
+        raise ValueError("Use a public or unlisted playlist with a fixed video order.")
+    return lists[0]
+
+
+@dataclass(frozen=True)
+class Playlist:
+    playlist_id: str
+    title: str
+    channel: str
+    chapters: tuple[dict, ...]
+    unavailable: int
+    duplicates: int
+
+    def preview(self) -> dict:
+        return {"playlist_id": self.playlist_id, "title": self.title, "channel": self.channel,
+                "chapters": self.chapters, "unavailable": self.unavailable, "duplicates": self.duplicates}
+
+
+def playlist(identifier: str, metadata: dict) -> Playlist:
+    """Turn a flat metadata listing into references to independent saved video lessons."""
+    if not isinstance(metadata, dict) or metadata.get("id") != identifier or not isinstance(metadata.get("entries"), list):
+        raise ValueError("YouTube did not return this playlist. Check the link and visibility.")
+    items, seen = [], set()
+    unavailable = duplicates = 0
+    for position, item in enumerate(metadata["entries"], 1):
+        if not isinstance(item, dict):
+            unavailable += 1
+            continue
+        vid = str(item.get("id") or "")
+        name = " ".join(str(item.get("title") or "").split())[:240]
+        if (not _VIDEO_ID.fullmatch(vid) or name.casefold() in {"[private video]", "[deleted video]"}
+                or item.get("availability") in {"private", "premium_only", "subscriber_only", "needs_auth"}
+                or item.get("live_status") in {"is_live", "is_upcoming"}):
+            unavailable += 1
+            continue
+        if vid in seen:
+            duplicates += 1
+            continue
+        seen.add(vid)
+        try:
+            duration = max(0, math.ceil(float(item.get("duration") or 0)))
+        except (TypeError, ValueError, OverflowError):
+            duration = 0
+        items.append({"number": len(items) + 1, "position": position, "title": name or vid,
+                      "video_id": vid, "lesson_id": "yt-" + vid, "duration_sec": duration})
+    if not items:
+        raise ValueError("This playlist has no available lessons. Try a public or unlisted playlist.")
+    return Playlist(identifier, " ".join(str(metadata.get("title") or "YouTube playlist").split())[:160],
+                    str(metadata.get("channel") or metadata.get("uploader") or "")[:160],
+                    tuple(items), unavailable, duplicates)
+
+
 def clock(seconds: int) -> str:
     hours, rest = divmod(seconds, 3600)
     minutes, seconds = divmod(rest, 60)

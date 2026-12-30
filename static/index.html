@@ -140,12 +140,12 @@
     <div class="course-inner">
       <p class="lab" id="courseMeta"></p>
       <h1 id="courseTitle"></h1>
-      <p class="course-hint">Preview the pages and estimated input first. Only your selection goes to the AI when you create a lesson.</p>
+      <p class="course-hint" id="courseHint">Preview the pages and estimated input first. Only your selection goes to the AI when you create a lesson.</p>
       <div class="cfg-banner" id="courseConfig" hidden>
         <span>Your course is saved. Connect a model to create lessons.</span>
         <button type="button" class="linkbtn inline" id="courseConnect">Connect model →</button>
       </div>
-      <div class="course-head"><h2>Chapters</h2><span id="courseProgress"></span></div>
+      <div class="course-head"><h2 id="courseHeading">Chapters</h2><span id="courseProgress"></span></div>
       <ol id="courseChapters"></ol>
       <div id="chapterStatus" hidden>
         <form id="chapterReview">
@@ -607,9 +607,13 @@
       <div id="ytDraft">
         <div id="ytSource">
           <div class="field">
-            <label for="compileUrl">YouTube video</label>
+            <label for="compileUrl">YouTube video or playlist</label>
             <input id="compileUrl" type="text" inputmode="url" placeholder="Paste a YouTube link" spellcheck="false" required>
-            <p class="quiet">One video becomes one lesson. Check the transcript and token estimate before using your model.</p>
+            <div id="ytMode" role="group" aria-label="Use this link for" hidden>
+              <label><input type="radio" name="ytMode" id="ytOne" checked> This video</label>
+              <label><input type="radio" name="ytMode" id="ytList"> Whole playlist</label>
+            </div>
+            <p class="quiet" id="ytSourceHint">One video becomes one lesson. Check the transcript and token estimate before using your model.</p>
           </div>
           <details id="ytManual">
             <summary>Use my own transcript</summary>
@@ -629,6 +633,15 @@
               <p class="quiet">Enter the video length for pasted text. VTT and SRT can use the last caption’s end time.</p>
             </div>
           </details>
+        </div>
+        <div id="playlistReview" hidden>
+          <div class="yt-heading">
+            <div><h3 id="playlistName" tabindex="-1"></h3><p id="playlistMeta"></p></div>
+            <button type="button" class="yt-link" id="playlistChange">Change</button>
+          </div>
+          <ol id="playlistOutline" aria-label="Playlist order" tabindex="0"></ol>
+          <p class="quiet" id="playlistSkipped" hidden></p>
+          <p class="quiet" id="playlistAction"></p>
         </div>
         <div id="ytReview" hidden>
           <div class="yt-heading">

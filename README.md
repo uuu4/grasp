@@ -148,7 +148,7 @@ See the [development roadmap](ROADMAP.md) for the next work on source accuracy a
 
 ### 2. YouTube Lecture Mode
 
-One video creates one lesson, including a watch link with a playlist parameter. **Preview video** checks the transcript and input size before using a model. You can paste timestamps and text or open a VTT, SRT or timestamped TXT file with no optional tools. For start-only transcripts, enter the video length too.
+One video creates one lesson. A watch link with a playlist parameter defaults to **This video**. **Preview video** checks the transcript and input size before using a model. You can paste timestamps and text or open a VTT, SRT or timestamped TXT file with no optional tools. For start-only transcripts, enter the video length too.
 
 For automatic retrieval, Grasp uses `yt-dlp` with Deno or Node.js. It prefers the video's original language and also looks for English and Turkish. The preview distinguishes creator captions, automatic captions and translations. FFmpeg is optional for manual frame capture. The project can use a newer Python for `yt-dlp` while the app still runs on Python 3.10.
 
@@ -171,6 +171,12 @@ Restart Grasp after updating its code. It checks the project’s `.venv`, the ru
 - The preview shows how many predictions to expect. Typical targets are 1–2 for 5–15 minutes, 2–4 for 15–30 minutes and 4–6 for 30–60 minutes. Long lectures can have up to eight. Sparse captions and long gaps lower the count. The model picks the relevant concepts within the same lesson.
 - Open **Transcript** during playback to search and replay watched passages. After the reveal, the corresponding caption is marked with its prediction number. Reopening a saved video or range preserves progress and costs no model tokens. Only the selected captions are saved with the local lesson.
 - Shortcuts: `Space` play/pause · `←`/`→` ±15s · `F` fullscreen · `S` capture frame · `Q` park a question.
+
+#### Playlist Course Mode
+
+Paste a public or unlisted playlist or select **Whole playlist** on a watch link. Grasp fetches an ordered list of video metadata. The preview notes duplicate and unavailable entries. **Save course** stores the list locally with zero model calls. Reimporting opens the saved course.
+
+Preview one video in the course to fetch its captions and check its input size. Full-video lessons and progress are shared across playlists. Choosing a shorter time range creates a separate lesson. Removing a playlist keeps the generated videos in your library. A playlist is a snapshot of the order at import time.
 
 ### 3. Question Park (`Q`) & Notebook → Markdown Notes
 - Press `Q` anytime to park questions mid-flow and discuss them with full room/transcript context.

@@ -37,7 +37,7 @@ CSRF_TOKEN = secrets.token_urlsafe(24)
 _JOBS_LOCK = threading.Lock()
 _JOBS: dict[str, dict] = {}
 _PREVIEWS_LOCK = threading.Lock()
-_VIDEO_PREVIEWS: dict[str, tuple[float, video_source.Video]] = {}
+_VIDEO_PREVIEWS: dict[str, tuple[float, video_source.Video | video_source.Playlist]] = {}
 _PREVIEW_TTL = 30 * 60
 _LOOPBACK_IPS = {"127.0.0.1", "::1"}
 _LOOPBACK_HOST_RE = re.compile(r"^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$", re.IGNORECASE)
@@ -47,7 +47,7 @@ class PayloadTooLargeError(ValueError):
     """Raised when an incoming HTTP JSON body exceeds the route's size cap."""
 
 
-def _video_preview(*, source: video_source.Video | None = None, key: str = ""):
+def _video_preview(*, source: video_source.Video | video_source.Playlist | None = None, key: str = ""):
     """Keep a bounded, opaque snapshot. Never trust client-supplied cues at compile time."""
     now = time.monotonic()
     with _PREVIEWS_LOCK:
@@ -68,6 +68,8 @@ def _video_selection(body: dict) -> video_source.Selection:
     if not isinstance(body, dict) or body.keys() - {"preview_id", "start_sec", "end_sec", "limit"}:
         raise ValueError("Choose a time range from your video preview.")
     source = _video_preview(key=body.get("preview_id"))
+    if not isinstance(source, video_source.Video):
+        raise ValueError("Choose a video from the playlist first.")
     return source.select(body.get("start_sec", 0), body.get("end_sec"), body.get("limit"))
 
 
@@ -486,6 +488,29 @@ class GraspHandler(BaseHTTPRequestHandler):
             return
 
         try:
+            if path == "/api/youtube/playlist/preview":
+                body = self._read_json(max_bytes=16 * 1024)
+                if not isinstance(body, dict) or set(body) != {"url"}:
+                    raise ValueError("Paste a YouTube playlist link.")
+                existing = courses.saved_playlist(video_source.playlist_id(body["url"]))
+                if existing:
+                    return self._send_json({**existing, "saved_course_id": existing["id"]})
+                try:
+                    playlist = compiler.fetch_youtube_playlist(body["url"])
+                except RuntimeError as exc:
+                    return self._send_json({"error": str(exc)}, 422)
+                return self._send_json({**playlist.preview(), "preview_id": _video_preview(source=playlist)})
+
+            if path == "/api/youtube/playlist/save":
+                body = self._read_json(max_bytes=4096)
+                if not isinstance(body, dict) or set(body) != {"preview_id"}:
+                    raise ValueError("Save a playlist from its preview.")
+                playlist = _video_preview(key=body.get("preview_id"))
+                if not isinstance(playlist, video_source.Playlist):
+                    raise ValueError("Preview a playlist first.")
+                course = courses.create_playlist(playlist)
+                return self._send_json({"course_id": course["id"]}, 201)
+
             if path == "/api/youtube/preview":
                 body = self._read_json(max_bytes=12 * 1024 * 1024)
                 if not isinstance(body, dict):

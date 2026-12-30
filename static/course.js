@@ -1,6 +1,6 @@
 'use strict';
 /* A PDF is a local source until a lesson is explicitly requested. */
-function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }) {
+function GraspCourses({ $, api, esc, fmt, configured, connect, runCompileJob, toast, previewVideo }) {
   let session = null;
   let pdf = null;
   let editing = false;
@@ -424,10 +424,36 @@ function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }
     if (singleBudget.approved()) compile(singleBudget.approved(), '/api/jobs/compile-pdf');
   }
 
+  const pdfHint = $('courseHint').textContent;
+  function playlistRows(course, rows) {
+    rows.innerHTML = course.chapters.map(item => {
+      const name = esc(item.title);
+      const url = '/?lesson=' + encodeURIComponent(item.lesson_id) + '&amp;playlist=' + encodeURIComponent(course.id);
+      const label = item.mastered ? 'Review' : 'Resume';
+      const action = item.ready ?
+        '<a href="' + url + '" aria-label="' + label + ' · ' + name + '">' + label + ' →</a>' :
+        '<button type="button" data-video="' + item.number + '" aria-label="Preview · ' + name +
+        '">Preview <span aria-hidden="true">→</span></button>';
+      const detail = [item.duration_sec && fmt(item.duration_sec), item.mastered ? 'Mastered' :
+        item.ready && item.stops_passed + '/' + item.stops_total + ' predictions'].filter(Boolean).join(' · ');
+      return '<li><span class="chapter-no">' + numbered(item.position) + '</span><div><h3>' + name +
+        '</h3><span class="chapter-range">' + esc(detail) + '</span></div><div class="chapter-actions">' + action + '</div></li>';
+    }).join('');
+    rows.onclick = event => {
+      const trigger = event.target.closest('[data-video]');
+      if (trigger) previewVideo(course, course.chapters[Number(trigger.dataset.video) - 1], trigger);
+    };
+    syncConfig();
+  }
   function show(course) {
+    const playlist = course.document_type === 'playlist';
     $('vLibrary').hidden = $('libraryReview').hidden = true;
     $('vCourse').hidden = $('libraryLink').hidden = false;
-    $('courseMeta').textContent = 'Course · ' + types.querySelector('[value="' + course.document_type + '"]').text +
+    $('courseHeading').textContent = playlist ? 'Videos' : 'Chapters';
+    $('courseHint').textContent = playlist ?
+      'One video, one lesson. Preview the captions and token estimate for the video you want to study.' : pdfHint;
+    $('courseMeta').textContent = playlist ? ['YouTube playlist', course.channel].filter(Boolean).join(' · ') :
+      'Course · ' + types.querySelector('[value="' + course.document_type + '"]').text +
       ' · ' + course.page_count + (course.page_count === 1 ? ' page' : ' pages');
     $('courseTitle').textContent = course.title;
     $('courseProgress').textContent = course.completed + ' of ' + course.chapters.length + ' mastered';
@@ -436,6 +462,17 @@ function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }
     rows.after($('chapterStatus'));
     $('chapterStatus').hidden = true;
     $('chapterNote').textContent = '';
+    $('courseDelete').textContent = playlist ? 'Remove playlist' : 'Delete course';
+    $('courseDelete').onclick = async () => {
+      const message = playlist ? 'Remove “' + course.title + '” from your library? Saved videos and progress will be kept.' :
+        'Delete “' + course.title + '”, its saved chapters and all progress?';
+      if (!confirm(message)) return;
+      try {
+        await api('/api/courses/' + encodeURIComponent(course.id) + '/delete', {});
+        location.replace('/');
+      } catch (error) { toast(error.message); }
+    };
+    if (playlist) return playlistRows(course, rows);
     rows.innerHTML = course.chapters.map(ch => {
       const action = ch.mastered ? 'Review' : 'Resume';
       const detail = ch.mastered ? ' · Mastered' : ch.ready ? ' · ' + ch.rooms_cleared + '/' + ch.rooms_total + ' rooms' : '';
@@ -510,13 +547,6 @@ function GraspCourses({ $, api, esc, configured, connect, runCompileJob, toast }
         finished: () => busy(false)
       }, lesson => location.assign('/?lesson=' + encodeURIComponent(lesson.id)));
       $('chapterJob').scrollIntoView({block: 'nearest'});
-    };
-    $('courseDelete').onclick = async () => {
-      if (!confirm('Delete “' + course.title + '”, its saved chapters and all progress?')) return;
-      try {
-        await api('/api/courses/' + encodeURIComponent(course.id) + '/delete', {});
-        location.replace('/');
-      } catch (error) { toast(error.message); }
     };
   }
 
