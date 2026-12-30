@@ -9,14 +9,50 @@ import unittest
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class ReadingModeTest(unittest.TestCase):
-    def run_js(self, function, script):
+    def run_js(self, functions, script):
         source = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
-        code = re.search(rf"^function {function}\(.*?^}}", source, re.M | re.S).group(0)
+        code = "\n".join(
+            re.search(rf"^function {name}\(.*?^}}", source, re.M | re.S).group(0)
+            for name in functions.split()
+        )
         result = subprocess.run(
             ["node", "-e", 'const assert = require("assert").strict;\n' + code + "\n" + script],
             capture_output=True, encoding="utf-8",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_boss_results_count_cleared_phases_before_the_next_question(self):
+        self.run_js("bossProgress", """
+const state = { boss_phase_idx: 1 };
+const result = bossProgress(3, state, true);
+assert.equal(result.position, '1 of 3 cleared');
+assert.equal(result.active, false);
+const next = bossProgress(3, state, false);
+assert.equal(next.position, 'Phase 2 of 3');
+assert.equal(next.active, true);
+assert.equal(bossProgress(2, {boss_phase_idx: 2}, true).position, 'All phases cleared');
+assert.equal(bossProgress(4, {boss_defeated: true}, false).defeated, true);
+assert.equal(bossProgress(0, {}, false).position, '');
+""")
+
+    def test_boss_labels_keep_distinct_tasks_without_repeating_the_phase(self):
+        self.run_js("bossPhaseLabel", """
+assert.deepEqual(bossPhaseLabel({title: 'Apply', bloom_label: 'Phase 1 · Apply'}, 0),
+  {name: 'Apply', full: 'Apply'});
+assert.deepEqual(bossPhaseLabel({title: 'Karşılaştır', bloom_label: 'Faz 2 · Analiz'}, 1),
+  {name: 'Karşılaştır', full: 'Analiz · Karşılaştır'});
+assert.equal(bossPhaseLabel({bloom_label: 'Phase 3 - Evaluate'}, 2).name, 'Evaluate');
+assert.equal(bossPhaseLabel({}, 3).name, 'Phase 4');
+""")
+
+    def test_gate_breakdown_uses_the_saved_threshold_and_real_scores(self):
+        self.run_js("esc gateRule gateBreakdown", """
+const html = gateBreakdown({breakdown: {intuition: 0, math: 3}}, 'Logic & <Proof>', 9);
+assert.ok(html.includes('0 / 4') && html.includes('3 / 4'));
+assert.ok(html.includes('Logic &amp; &lt;Proof&gt;'));
+assert.ok(html.includes('9/10') && html.includes('3/4'));
+assert.ok(!html.includes('Clarity') && !html.includes('<Proof>'));
+""")
 
     def test_room_navigation_respects_locks_and_keeps_lesson_context(self):
         self.run_js("goToRoom", """

@@ -156,8 +156,9 @@ Topic and note lessons use two additional model requests by default to check fac
 - Press `G` to jump between the reading and the Gate. Choose **Challenge Gate** when you're ready to answer one question from memory. The reading and source passages stay hidden until you submit.
 - Press `Q` to open **Questions**. On desktop, highlight a confusing sentence to save it for later. Type `$...$` in Gate or Boss answers for a live KaTeX preview.
 - A calibrated 10-point judge (**Intuition 4 + Domain Rigor Axis 4 + Clarity 2**, pass threshold `≥ 8/10` with at least `3/4` on both 4-point axes) scores mechanism over keyword parroting with strict single-axis penalties.
-- A missed question is **burned**. Review the feedback, choose **Read again** to revisit the room, or **Reroll** to try a new question on the same concept.
-- Clear every room to unlock the **3-Phase Bloom Boss**.
+- A missed question is **burned**. Open **Review answer and score** for the breakdown or **Discuss this mistake** for a follow-up. Choose **Read again** to revisit the room or **Reroll** for a new question on the same concept.
+- Clear every room to unlock the **3-Phase Bloom Boss**. Open the **Bloom Boss** menu to see your progress. **Strike** submits your answer. If you miss, use the hint to edit the same answer and **Strike again**. After the last phase, choose **Open notes**.
+- In both challenges, submit with `Ctrl+Enter` or `⌘+Enter`. Drafts stay in memory while you move between rooms and the Boss. Reloading or switching lessons clears them.
 - Open **Review mistakes** to revisit missed questions from cleared rooms in the current library. Sample reviews stay separate from your own lessons. Try the prompt from memory, then reveal the original feedback and compare it with your old answer. Practice never changes gate scores or Boss progress.
   - **Again** brings the card back in 10 minutes and restarts its schedule. **Remembered** spaces reviews by 1, 3, 7, 14 and then 30 days.
   - Reviews use no LLM calls. Your practice text stays in the browser. Grasp saves the schedule with your local progress, clears it on reset and leaves it out of curriculum exports.

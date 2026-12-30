@@ -34,7 +34,7 @@ The first goal is a reliable path from a PDF or lecture video to a lesson a stud
 
 ## 6. Simplify the study screen and library · in progress
 
-- Reading Mode puts the source and lesson in one column. The room list shows progress and locked rooms. The Gate follows the reading, with short explanations for Reroll and the final Boss challenge when they become available.
+- Reading Mode puts the source and lesson in one column. The room list shows progress and locked rooms. Gate results lead with feedback and keep the score breakdown and discussion one click away. The Boss shows one phase at a time and keeps the answer editable after a missed Strike.
 - Make the last unfinished chapter easy to resume. Put mistakes due for review in one place. Keep export, model settings and other occasional actions in the menu.
 - **Check** that a first-time student can open a sample, create a lesson, answer a question and return to the right chapter on a phone and desktop.
 

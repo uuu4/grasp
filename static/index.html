@@ -392,12 +392,26 @@
   </section>
 
   <!-- Stage 3: Boss -->
-  <section class="stage center" id="vBoss" aria-label="Bloom Boss" hidden>
+  <section class="stage" id="vBoss" aria-label="Bloom Boss" hidden>
     <div class="bossbox">
-      <h1 class="boss-title" id="bTitle"></h1>
-      <div class="bars" id="bBars" aria-label="Boss phases"></div>
-      <p class="phase" id="bPhase"></p>
-      <div class="arena" id="bArena"></div>
+      <div class="rm-bar">
+        <details class="rm-outline" id="bOutline">
+          <summary title="Show Boss phases">
+            Bloom Boss
+            <svg class="rm-chevron" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m2 4 4 4 4-4"/></svg>
+          </summary>
+          <div class="rm-directory">
+            <h2 id="bTitle"></h2>
+            <ol id="bPhases" aria-label="Boss phases"></ol>
+          </div>
+        </details>
+        <div class="bars" id="bBars" aria-hidden="true"></div>
+        <span id="bPosition"></span>
+      </div>
+      <div class="rm-page">
+        <h1 id="bPhase" tabindex="-1"></h1>
+        <div class="arena" id="bArena"></div>
+      </div>
     </div>
   </section>
 
