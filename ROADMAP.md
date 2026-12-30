@@ -1,0 +1,40 @@
+# Grasp development order
+
+The first goal is a reliable path from a PDF or lecture video to a lesson a student can check against the source. Prioritize the following work in order. Each step has a concrete check before the next one starts.
+
+## 1. Source selection and Course Mode · implemented
+
+- Start with a PDF, notes, YouTube or a typed topic. Keep a ready-made sample accessible without setting up a model.
+- Inspect PDFs locally. Let the student correct the type, choose the scope, preview text and edit chapter boundaries. Save one course and generate individual lessons on demand.
+- **Check** a 500-page document end to end. Confirm that the last page is reachable, preview and saving make zero model requests, and re-opening a generated chapter preserves progress.
+
+## 2. PDF accuracy and usage control · next
+
+- Show the pages supporting each room and link them to the saved excerpts. Reject references outside the selected chapter. Flag missing text, broken reading order, tables and formulas that need review.
+- Show the input size before generating. Estimate tokens where the active provider has a suitable tokenizer. Offer a smaller selection for limited context windows.
+- Test with Turkish and English textbooks, lecture notes, papers and slides, including PDFs without bookmarks. Track incorrect boundaries, missing pages and unsupported claims.
+- **Check** that students can verify a claim, locate a misread passage and retry only the affected lesson.
+
+## 3. Apply the same workflow to video
+
+- Preview transcript language, coverage and timestamps before generation. Use video chapters where available and allow manual time ranges.
+- Let the student paste a transcript if captions are missing. Keep the original timestamps and link lesson sources to playback.
+- **Check** a long lecture and a video without captions. Verify the chosen time range in the model request and the playback links.
+
+## 4. Simplify the study screen and library
+
+- Show the current objective, source and next action in the reading view. Introduce the closed-book question after reading. Explain the final challenge when it becomes available.
+- Make the last unfinished chapter easy to resume. Put mistakes due for review in one place. Keep export, model settings and other occasional actions in the menu.
+- **Check** that a first-time student can open a sample, create a lesson, answer a question and return to the right chapter on a phone and desktop.
+
+## 5. Improve the animation engine
+
+- Choose the representation by concept. Use a diagram for structure, a controllable simulation for change and a rendered scene when it adds a useful explanation.
+- Share play, pause, stepping, scrubbing and reset behavior across visual formats. Preserve the current time when switching between a clip and its interactive version.
+- **Check** reduced motion, keyboard controls, narrow screens and a readable fallback when a visual fails. Verify important frames against the source.
+
+## 6. Extend practice and recovery
+
+- Bring due mistakes and weak concepts back into the course outline. Let students revisit the source before a new attempt.
+- Add portable course backup and restore with explicit choices about including extracted source text and progress.
+- **Check** that a restored course resumes at the right chapter without regenerating saved lessons or including source text in a curriculum-only export.

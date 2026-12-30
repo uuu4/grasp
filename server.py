@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import base64
+import importlib.util
 import json
 import mimetypes
 import os
 import re
 import secrets
 import shutil
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -19,6 +21,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import compiler
+import courses
+
+PDF_NATIVE_BYTES = 256 * 1024 * 1024
+PDF_TEXT_BYTES = 64 * 1024 * 1024
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -168,7 +174,15 @@ def sanitize_lesson_for_client(lesson: dict) -> dict:
         },
         "state": _sanitize_state_for_client(lesson["state"]),
     }
+    if lesson.get("course_chapter"):
+        out["course_chapter"] = lesson["course_chapter"]
     return out
+
+
+def library_index() -> dict:
+    lessons = compiler.list_lessons()
+    return {"lessons": lessons, "samples": compiler.list_lessons(samples=True),
+            "courses": courses.list_courses(lessons)}
 
 
 class GraspHandler(BaseHTTPRequestHandler):
@@ -188,16 +202,39 @@ class GraspHandler(BaseHTTPRequestHandler):
         if not path.exists() or not path.is_file():
             self.send_error(HTTPStatus.NOT_FOUND)
             return
-        data = path.read_bytes()
         ctype = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        if path.suffix == ".mjs":
+            ctype = "application/javascript"
         if ctype.startswith("text/") or ctype == "application/javascript":
             ctype += "; charset=utf-8"
-        self.send_response(200)
+        # Browsers seek within Manim clips using single byte-range requests.
+        size = path.stat().st_size
+        start, end = 0, size - 1
+        video = path.suffix.lower() == ".mp4"
+        requested = re.fullmatch(r"bytes=(\d{0,19})-(\d{0,19})", self.headers.get("Range", "")) if video else None
+        if requested and any(requested.groups()):
+            first, last = requested.groups()
+            start = int(first) if first else max(0, size - int(last))
+            if first and last:
+                end = min(end, int(last))
+            if start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        else:
+            self.send_response(200)
+        if video:
+            self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Length", str(end - start + 1))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(data)
+        with path.open("rb") as fh:
+            fh.seek(start)
+            self.wfile.write(fh.read(end - start + 1))
 
     def _is_loopback_request(self) -> bool:
         client_ip = (self.client_address[0] if self.client_address else "").strip()
@@ -265,12 +302,45 @@ class GraspHandler(BaseHTTPRequestHandler):
         raw = self.rfile.read(n)
         return json.loads(raw.decode("utf-8"))
 
+    def _inspect_pdf(self, query: str) -> None:
+        if self.headers.get_content_type() != "application/pdf":
+            body = self._read_json(max_bytes=PDF_TEXT_BYTES)
+            if not isinstance(body, dict):
+                raise ValueError("Expected a PDF or extracted pages.")
+            return self._send_json(courses.inspect_pages(
+                body.get("pages"), name=str(body.get("name", "")), outline=body.get("outline"),
+                landscape=body.get("landscape") is True,
+            ))
+        size = int(self.headers.get("Content-Length", "0"))
+        if size > PDF_NATIVE_BYTES:
+            raise PayloadTooLargeError("Use the browser PDF reader for this file.")
+        name = urllib.parse.parse_qs(query).get("name", [""])[0]
+        with tempfile.TemporaryDirectory() as temp:
+            pdf = Path(temp) / "document.pdf"
+            with pdf.open("wb") as stream:
+                while size > 0:
+                    chunk = self.rfile.read(min(size, 65536))
+                    if not chunk:
+                        raise ValueError("Incomplete PDF upload.")
+                    stream.write(chunk)
+                    size -= len(chunk)
+            with pdf.open("rb") as stream:
+                if b"%PDF-" not in stream.read(1024):
+                    raise ValueError("This file does not appear to be a PDF.")
+            pages, engine = compiler.extract_pdf_pages(pdf)
+        if not pages:
+            return self._send_json({"fallback": True})
+        return self._send_json(courses.inspect_pages(pages, name=name, engine=engine))
+
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
         if path == "/" or path == "/index.html":
             return self._send_index_html()
+        if path == "/api/pdf/readers":
+            native = bool(shutil.which("pdftotext") or importlib.util.find_spec("pypdf"))
+            return self._send_json({"native": native, "max_bytes": PDF_NATIVE_BYTES})
         if path.startswith("/static/"):
             rel = path[len("/static/"):]
             target = (STATIC_DIR / rel).resolve()
@@ -315,11 +385,13 @@ class GraspHandler(BaseHTTPRequestHandler):
             return self._send_json(snap)
 
         if path == "/api/lessons":
-            return self._send_json({"lessons": compiler.list_lessons()})
+            return self._send_json(library_index())
 
         if path == "/api/reviews":
-            summary = urllib.parse.parse_qs(parsed.query).get("summary") == ["1"]
-            return self._send_json(compiler.review_queue(summary=summary))
+            params = urllib.parse.parse_qs(parsed.query)
+            return self._send_json(compiler.review_queue(
+                summary=params.get("summary") == ["1"], samples=params.get("library") == ["samples"]
+            ))
 
         m_exp = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/export", path)
         if m_exp:
@@ -357,6 +429,24 @@ class GraspHandler(BaseHTTPRequestHandler):
             return
 
         try:
+            if path == "/api/pdf/inspect":
+                return self._inspect_pdf(parsed.query)
+
+            if path == "/api/courses":
+                body = self._read_json(max_bytes=PDF_TEXT_BYTES)
+                if not isinstance(body, dict):
+                    raise ValueError("Expected a course plan.")
+                return self._send_json({"course": courses.create(body)}, 201)
+
+            remove = re.fullmatch(r"/api/courses/(course-[0-9a-f]{20})/delete", path)
+            if remove:
+                cid = remove[1]
+                with _JOBS_LOCK:
+                    if any(j.get("course_id") == cid and j["status"] == "running" for j in _JOBS.values()):
+                        raise ValueError("Finish or cancel the chapter before deleting this course.")
+                    courses.delete(cid)
+                return self._send_json({"deleted": cid})
+
             if path == "/api/config":
                 if not self._require_loopback_csrf():
                     return
@@ -379,27 +469,38 @@ class GraspHandler(BaseHTTPRequestHandler):
                     return self._send_json({"error": str(exc)}, 400)
                 return self._send_json({
                     "lesson": sanitize_lesson_for_client(lesson),
-                    "lessons": compiler.list_lessons(),
+                    **library_index(),
                 })
 
-            if path == "/api/jobs/compile-rooms":
-                body = self._read_json(max_bytes=30 * 1024 * 1024)
-                topic = str(body.get("topic", "")).strip()
-                source_text = str(body.get("source_text", "")).strip()
-                source_name = str(body.get("source_name", "")).strip()
-                level = str(body.get("level", "")).strip()
-                folder = str(body.get("vault_folder", "")).strip()
-                num_rooms = int(body.get("num_rooms", 4) or 4)
-                pdf_b64 = str(body.get("source_pdf_b64", "")).strip()
-                pdf_bytes = None
-                if pdf_b64:
-                    if "," in pdf_b64 and pdf_b64.startswith("data:"):
-                        pdf_b64 = pdf_b64.split(",", 1)[1]
-                    pdf_bytes = base64.b64decode(pdf_b64)
-                    if len(pdf_bytes) > 20 * 1024 * 1024:
-                        return self._send_json({"error": "PDF file exceeds the 20 MB limit."}, 400)
-                if not topic and not source_name:
-                    return self._send_json({"error": "Enter a topic or attach a source file."}, 400)
+            if path in ("/api/jobs/compile-rooms", "/api/jobs/compile-chapter"):
+                is_chapter = path.endswith("compile-chapter")
+                body = self._read_json(max_bytes=4096 if is_chapter else 30 * 1024 * 1024)
+                if not isinstance(body, dict):
+                    raise ValueError("Expected lesson options.")
+                cid = None
+                if is_chapter:
+                    if set(body) != {"course_id", "number"}:
+                        raise ValueError("Select a course and chapter number only.")
+                    cid, number = body["course_id"], body["number"]
+                    course, _ = courses.chapter_info(cid, number)
+                    num_rooms = course["num_rooms"]
+                else:
+                    topic = str(body.get("topic", "")).strip()
+                    source_text = str(body.get("source_text", "")).strip()
+                    source_name = str(body.get("source_name", "")).strip()
+                    level = str(body.get("level", "")).strip()
+                    folder = str(body.get("vault_folder", "")).strip()
+                    num_rooms = int(body.get("num_rooms", 4) or 4)
+                    pdf_b64 = str(body.get("source_pdf_b64", "")).strip()
+                    pdf_bytes = None
+                    if pdf_b64:
+                        if "," in pdf_b64 and pdf_b64.startswith("data:"):
+                            pdf_b64 = pdf_b64.split(",", 1)[1]
+                        pdf_bytes = base64.b64decode(pdf_b64)
+                        if len(pdf_bytes) > 20 * 1024 * 1024:
+                            return self._send_json({"error": "PDF file exceeds the 20 MB limit."}, 400)
+                    if not topic and not source_name:
+                        return self._send_json({"error": "Enter a topic or attach a source file."}, 400)
                 jid = f"job-{secrets.token_hex(6)}"
                 cancel_ev = threading.Event()
                 stages = [
@@ -411,6 +512,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                 job_rec = {
                     "job_id": jid,
                     "kind": "rooms",
+                    "course_id": cid,
                     "status": "running",
                     "stage": stages[0],
                     "stage_idx": 0,
@@ -422,6 +524,13 @@ class GraspHandler(BaseHTTPRequestHandler):
                     "cancel_event": cancel_ev,
                 }
                 with _JOBS_LOCK:
+                    if is_chapter:
+                        # Coalesce requests from multiple tabs and check for concurrent deletion.
+                        courses.chapter_info(cid, number)
+                        job_rec["number"] = number
+                        for j in _JOBS.values():
+                            if j.get("course_id") == cid and j.get("number") == number and j["status"] == "running":
+                                return self._send_json({"job_id": j["job_id"], "stages": stages}, 202)
                     _JOBS[jid] = job_rec
 
                 def _run_rooms() -> None:
@@ -430,17 +539,14 @@ class GraspHandler(BaseHTTPRequestHandler):
                             job_rec["stage"] = msg
                             job_rec["stage_idx"] = idx
                     try:
-                        les = compiler.compile_room_lesson(
-                            topic=topic,
-                            source_text=source_text,
-                            source_name=source_name,
-                            source_pdf_bytes=pdf_bytes,
-                            num_rooms=num_rooms,
-                            level=level,
-                            vault_folder=folder,
-                            cancel_event=cancel_ev,
-                            on_stage=_on_stage,
-                        )
+                        if is_chapter:
+                            les = courses.open_chapter(cid, number, cancel_event=cancel_ev, on_stage=_on_stage)
+                        else:
+                            les = compiler.compile_room_lesson(
+                                topic=topic, source_text=source_text, source_name=source_name,
+                                source_pdf_bytes=pdf_bytes, num_rooms=num_rooms, level=level,
+                                vault_folder=folder, cancel_event=cancel_ev, on_stage=_on_stage,
+                            )
                         with _JOBS_LOCK:
                             job_rec["lesson"] = sanitize_lesson_for_client(les)
                             job_rec["status"] = "done"
@@ -527,7 +633,10 @@ class GraspHandler(BaseHTTPRequestHandler):
                     if not job:
                         return self._send_json({"error": "Job not found."}, 404)
                     job["cancel_event"].set()
-                    if job["status"] == "running":
+                    if job["status"] == "running" and job.get("course_id"):
+                        # Keep deletion and a second job blocked until the worker unwinds.
+                        job["stage"] = "Cancelling chapter"
+                    elif job["status"] == "running":
                         job["status"] = "cancelled"
                         job["error"] = "Compilation cancelled."
                         job["finished_at"] = time.monotonic()
@@ -580,7 +689,7 @@ class GraspHandler(BaseHTTPRequestHandler):
                     return self._send_json({"error": "Lesson not found."}, 404)
                 if not rated:
                     return self._send_json({"error": "This card is no longer due. Reopen review to refresh."}, 409)
-                return self._send_json(compiler.review_queue())
+                return self._send_json(compiler.review_queue(samples=compiler.is_sample(m_review.group(1))))
 
             m_reset_les = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/reset", path)
             if m_reset_les:
@@ -592,18 +701,20 @@ class GraspHandler(BaseHTTPRequestHandler):
                 lesson = compiler.reset_lesson_state(lesson)
                 return self._send_json({
                     "lesson": sanitize_lesson_for_client(lesson),
-                    "lessons": compiler.list_lessons(),
+                    **library_index(),
                 })
 
             m_del_les = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/delete", path)
             if m_del_les:
                 lid = m_del_les.group(1)
+                if compiler.is_sample(lid):
+                    return self._send_json({"error": "Reset a sample to clear its progress."}, 400)
                 target = (compiler.DATA_DIR / lid).resolve()
                 data_root = compiler.DATA_DIR.resolve()
                 if target.parent != data_root or not target.exists():
                     return self._send_json({"error": "Lesson not found."}, 404)
                 shutil.rmtree(target)
-                return self._send_json({"deleted": lid, "lessons": compiler.list_lessons()})
+                return self._send_json({"deleted": lid, **library_index()})
 
             m_prog = re.fullmatch(r"/api/lessons/([A-Za-z0-9_-]+)/progress", path)
             if m_prog:
@@ -1045,15 +1156,12 @@ def main() -> None:
     if args.model:
         os.environ["GRASP_MODEL"] = args.model
 
-    seeded = compiler.seed_sample_lessons()
     info = compiler.get_provider_info()
     server = ThreadingHTTPServer((args.host, PORT), GraspHandler)
     lan_ip = compiler.get_lan_ip()
     local_url = f"http://127.0.0.1:{PORT}"
     print(f"Grasp running → {local_url}  (LAN/iPhone: http://{lan_ip}:{PORT})", flush=True)
     print(f"LLM backend: {info['provider']}" + (f" ({info['model']})" if info["model"] else ""), flush=True)
-    if seeded:
-        print(f"Seeded sample lesson(s): {', '.join(seeded)}", flush=True)
     if args.open:
         threading.Timer(0.6, lambda: webbrowser.open(local_url)).start()
     server.serve_forever()

@@ -4,6 +4,7 @@ notes/
 
 # Local config & caches
 .env
+.venv/
 __pycache__/
 *.pyc
 .DS_Store
