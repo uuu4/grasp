@@ -47,6 +47,21 @@ class PayloadTooLargeError(ValueError):
     """Raised when an incoming HTTP JSON body exceeds the route's size cap."""
 
 
+def _legacy_pdf_upload(body: dict) -> bytes | None:
+    """Both room endpoints must identify a PDF before scheduling any extra model work."""
+    value = str(body.get("source_pdf_b64") or "").strip()
+    if not value:
+        return None
+    if value.startswith("data:"):
+        value = value.partition(",")[2]
+    data = base64.b64decode("".join(value.split()), validate=True)
+    if not data:
+        raise ValueError("Empty PDF upload.")
+    if len(data) > 20 * 1024 * 1024:
+        raise ValueError("PDF file exceeds the 20 MB limit.")
+    return data
+
+
 def _video_preview(*, source: video_source.Video | video_source.Playlist | None = None, key: str = ""):
     """Keep a bounded, opaque snapshot. Never trust client-supplied cues at compile time."""
     now = time.monotonic()
@@ -185,9 +200,10 @@ def sanitize_lesson_for_client(lesson: dict) -> dict:
             if rm.get("source_evidence") and not rp.get("active_question"):
                 entry["source_evidence"] = rm["source_evidence"]
             entry["visual"] = rm.get("visual")
-            v_spec = compiler.validate_visual_spec(rm.get("visual_spec"))
-            if v_spec is not None:
-                entry["visual_spec"] = v_spec
+            if not rp.get("active_question"):
+                v_spec = compiler.validate_visual_spec(rm.get("visual_spec"))
+                if v_spec is not None:
+                    entry["visual_spec"] = v_spec
             if rm.get("animation"):
                 entry["animation"] = rm.get("animation")
         if rm.get("rigor_label"):
@@ -226,6 +242,10 @@ def sanitize_lesson_for_client(lesson: dict) -> dict:
     }
     if lesson.get("course_chapter"):
         out["course_chapter"] = lesson["course_chapter"]
+    # A locally inferred lab must respect the original Text only selection too.
+    if mode == "rooms":
+        out["auto_labs"] = (compiler.allows_auto_labs(lesson)
+                            and os.environ.get("GRASP_VISUALS", "auto").strip().lower() != "off")
     return out
 
 
@@ -603,17 +623,10 @@ class GraspHandler(BaseHTTPRequestHandler):
                     level = str(body.get("level", "")).strip()
                     folder = str(body.get("vault_folder", "")).strip()
                     num_rooms = int(body.get("num_rooms", 4) or 4)
-                    gen_manim = body.get("generate_manim") is True and compiler.is_manim_enabled()
+                    pdf_bytes = _legacy_pdf_upload(body)
+                    gen_manim = pdf_bytes is None and body.get("generate_manim") is True and compiler.is_manim_enabled()
                     if gen_manim and not self._require_loopback_csrf():
                         return
-                    pdf_b64 = str(body.get("source_pdf_b64", "")).strip()
-                    pdf_bytes = None
-                    if pdf_b64:
-                        if "," in pdf_b64 and pdf_b64.startswith("data:"):
-                            pdf_b64 = pdf_b64.split(",", 1)[1]
-                        pdf_bytes = base64.b64decode(pdf_b64)
-                        if len(pdf_bytes) > 20 * 1024 * 1024:
-                            return self._send_json({"error": "PDF file exceeds the 20 MB limit."}, 400)
                     if not topic and not source_name:
                         return self._send_json({"error": "Enter a topic or attach a source file."}, 400)
                 jid = f"job-{secrets.token_hex(6)}"
@@ -791,17 +804,10 @@ class GraspHandler(BaseHTTPRequestHandler):
                 level = str(body.get("level", "")).strip()
                 folder = str(body.get("vault_folder", "")).strip()
                 num_rooms = int(body.get("num_rooms", 4) or 4)
-                gen_manim = body.get("generate_manim") is True and compiler.is_manim_enabled()
+                pdf_bytes = _legacy_pdf_upload(body)
+                gen_manim = pdf_bytes is None and body.get("generate_manim") is True and compiler.is_manim_enabled()
                 if gen_manim and not self._require_loopback_csrf():
                     return
-                pdf_b64 = str(body.get("source_pdf_b64", "")).strip()
-                pdf_bytes = None
-                if pdf_b64:
-                    if "," in pdf_b64 and pdf_b64.startswith("data:"):
-                        pdf_b64 = pdf_b64.split(",", 1)[1]
-                    pdf_bytes = base64.b64decode(pdf_b64)
-                    if len(pdf_bytes) > 20 * 1024 * 1024:
-                        return self._send_json({"error": "PDF file exceeds the 20 MB limit."}, 400)
                 if not topic and not source_name:
                     return self._send_json({"error": "Enter a topic or attach a source file."}, 400)
                 lesson = compiler.compile_room_lesson(

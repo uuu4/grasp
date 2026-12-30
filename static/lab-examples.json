@@ -1,0 +1,118 @@
+[
+  {
+    "kind": "simulation",
+    "title": "A cart in motion",
+    "predict": "Double the speed while keeping mass fixed. Do energy and momentum grow at the same rate?",
+    "inputs": [
+      ["Speed", 0, 20, 0.5, 8, "m/s"],
+      ["Mass", 1, 5, 0.5, 2, "kg"]
+    ],
+    "outputs": [
+      ["Kinetic energy", "p*x^2/2", "J"],
+      ["Momentum", "p*x", "kg·m/s"]
+    ]
+  },
+  {
+    "kind": "lab",
+    "title": "Opening night",
+    "predict": "If the sound check runs late, who needs to know before the doors open?",
+    "views": [
+      {
+        "kind": "graph",
+        "nodes": ["Stage manager", "Sound desk", "Performers", "Front of house", "Audience"],
+        "edges": [
+          [0, 1, "Starts the sound check"],
+          [1, 2, "Asks for a short rehearsal"],
+          [2, 1, "Confirms the monitor mix"],
+          [1, 0, "Reports that the stage is ready"],
+          [0, 3, "Gives permission to open the doors"],
+          [3, 4, "Invites people to enter"]
+        ]
+      },
+      {
+        "kind": "timeline",
+        "items": [
+          ["17:00", "Sound check", "The stage manager asks the sound desk to check each microphone."],
+          ["17:20", "Rehearsal", "Performers try a verse and confirm they can hear each other."],
+          ["17:35", "All clear", "The sound desk signals the stage manager, who gives the front of house team the go-ahead."],
+          ["18:00", "Doors open", "The front of house team invites the audience in."]
+        ]
+      }
+    ]
+  },
+  {
+    "kind": "matrix",
+    "title": "Journeys between stations",
+    "predict": "Which station sends the most riders to the park in this sample? Read across a row for departures.",
+    "columns": ["Harbor", "Library", "Park", "Market"],
+    "rows": [
+      ["Harbor", 0, 18, 36, 12],
+      ["Library", 14, 0, 22, 6],
+      ["Park", 40, 16, 0, 25],
+      ["Market", 20, 10, 8, 0]
+    ]
+  },
+  {
+    "kind": "comparison",
+    "title": "Anlatıcının bakış açısı",
+    "predict": "Aynı sahneyi farklı bir anlatıcıdan dinlersek hangi bilgi kaybolur?",
+    "columns": ["Birinci kişi", "Dış gözlemci"],
+    "rows": [
+      ["Sahne", "Anahtarı masaya bıraktım. Elim hâlâ titriyordu.", "Derya anahtarı masaya bıraktı. Parmakları titriyordu."],
+      ["Düşünce", "İçeri girerken babamı uyandırmaktan korktum.", "Derya kapıyı yavaşça kapattı ve koridora baktı."],
+      ["Bilginin sınırı", "Derya kendi korkusunu doğrudan aktarabilir.", "Gözlemci hareketleri anlatır. Korkuyu okur çıkarır."]
+    ]
+  },
+  {
+    "kind": "hierarchy",
+    "title": "Inside a sentence",
+    "predict": "Which words belong to the verb phrase in “The band plays jazz”?",
+    "nodes": ["Sentence", "Noun phrase", "Verb phrase", "The", "band", "plays", "jazz"],
+    "edges": [
+      [0, 1, "The subject tells us who plays."],
+      [0, 2, "The predicate tells us what the band does."],
+      [1, 3, "The determiner introduces the noun."],
+      [1, 4, "The noun names the group."],
+      [2, 5, "The verb expresses the action."],
+      [2, 6, "The object names what the band plays."]
+    ]
+  },
+  {
+    "kind": "flow",
+    "title": "From sketch to print",
+    "predict": "At which stage can a printer still correct a reversed design before printing the edition?",
+    "items": [
+      ["Sketch", "Draw the intended image on paper and mark which way any lettering should read."],
+      ["Transfer", "Reverse the sketch onto the block. Printing will reverse the design again."],
+      ["Carve", "Remove the parts that should remain the color of the paper."],
+      ["Proof", "Print one test sheet. Check orientation, contrast and which areas need more carving."],
+      ["Edition", "Ink the corrected block and print each copy."]
+    ]
+  },
+  {
+    "kind": "timeline",
+    "title": "A city archive in four moments",
+    "predict": "At what point can a reader find a photograph without knowing which box holds it?",
+    "items": [
+      ["1984", "Donation", "In this fictional archive, a family donates eight boxes of photographs."],
+      ["1991", "Catalog", "An archivist assigns each photograph an identifier and records names, dates and locations in an index."],
+      ["2006", "Digitization", "Scans are linked to the identifiers so staff can view the photographs on screen."],
+      ["2018", "Open collection", "Readers can browse a selection of scans and descriptions online."]
+    ]
+  },
+  {
+    "kind": "graph",
+    "title": "How a story reaches the front page",
+    "predict": "Which person receives feedback from two different desks?",
+    "nodes": ["Reporter", "Editor", "Illustrator", "Copy desk", "Publisher"],
+    "edges": [
+      [0, 1, "Sends a first draft"],
+      [1, 0, "Asks for more context"],
+      [1, 2, "Commissions a map"],
+      [2, 3, "Sends the map with a caption"],
+      [1, 3, "Submits the edited story"],
+      [3, 0, "Checks the spelling of a name"],
+      [3, 4, "Delivers the final page"]
+    ]
+  }
+]

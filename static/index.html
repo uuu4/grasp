@@ -13,10 +13,17 @@
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/course.css">
 <link rel="stylesheet" href="/static/video.css">
+<link rel="stylesheet" href="/static/visuals.css">
+<link rel="stylesheet" href="/static/live-lab.css">
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script defer src="/static/manim.js"></script>
+<script defer src="/static/plots.js"></script>
+<script defer src="/static/schematic.js"></script>
+<script defer src="/static/labs.js"></script>
+<script defer src="/static/live-lab.js"></script>
+<script defer src="/static/visuals.js"></script>
 <script defer src="/static/course.js"></script>
 <script defer src="/static/video.js"></script>
 <script defer src="/static/library.js"></script>
@@ -317,7 +324,7 @@
             </header>
             <div class="rm-body-wrap">
               <div class="rm-body" id="rmBody">
-                <div class="rm-vis" id="rmVis" hidden>
+                <div class="rm-vis" id="rmVis" hidden role="group" aria-label="Concept visual">
                   <span class="tick tl" aria-hidden="true"></span><span class="tick tr" aria-hidden="true"></span>
                   <span class="tick bl" aria-hidden="true"></span><span class="tick br" aria-hidden="true"></span>
                   <div class="rm-vis-modes" id="rmVisModes" hidden role="tablist" data-mode="anim">
@@ -327,22 +334,8 @@
                   <div class="rm-anim-pane" id="rmAnimPane" role="tabpanel" aria-labelledby="rmModeAnim" hidden>
                     <div class="rm-vis-top">
                       <span class="lab" id="rmAnimTitle"></span>
-                      <div class="rm-anim-ctl">
-                        <button type="button" class="rm-vbtn" id="rmAnimToggle">Play</button>
-                        <button type="button" class="rm-vbtn" id="rmAnimReplay" aria-label="Replay animation">Replay</button>
-                        <select class="rm-vbtn" id="rmAnimRate" aria-label="Animation speed">
-                          <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
-                          <option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option>
-                        </select>
-                      </div>
                     </div>
                     <video id="rmVideo" loop muted playsinline preload="metadata" aria-labelledby="rmAnimTitle" aria-describedby="rmAnimCap"></video>
-                    <div class="anim-timeline" id="animTimeline">
-                      <button type="button" class="rm-vbtn" id="animPrev" aria-label="Previous frame" title="Previous frame">−1f</button>
-                      <input id="animSeek" type="range" min="0" value="0" step="1" aria-label="Animation frame">
-                      <button type="button" class="rm-vbtn" id="animNext" aria-label="Next frame" title="Next frame">+1f</button>
-                      <span id="animTime"></span>
-                    </div>
                     <div class="anim-cues" id="animCues" hidden></div>
                     <p class="rm-anim-cap" id="animError" role="status" hidden>Animation unavailable. You can still read the lesson.</p>
                     <p class="rm-anim-cap" id="rmAnimCap"></p>
@@ -373,15 +366,33 @@
                       </div>
                     </div>
                     <canvas id="rmCanvas" aria-label="Interactive concept visual"></canvas>
-                    <div class="rm-vis-ctl">
-                      <div class="sch-play-ctl" id="schPlayCtl" hidden>
-                        <button type="button" class="rm-vbtn sch-play" id="schPlayBtn" aria-label="Play or pause simulation">▶ Play</button>
-                        <button type="button" class="rm-vbtn sch-step" id="schPrevBtn" aria-label="Previous step">←</button>
-                        <button type="button" class="rm-vbtn sch-step" id="schNextBtn" aria-label="Next step">→</button>
-                      </div>
-                      <label class="lab" for="rmSlider" id="rmSliderLab"></label>
+                    <div id="rmExample" class="live-example" hidden></div>
+                  </div>
+                  <div id="visualControls" class="visual-controls" role="group" aria-label="Playback controls">
+                    <button type="button" id="visualPlay" aria-label="Play" title="Play">
+                      <svg viewBox="0 0 20 20" aria-hidden="true"><path class="play-icon" d="M5 3l12 7-12 7z"/><path class="pause-icon" d="M4 3h4v14H4zm8 0h4v14h-4z"/></svg>
+                    </button>
+                    <button type="button" id="visualPrev" aria-label="Previous step" title="Previous step">
+                      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4v12m12-12-9 6 9 6z"/></svg>
+                    </button>
+                    <button type="button" id="visualNext" aria-label="Next step" title="Next step">
+                      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 4v12M4 4l9 6-9 6z"/></svg>
+                    </button>
+                    <div class="visual-seek">
+                      <label for="rmSlider" id="rmSliderLab">Step</label>
                       <input type="range" id="rmSlider" min="0" max="100" value="0">
+                      <span id="visualTime"></span>
                     </div>
+                    <button type="button" id="visualReset" title="Reset" aria-label="Reset">
+                      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8a7 7 0 1 1 1 6M3 3v5h5"/></svg>
+                    </button>
+                    <select id="visualRate" aria-label="Playback speed" title="Playback speed">
+                      <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+                      <option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+                    </select>
+                    <button type="button" id="visualExpand" aria-label="Full screen" title="Full screen">
+                      <svg viewBox="0 0 20 20" aria-hidden="true"><path class="expand-icon" d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/><path class="shrink-icon" d="M8 3v5H3m14 0h-5V3m0 14v-5h5M3 12h5v5"/></svg>
+                    </button>
                   </div>
                 </div>
                 <div class="rich rm-prose" id="rmProse"></div>
